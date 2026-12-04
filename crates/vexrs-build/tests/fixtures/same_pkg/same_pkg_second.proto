@@ -1,0 +1,19 @@
+syntax = "proto3";
+package app.api.shared.v1;
+import "vexrs/policy/v1/policy.proto";
+
+service SecondService {
+  option (vexrs.policy.v1.service) = { surface: API default_scope: TENANT };
+
+  rpc PingSecond(SecondRequest) returns (SecondResponse) {
+    option (vexrs.policy.v1.method) = {
+      auth: REQUIRED
+      min_role: MEMBER
+      api_key: DENIED
+      read_only: true
+    };
+  }
+}
+
+message SecondRequest {}
+message SecondResponse {}

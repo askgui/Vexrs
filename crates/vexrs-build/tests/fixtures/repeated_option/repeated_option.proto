@@ -1,0 +1,18 @@
+syntax = "proto3";
+package app.api.repeatedopt.v1;
+import "vexrs/policy/v1/policy.proto";
+
+service RepeatedOptService {
+  option (vexrs.policy.v1.service) = { surface: API default_scope: TENANT };
+
+  rpc Merged(MergedRequest) returns (MergedResponse) {
+    option (vexrs.policy.v1.method) = {
+      auth: REQUIRED
+      api_key: DENIED
+    };
+    option (vexrs.policy.v1.method).min_role = MEMBER;
+  }
+}
+
+message MergedRequest {}
+message MergedResponse {}

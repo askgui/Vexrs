@@ -7,7 +7,7 @@
 > **Status:** núcleo Rust + TypeScript (`v0.0`–`v0.8`) implementado e testado offline; pré-lançamento `v1.0` (**não é um pacote publicado ainda**).
 > **Licença:** `MIT OR Apache-2.0` + DCO 1.1 (`Signed-off-by`, veja [ADR-008](docs/adr/008-licenca-e-dco.md) e [CONTRIBUTING.md](CONTRIBUTING.md)). `publish = false` até a `v1.0`.
 
-[English version](README.en.md) · Documentação: [`docs/Whitepaper.md`](docs/Whitepaper.md) (arquitetura atualizada) · [`docs/Whitepaper.en.md`](docs/Whitepaper.en.md) (EN) · [`docs/SPEC.md`](docs/SPEC.md) (design original `v0.4-draft`) · [`CONVENTIONS.md`](CONVENTIONS.md) · [`docs/FIRST-TASKS.md`](docs/FIRST-TASKS.md) ·
+[English version](README.en.md) · Documentação: [`docs/Whitepaper.md`](docs/Whitepaper.md) (arquitetura atualizada) · [`docs/Whitepaper.en.md`](docs/Whitepaper.en.md) (EN) · [`docs/SPEC.md`](docs/SPEC.md) (design original `v0.4-draft`) · [`CONVENTIONS.md`](CONVENTIONS.md) · [`docs/FIRST-TASKS.md`](docs/FIRST-TASKS.md) · [`docs/HARDENING.md`](docs/HARDENING.md) (plano pré-v1.0) ·
 [`docs/spec/wire-protocol.md`](docs/spec/wire-protocol.md) · [`docs/adr/`](docs/adr/README.md) · [`skills/`](skills/README.md)
 
 ## Comece por aqui
@@ -30,14 +30,14 @@ buf lint
 | `vexrs-core`: `Role`, `Actor`, `AuthorizedState`, `TenantScope`, `typed_id!`, `SecretString`, headers | implementado e testado |
 | `vexrs-policy`: tipos, **invariantes I1–I9, I11, I12**, relatório (`text`/`markdown`/`json`, avisos, exceções `target`), `explain` offline | implementado e testado |
 | `vexrs-errors` + `vexrs-errors-derive`: `Code`, `#[derive(VexrsError)]` (`#[code]`, `#[public]`), testes `compile_fail` | implementado e testado |
-| `vexrs-build`: compilação de `.proto` via `protoc` preservando extensões `50100..=50102` em bytes brutos + regressão `prost_types` | implementado e testado |
+| `vexrs-build`: compilação de `.proto` via `protoc` (`>= 3.15`) preservando extensões `50100..=50102`, falha fechada em `input_type` ausente (`UnresolvedRequestType`), guarda de profundidade/tamanho + matriz de 14 fixtures e testes de entrada hostil | implementado e testado |
 | `vexrs-server`: `Vexrs::builder()` (I1 + I10), `VexrsGateLayer`, `RequestExt`, `StripSourceDetailsLayer`, `VexrsTelemetryLayer` (`grpc.health.v1` ignorado), `SecurityEventSink` c/ amostragem, `JwtBearer`/`ApiKeyAuthenticator`/`ScopedTokenAuthenticator`, `IdempotencyStore`, `RateLimiter`, `RoleCache`, `x-vexrs-version` | implementado e testado |
 | `vexrs-testing`: `TestApp`, `sweep_policy`, cenários C-001..C-010 e suíte de segurança (§13.3) | implementado e testado |
-| `vexrs-outbox`: outbox transacional, bloqueio de credenciais no payload, `OutboxWorker` + `JobContext` assinado (HMAC-SHA256 + `key_id` + revogação + delegação) | implementado e testado |
+| `vexrs-outbox`: outbox transacional, bloqueio de credenciais no payload, `OutboxWorker` + `JobContext` assinado (`SecretBytes`, `MAX_ENVELOPE_LEN`, `max_ttl`, `clock_skew`, chave `>= 32B`, revogação por ator, vetores FIPS 180-4 + RFC 4231) | implementado (`JobContext` **experimental** até H1.2/H1.4, veja [`docs/HARDENING.md`](docs/HARDENING.md) H1) |
 | `vexrs-store`: `TenantScope`, `ScopedRecord<T>`, `InMemoryScopedTable`, `PostgresRls` (`SET LOCAL` + DDL) | implementado e testado |
 | `vexrs` (CLI): `check` (`--report`, `--format`), `report`, `explain`, `doctor`, `new app/service`, `gen` | implementado e testado |
 | `@vexrs/client` e `@vexrs/react`: transporte gRPC-Web, interceptors (`context`, `error`, `idempotency`, `retry`, `redactingLogger`), `VexrsProvider`, `useQuery`/`useMutation` c/ input obrigatório | implementado e testado |
-| `examples/notes/server`: servidor Tonic + gRPC-Web + `vexrs-build` + `vexrs-store` + `vexrs-outbox` | implementado e testado |
+| `examples/notes/server`: servidor Tonic + gRPC-Web + `vexrs-build` + `vexrs-store` + `vexrs-outbox`, CORS por `VEXRS_ALLOWED_ORIGINS` (negar por padrão) e testes L1 por TCP real | implementado e testado |
 | `skills/`: `vexrs-add-service`, `vexrs-security-review`, `vexrs-write-security-tests` | implementado |
 
 ## O que falta / depende de ambiente externo
@@ -59,6 +59,7 @@ vexrs/
 │  ├─ Whitepaper.md / .en.md   # arquitetura e status atual (v0.0–v0.8 offline)
 │  ├─ SPEC.md                  # especificação original v0.4-draft (histórica)
 │  ├─ FIRST-TASKS.md           # roteiro de execução (Dias 0–7) e pendências externas
+│  ├─ HARDENING.md             # plano de endurecimento pré-v1.0 (H1–H5)
 │  ├─ spec/wire-protocol.md    # protocolo de fio v1 (§11)
 │  └─ adr/                     # decisões arquiteturais
 ├─ proto/vexrs/{policy,common}/v1

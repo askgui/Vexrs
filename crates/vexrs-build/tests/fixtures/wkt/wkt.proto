@@ -1,0 +1,32 @@
+syntax = "proto3";
+package app.api.wkt.v1;
+import "google/protobuf/empty.proto";
+import "google/protobuf/timestamp.proto";
+import "google/protobuf/any.proto";
+import "vexrs/policy/v1/policy.proto";
+
+service WktService {
+  option (vexrs.policy.v1.service) = { surface: API default_scope: TENANT };
+
+  rpc Ping(google.protobuf.Empty) returns (google.protobuf.Empty) {
+    option (vexrs.policy.v1.method) = {
+      auth: REQUIRED
+      min_role: MEMBER
+      api_key: DENIED
+      read_only: true
+    };
+  }
+
+  rpc Record(RecordRequest) returns (google.protobuf.Empty) {
+    option (vexrs.policy.v1.method) = {
+      auth: REQUIRED
+      min_role: MEMBER
+      api_key: DENIED
+    };
+  }
+}
+
+message RecordRequest {
+  google.protobuf.Timestamp occurred_at = 1;
+  google.protobuf.Any extra = 2;
+}

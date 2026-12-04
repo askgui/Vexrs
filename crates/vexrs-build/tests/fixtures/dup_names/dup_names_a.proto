@@ -1,0 +1,21 @@
+syntax = "proto3";
+package app.api.alpha.v1;
+import "vexrs/policy/v1/policy.proto";
+
+service AlphaService {
+  option (vexrs.policy.v1.service) = { surface: API default_scope: TENANT };
+
+  rpc DoAlpha(ItemRequest) returns (ItemResponse) {
+    option (vexrs.policy.v1.method) = {
+      auth: REQUIRED
+      min_role: MEMBER
+      api_key: DENIED
+    };
+  }
+}
+
+message ItemRequest {
+  string title = 1;
+}
+
+message ItemResponse {}

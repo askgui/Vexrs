@@ -25,9 +25,13 @@ pub struct ServiceInfo {
 }
 
 impl ServiceInfo {
-    /// `pacote.Servico`
+    /// `pacote.Servico` (ou `Servico` se o pacote estiver vazio, sem ponto inicial).
     pub fn full_name(&self) -> String {
-        format!("{}.{}", self.package, self.name)
+        if self.package.is_empty() {
+            self.name.clone()
+        } else {
+            format!("{}.{}", self.package, self.name)
+        }
     }
 
     /// `pacote.Servico/Metodo`

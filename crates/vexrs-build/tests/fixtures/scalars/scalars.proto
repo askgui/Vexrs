@@ -1,0 +1,29 @@
+syntax = "proto3";
+package app.api.scalars.v1;
+import "vexrs/policy/v1/policy.proto";
+
+service ScalarsService {
+  option (vexrs.policy.v1.service) = { surface: API default_scope: TENANT };
+
+  rpc Batch(BatchRequest) returns (BatchResponse) {
+    option (vexrs.policy.v1.method) = {
+      auth: REQUIRED
+      min_role: MEMBER
+      api_key: DENIED
+      read_only: true
+    };
+  }
+}
+
+enum Kind {
+  KIND_UNSPECIFIED = 0;
+  KIND_TEXT = 1;
+}
+
+message BatchRequest {
+  repeated string tags = 1;
+  Kind kind = 2;
+  bytes payload = 3;
+}
+
+message BatchResponse {}

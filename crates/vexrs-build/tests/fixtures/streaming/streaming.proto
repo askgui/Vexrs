@@ -1,0 +1,42 @@
+syntax = "proto3";
+package app.api.streaming.v1;
+import "vexrs/policy/v1/policy.proto";
+
+service StreamService {
+  option (vexrs.policy.v1.service) = { surface: API default_scope: TENANT };
+
+  rpc ClientStream(stream StreamChunk) returns (StreamSummary) {
+    option (vexrs.policy.v1.method) = {
+      auth: REQUIRED
+      min_role: MEMBER
+      api_key: DENIED
+    };
+  }
+
+  rpc ServerStream(StreamQuery) returns (stream StreamChunk) {
+    option (vexrs.policy.v1.method) = {
+      auth: REQUIRED
+      min_role: MEMBER
+      api_key: DENIED
+      read_only: true
+    };
+  }
+
+  rpc BidiStream(stream StreamChunk) returns (stream StreamChunk) {
+    option (vexrs.policy.v1.method) = {
+      auth: REQUIRED
+      min_role: MEMBER
+      api_key: DENIED
+    };
+  }
+}
+
+message StreamChunk {
+  bytes data = 1;
+}
+
+message StreamQuery {
+  string cursor = 1;
+}
+
+message StreamSummary {}

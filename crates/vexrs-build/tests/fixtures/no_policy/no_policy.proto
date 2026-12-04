@@ -1,0 +1,12 @@
+syntax = "proto3";
+package app.api.nopolicy.v1;
+import "vexrs/policy/v1/policy.proto";
+
+service NoPolicyService {
+  option (vexrs.policy.v1.service) = { surface: API default_scope: TENANT };
+
+  rpc Naked(NakedRequest) returns (NakedResponse);
+}
+
+message NakedRequest {}
+message NakedResponse {}

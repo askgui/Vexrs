@@ -11,13 +11,13 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 
 use http::header::{AUTHORIZATION, CONTENT_TYPE};
-use http::{HeaderName, Method};
+use http::{HeaderName, HeaderValue, Method};
 use tonic::server::NamedService;
 use tonic::service::Routes;
 use tonic::{Request, Response, Status};
 use tonic_web::GrpcWebLayer;
 use tower::ServiceBuilder;
-use tower_http::cors::{Any, CorsLayer};
+use tower_http::cors::{AllowOrigin, CorsLayer};
 use vexrs_core::{headers, Actor, AuthorizedState, OrganizationId, Role, TenantId, UserId};
 use vexrs_errors::VexrsError;
 use vexrs_outbox::{InMemoryOutboxStore, NewOutboxEvent, OutboxError, OutboxEvent, OutboxScope};
@@ -360,10 +360,30 @@ pub fn vexrs_builder() -> VexrsBuilder {
         .context_resolver(DemoContextResolver)
 }
 
+pub const ENV_ALLOWED_ORIGINS: &str = "VEXRS_ALLOWED_ORIGINS";
+
+/// Lê origens permitidas de uma string separada por vírgulas.
+/// Padrão seguro: lista vazia (nega todas as origens por padrão).
+pub fn parse_allowed_origins(raw: Option<&str>) -> Vec<HeaderValue> {
+    raw.unwrap_or("")
+        .split(',')
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .filter_map(|s| HeaderValue::from_str(s).ok())
+        .collect()
+}
+
+pub fn allowed_origins_from_env() -> Vec<HeaderValue> {
+    parse_allowed_origins(std::env::var(ENV_ALLOWED_ORIGINS).ok().as_deref())
+}
+
 /// Headers expostos pelo CORS para gRPC-Web no navegador (spec §10.6, ADR-014).
-pub fn grpc_web_cors_layer() -> CorsLayer {
+///
+/// Nunca usar `AllowOrigin::Any` em produção: com credenciais/cookies é inaceitável e mesmo com
+/// `Authorization` expõe a API a qualquer origem. Sem `VEXRS_ALLOWED_ORIGINS`, nenhuma origem é permitida.
+pub fn grpc_web_cors_layer_with_origins(origins: Vec<HeaderValue>) -> CorsLayer {
     CorsLayer::new()
-        .allow_origin(Any)
+        .allow_origin(AllowOrigin::list(origins))
         .allow_methods([Method::POST, Method::OPTIONS])
         .allow_headers([
             CONTENT_TYPE,
@@ -383,6 +403,10 @@ pub fn grpc_web_cors_layer() -> CorsLayer {
             HeaderName::from_static(headers::RETRY_AFTER),
             HeaderName::from_static(headers::VERSION),
         ])
+}
+
+pub fn grpc_web_cors_layer() -> CorsLayer {
+    grpc_web_cors_layer_with_origins(allowed_origins_from_env())
 }
 
 pub fn build_grpc_routes(store: NotesStore) -> Routes {
@@ -416,9 +440,16 @@ impl<S> NotesHttpService for S where
 }
 
 pub fn build_app(store: NotesStore) -> (Arc<Vexrs>, impl NotesHttpService) {
+    build_app_with_origins(store, allowed_origins_from_env())
+}
+
+pub fn build_app_with_origins(
+    store: NotesStore,
+    origins: Vec<HeaderValue>,
+) -> (Arc<Vexrs>, impl NotesHttpService) {
     let vexrs = Arc::new(vexrs_builder().build().expect("política do notes válida"));
     let svc = ServiceBuilder::new()
-        .layer(grpc_web_cors_layer())
+        .layer(grpc_web_cors_layer_with_origins(origins))
         .layer(GrpcWebLayer::new())
         .layer(StripSourceDetailsLayer::new())
         .layer(VexrsGateLayer::new(vexrs.clone()))

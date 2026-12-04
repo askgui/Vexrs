@@ -34,16 +34,28 @@ use vexrs_policy::{
 const EXT_SERVICE_POLICY: u32 = 50100;
 const EXT_METHOD_POLICY: u32 = 50101;
 const EXT_FIELD_POLICY: u32 = 50102;
+const MAX_MESSAGE_NESTING_DEPTH: usize = 32;
+/// Versão mínima do `protoc` exigida (`3.15` estabilizou `proto3 optional` sem flag experimental).
+pub const MIN_PROTOC_VERSION: (u32, u32) = (3, 15);
 
 #[derive(Debug)]
 pub enum BuildCheckError {
     Io(std::io::Error),
     ProtocMissing(String),
+    ProtocTooOld {
+        found: String,
+        minimum: &'static str,
+    },
     ProtocFailed(String),
     NoProtoFiles,
     Decode(String),
     /// Nenhuma option `vexrs.policy.v1.*` foi encontrada mesmo havendo serviços no descriptor.
     MissingExtensions,
+    /// O `input_type` de um método não foi encontrado no `FileDescriptorSet` (evita falha aberta em I7).
+    UnresolvedRequestType {
+        method: String,
+        type_name: String,
+    },
     Violations(Vec<Violation>),
 }
 
@@ -52,6 +64,11 @@ impl fmt::Display for BuildCheckError {
         match self {
             BuildCheckError::Io(e) => write!(f, "erro de I/O no vexrs-build: {}", e),
             BuildCheckError::ProtocMissing(msg) => write!(f, "{}", msg),
+            BuildCheckError::ProtocTooOld { found, minimum } => write!(
+                f,
+                "protoc `{}` é antigo demais (mínimo exigido: {}); atualize o protoc ou defina PROTOC",
+                found, minimum
+            ),
             BuildCheckError::ProtocFailed(msg) => write!(f, "protoc falhou:\n{}", msg),
             BuildCheckError::NoProtoFiles => {
                 write!(f, "nenhum arquivo .proto encontrado nos diretórios informados")
@@ -60,6 +77,11 @@ impl fmt::Display for BuildCheckError {
             BuildCheckError::MissingExtensions => write!(
                 f,
                 "nenhuma option `vexrs.policy` lida: o descriptor pode ter perdido as extensões (nunca reencode o FileDescriptorSet via prost_types)"
+            ),
+            BuildCheckError::UnresolvedRequestType { method, type_name } => write!(
+                f,
+                "tipo de requisição `{}` do método `{}` não encontrado no descriptor (compile com --include_imports)",
+                type_name, method
             ),
             BuildCheckError::Violations(vs) => write!(f, "{}", format_violations(vs)),
         }
@@ -111,8 +133,66 @@ pub fn resolve_protoc() -> String {
     "protoc".to_string()
 }
 
+pub fn parse_protoc_version(output: &str) -> Option<(u32, u32)> {
+    let ver_token = output
+        .split_whitespace()
+        .find(|tok| tok.chars().next().is_some_and(|c| c.is_ascii_digit()))?;
+    let mut parts = ver_token.split('.');
+    let major = parts.next()?.parse::<u32>().ok()?;
+    let minor = parts
+        .next()
+        .and_then(|p| p.split('-').next())
+        .and_then(|p| p.parse::<u32>().ok())
+        .unwrap_or(0);
+    Some((major, minor))
+}
+
+pub fn check_protoc_version(protoc_bin: &str) -> Result<(u32, u32), BuildCheckError> {
+    let output = Command::new(protoc_bin)
+        .arg("--version")
+        .output()
+        .map_err(|e| {
+            BuildCheckError::ProtocMissing(format!(
+                "não foi possível executar `{}` ({}). Instale o protoc (Linux: `apt install protobuf-compiler`, macOS: `brew install protobuf`, Windows: `winget install Google.Protobuf`) ou defina PROTOC=/caminho/para/protoc",
+                protoc_bin, e
+            ))
+        })?;
+
+    if !output.status.success() {
+        return Err(BuildCheckError::ProtocFailed(
+            String::from_utf8_lossy(&output.stderr).into_owned(),
+        ));
+    }
+
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let trimmed = stdout.trim();
+    let parsed = parse_protoc_version(trimmed).ok_or_else(|| {
+        BuildCheckError::ProtocFailed(format!(
+            "saída inesperada de `{} --version`: `{}`",
+            protoc_bin, trimmed
+        ))
+    })?;
+
+    if parsed < MIN_PROTOC_VERSION {
+        return Err(BuildCheckError::ProtocTooOld {
+            found: trimmed.to_string(),
+            minimum: "3.15",
+        });
+    }
+
+    Ok(parsed)
+}
+
 /// Compila os `.proto` com `protoc` preservando imports e todas as extensões customizadas.
 pub fn compile_descriptor_bytes(proto_dirs: &[&Path]) -> Result<Vec<u8>, BuildCheckError> {
+    let protoc_bin = resolve_protoc();
+    compile_descriptor_bytes_with_protoc(proto_dirs, &protoc_bin)
+}
+
+pub fn compile_descriptor_bytes_with_protoc(
+    proto_dirs: &[&Path],
+    protoc_bin: &str,
+) -> Result<Vec<u8>, BuildCheckError> {
     let mut proto_files = Vec::new();
     for dir in proto_dirs {
         collect_proto_files(dir, &mut proto_files)?;
@@ -120,6 +200,8 @@ pub fn compile_descriptor_bytes(proto_dirs: &[&Path]) -> Result<Vec<u8>, BuildCh
     if proto_files.is_empty() {
         return Err(BuildCheckError::NoProtoFiles);
     }
+
+    check_protoc_version(protoc_bin)?;
 
     let tmp_dir = std::env::temp_dir();
     let unique = format!(
@@ -132,8 +214,7 @@ pub fn compile_descriptor_bytes(proto_dirs: &[&Path]) -> Result<Vec<u8>, BuildCh
     );
     let out_file = tmp_dir.join(unique);
 
-    let protoc_bin = resolve_protoc();
-    let mut cmd = Command::new(&protoc_bin);
+    let mut cmd = Command::new(protoc_bin);
     for dir in proto_dirs {
         cmd.arg(format!("--proto_path={}", dir.display()));
     }
@@ -145,7 +226,7 @@ pub fn compile_descriptor_bytes(proto_dirs: &[&Path]) -> Result<Vec<u8>, BuildCh
 
     let output = cmd.output().map_err(|e| {
         BuildCheckError::ProtocMissing(format!(
-            "não foi possível executar `{}` ({}): instale o protoc ou defina PROTOC",
+            "não foi possível executar `{}` ({}). Instale o protoc ou defina PROTOC",
             protoc_bin, e
         ))
     })?;
@@ -244,7 +325,17 @@ pub fn policy_model_from_descriptor_bytes(bytes: &[u8]) -> Result<PolicyModel, B
                     options_found += 1;
                 }
                 let lookup_key = m.input_type.trim_start_matches('.');
-                let request_fields = message_fields.get(lookup_key).cloned().unwrap_or_default();
+                let full_method = if file.package.is_empty() {
+                    format!("{}/{}", svc.name, m.name)
+                } else {
+                    format!("{}.{}/{}", file.package, svc.name, m.name)
+                };
+                let request_fields = message_fields.get(lookup_key).cloned().ok_or_else(|| {
+                    BuildCheckError::UnresolvedRequestType {
+                        method: full_method,
+                        type_name: m.input_type.clone(),
+                    }
+                })?;
                 methods.push(MethodInfo {
                     name: m.name,
                     policy: m.policy,
@@ -286,12 +377,13 @@ struct RawMethod {
 }
 
 fn read_len_delimited<'a>(buf: &mut &'a [u8]) -> Result<&'a [u8], BuildCheckError> {
-    let len = decode_varint(buf)? as usize;
-    if buf.remaining() < len {
+    let len_u64 = decode_varint(buf)?;
+    if len_u64 > buf.remaining() as u64 {
         return Err(BuildCheckError::Decode(
             "buffer truncado em campo length-delimited".to_string(),
         ));
     }
+    let len = len_u64 as usize;
     let slice = &buf[..len];
     buf.advance(len);
     Ok(slice)
@@ -322,7 +414,7 @@ fn decode_file_descriptor(mut buf: &[u8]) -> Result<RawFile, BuildCheckError> {
 
     let mut messages = Vec::new();
     for msg_bytes in raw_messages {
-        decode_message(msg_bytes, &package, &mut messages)?;
+        decode_message(msg_bytes, &package, 0, &mut messages)?;
     }
 
     Ok(RawFile {
@@ -335,8 +427,15 @@ fn decode_file_descriptor(mut buf: &[u8]) -> Result<RawFile, BuildCheckError> {
 fn decode_message(
     mut buf: &[u8],
     prefix: &str,
+    depth: usize,
     out: &mut Vec<(String, Vec<FieldInfo>)>,
 ) -> Result<(), BuildCheckError> {
+    if depth > MAX_MESSAGE_NESTING_DEPTH {
+        return Err(BuildCheckError::Decode(format!(
+            "profundidade de mensagens aninhadas excedeu o limite ({})",
+            MAX_MESSAGE_NESTING_DEPTH
+        )));
+    }
     let mut name = String::new();
     let mut fields = Vec::new();
     let mut nested = Vec::new();
@@ -359,7 +458,7 @@ fn decode_message(
         format!("{}.{}", prefix, name)
     };
     for n in nested {
-        decode_message(n, &full_name, out)?;
+        decode_message(n, &full_name, depth + 1, out)?;
     }
     out.push((full_name, fields));
     Ok(())
@@ -384,11 +483,12 @@ fn decode_field(mut buf: &[u8]) -> Result<FieldInfo, BuildCheckError> {
 }
 
 fn decode_field_options(mut buf: &[u8]) -> Result<Option<FieldPolicy>, BuildCheckError> {
-    let mut policy = None;
+    let mut policy: Option<FieldPolicy> = None;
     while buf.has_remaining() {
         let (tag, wire) = decode_key(&mut buf)?;
         if tag == EXT_FIELD_POLICY && wire == WireType::LengthDelimited {
-            policy = Some(decode_field_policy(read_len_delimited(&mut buf)?)?);
+            let fp = policy.get_or_insert_with(FieldPolicy::default);
+            decode_field_policy_into(read_len_delimited(&mut buf)?, fp)?;
         } else {
             skip(wire, tag, &mut buf)?;
         }
@@ -396,8 +496,7 @@ fn decode_field_options(mut buf: &[u8]) -> Result<Option<FieldPolicy>, BuildChec
     Ok(policy)
 }
 
-fn decode_field_policy(mut buf: &[u8]) -> Result<FieldPolicy, BuildCheckError> {
-    let mut fp = FieldPolicy::default();
+fn decode_field_policy_into(mut buf: &[u8], fp: &mut FieldPolicy) -> Result<(), BuildCheckError> {
     while buf.has_remaining() {
         let (tag, wire) = decode_key(&mut buf)?;
         match (tag, wire) {
@@ -406,7 +505,7 @@ fn decode_field_policy(mut buf: &[u8]) -> Result<FieldPolicy, BuildCheckError> {
             _ => skip(wire, tag, &mut buf)?,
         }
     }
-    Ok(fp)
+    Ok(())
 }
 
 fn decode_service(mut buf: &[u8]) -> Result<RawService, BuildCheckError> {
@@ -436,11 +535,12 @@ fn decode_service(mut buf: &[u8]) -> Result<RawService, BuildCheckError> {
 }
 
 fn decode_service_options(mut buf: &[u8]) -> Result<Option<ServicePolicy>, BuildCheckError> {
-    let mut policy = None;
+    let mut policy: Option<ServicePolicy> = None;
     while buf.has_remaining() {
         let (tag, wire) = decode_key(&mut buf)?;
         if tag == EXT_SERVICE_POLICY && wire == WireType::LengthDelimited {
-            policy = Some(decode_service_policy(read_len_delimited(&mut buf)?)?);
+            let sp = policy.get_or_insert_with(ServicePolicy::default);
+            decode_service_policy_into(read_len_delimited(&mut buf)?, sp)?;
         } else {
             skip(wire, tag, &mut buf)?;
         }
@@ -448,8 +548,10 @@ fn decode_service_options(mut buf: &[u8]) -> Result<Option<ServicePolicy>, Build
     Ok(policy)
 }
 
-fn decode_service_policy(mut buf: &[u8]) -> Result<ServicePolicy, BuildCheckError> {
-    let mut sp = ServicePolicy::default();
+fn decode_service_policy_into(
+    mut buf: &[u8],
+    sp: &mut ServicePolicy,
+) -> Result<(), BuildCheckError> {
     while buf.has_remaining() {
         let (tag, wire) = decode_key(&mut buf)?;
         match (tag, wire) {
@@ -460,7 +562,7 @@ fn decode_service_policy(mut buf: &[u8]) -> Result<ServicePolicy, BuildCheckErro
             _ => skip(wire, tag, &mut buf)?,
         }
     }
-    Ok(sp)
+    Ok(())
 }
 
 fn decode_method(mut buf: &[u8]) -> Result<RawMethod, BuildCheckError> {
@@ -488,11 +590,12 @@ fn decode_method(mut buf: &[u8]) -> Result<RawMethod, BuildCheckError> {
 }
 
 fn decode_method_options(mut buf: &[u8]) -> Result<Option<MethodPolicy>, BuildCheckError> {
-    let mut policy = None;
+    let mut policy: Option<MethodPolicy> = None;
     while buf.has_remaining() {
         let (tag, wire) = decode_key(&mut buf)?;
         if tag == EXT_METHOD_POLICY && wire == WireType::LengthDelimited {
-            policy = Some(decode_method_policy(read_len_delimited(&mut buf)?)?);
+            let mp = policy.get_or_insert_with(MethodPolicy::default);
+            decode_method_policy_into(read_len_delimited(&mut buf)?, mp)?;
         } else {
             skip(wire, tag, &mut buf)?;
         }
@@ -500,8 +603,7 @@ fn decode_method_options(mut buf: &[u8]) -> Result<Option<MethodPolicy>, BuildCh
     Ok(policy)
 }
 
-fn decode_method_policy(mut buf: &[u8]) -> Result<MethodPolicy, BuildCheckError> {
-    let mut mp = MethodPolicy::default();
+fn decode_method_policy_into(mut buf: &[u8], mp: &mut MethodPolicy) -> Result<(), BuildCheckError> {
     while buf.has_remaining() {
         let (tag, wire) = decode_key(&mut buf)?;
         match (tag, wire) {
@@ -519,7 +621,7 @@ fn decode_method_policy(mut buf: &[u8]) -> Result<MethodPolicy, BuildCheckError>
             _ => skip(wire, tag, &mut buf)?,
         }
     }
-    Ok(mp)
+    Ok(())
 }
 
 fn decode_rate_limit(mut buf: &[u8]) -> Result<RateLimit, BuildCheckError> {
@@ -742,5 +844,122 @@ message FilterResponse {}
         assert!(vs.iter().any(|v| v.invariant == Invariant::I8));
         // FilterByUser tem target=true com reason e min_role=ADMIN_ROLE, logo não viola I7/I12
         assert!(!vs.iter().any(|v| v.target.contains("FilterByUser")));
+    }
+
+    /// Constrói um `FileDescriptorSet` binário mínimo com extensão `(vexrs.policy.v1.method)` preservada
+    /// cujo `input_type` aponta para um tipo ausente do conjunto, para testar falha fechada (E1 / H2.1).
+    fn encode_varint_u64(mut v: u64, out: &mut Vec<u8>) {
+        loop {
+            let mut b = (v & 0x7f) as u8;
+            v >>= 7;
+            if v != 0 {
+                b |= 0x80;
+            }
+            out.push(b);
+            if v == 0 {
+                break;
+            }
+        }
+    }
+
+    fn encode_ld(field: u32, payload: &[u8], out: &mut Vec<u8>) {
+        encode_varint_u64(((field as u64) << 3) | 2, out);
+        encode_varint_u64(payload.len() as u64, out);
+        out.extend_from_slice(payload);
+    }
+
+    fn encode_varint_field(field: u32, val: u64, out: &mut Vec<u8>) {
+        encode_varint_u64((field as u64) << 3, out);
+        encode_varint_u64(val, out);
+    }
+
+    #[test]
+    fn unresolved_request_type_is_rejected_instead_of_failing_open() {
+        // MethodPolicy { auth: REQUIRED (1), scope: TENANT (1), min_role: MEMBER (1), api_key: DENIED (2) }
+        let mut mp = Vec::new();
+        encode_varint_field(1, 1, &mut mp);
+        encode_varint_field(2, 1, &mut mp);
+        encode_varint_field(3, 1, &mut mp);
+        encode_varint_field(4, 2, &mut mp);
+
+        // MethodOptions { [50101] = mp }
+        let mut m_opts = Vec::new();
+        encode_ld(EXT_METHOD_POLICY, &mp, &mut m_opts);
+
+        // MethodDescriptorProto { name = "Ghost", input_type = ".app.api.ghost.v1.MissingRequest", options = m_opts }
+        let mut method = Vec::new();
+        encode_ld(1, b"Ghost", &mut method);
+        encode_ld(2, b".app.api.ghost.v1.MissingRequest", &mut method);
+        encode_ld(4, &m_opts, &mut method);
+
+        // ServiceDescriptorProto { name = "GhostService", method = [method] }
+        let mut service = Vec::new();
+        encode_ld(1, b"GhostService", &mut service);
+        encode_ld(2, &method, &mut service);
+
+        // FileDescriptorProto { package = "app.api.ghost.v1", service = [service] }
+        let mut file = Vec::new();
+        encode_ld(2, b"app.api.ghost.v1", &mut file);
+        encode_ld(6, &service, &mut file);
+
+        // FileDescriptorSet { file = [file] }
+        let mut fds = Vec::new();
+        encode_ld(1, &file, &mut fds);
+
+        let err = policy_model_from_descriptor_bytes(&fds)
+            .expect_err("tipo de requisição ausente deve falhar fechado, nunca virar lista vazia");
+        assert!(
+            matches!(err, BuildCheckError::UnresolvedRequestType { .. }),
+            "esperado UnresolvedRequestType, obtido: {:?}",
+            err
+        );
+    }
+
+    #[test]
+    fn protoc_missing_and_too_old_return_actionable_errors() {
+        let root = repo_root();
+        let vexrs_proto = root.join("proto");
+        let err = compile_descriptor_bytes_with_protoc(
+            &[vexrs_proto.as_path()],
+            "/caminho/inexistente/protoc",
+        )
+        .unwrap_err();
+        assert!(
+            matches!(err, BuildCheckError::ProtocMissing(ref msg) if msg.contains("PROTOC")),
+            "esperado ProtocMissing com instruções, obtido: {:?}",
+            err
+        );
+
+        assert_eq!(parse_protoc_version("libprotoc 3.15.0"), Some((3, 15)));
+        assert_eq!(parse_protoc_version("libprotoc 36.2"), Some((36, 2)));
+        assert_eq!(parse_protoc_version("libprotoc 25.1-rc1"), Some((25, 1)));
+
+        let tmp_dir =
+            std::env::temp_dir().join(format!("vexrs_fake_protoc_{}", std::process::id()));
+        fs::create_dir_all(&tmp_dir).unwrap();
+        #[cfg(windows)]
+        let fake_protoc = {
+            let p = tmp_dir.join("protoc_old.cmd");
+            fs::write(&p, "@echo off\r\necho libprotoc 3.11.4\r\n").unwrap();
+            p
+        };
+        #[cfg(not(windows))]
+        let fake_protoc = {
+            use std::os::unix::fs::PermissionsExt;
+            let p = tmp_dir.join("protoc_old.sh");
+            fs::write(&p, "#!/bin/sh\necho 'libprotoc 3.11.4'\n").unwrap();
+            let mut perms = fs::metadata(&p).unwrap().permissions();
+            perms.set_mode(0o755);
+            fs::set_permissions(&p, perms).unwrap();
+            p
+        };
+
+        let old_err = check_protoc_version(fake_protoc.to_str().unwrap()).unwrap_err();
+        let _ = fs::remove_dir_all(&tmp_dir);
+        assert!(
+            matches!(old_err, BuildCheckError::ProtocTooOld { .. }),
+            "esperado ProtocTooOld, obtido: {:?}",
+            old_err
+        );
     }
 }

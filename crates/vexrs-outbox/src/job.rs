@@ -1,5 +1,7 @@
 //! Propagação do contexto de segurança para jobs (`JobContext`, spec §7.13, ADR-024).
 //!
+//! **Experimental:** criptografia própria; não usar em produção até H1.2 (veja `docs/HARDENING.md` H1).
+//!
 //! Regras implementadas:
 //! - Credenciais reais (`Bearer`, `x-api-key`) nunca entram em `JobContext`.
 //! - O worker autentica-se como `Actor::Service`, *em nome de* `on_behalf_of`.
@@ -10,7 +12,9 @@
 //! - Apenas `verify*` produz [`VerifiedJob`] e libera [`VerifiedJob::tenant_scope`].
 
 use std::collections::HashMap;
+use std::fmt;
 use std::fmt::Write as _;
+use std::sync::atomic::{compiler_fence, Ordering};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use vexrs_core::{Actor, AuthorizedState, OrganizationId, Role, TenantId, TenantScope, UserId};
@@ -20,6 +24,12 @@ use crate::{ensure_no_credentials, OutboxScope};
 
 /// TTL padrão de um `JobContext` (ADR-024): 15 minutos.
 pub const DEFAULT_JOB_TTL: Duration = Duration::from_secs(15 * 60);
+/// Tamanho máximo aceito para o envelope codificado antes de qualquer alocação (H1.5).
+pub const MAX_ENVELOPE_LEN: usize = 2048;
+/// Tolerância padrão de relógio para `issued_at` no futuro (H1.5): 30 segundos.
+pub const DEFAULT_CLOCK_SKEW: Duration = Duration::from_secs(30);
+/// Tamanho mínimo recomendado para chaves HMAC-SHA256 (H1.5): 32 bytes.
+pub const MIN_HMAC_KEY_LEN: usize = 32;
 
 #[derive(Debug, thiserror::Error, VexrsError)]
 pub enum JobError {
@@ -64,9 +74,17 @@ pub enum JobError {
     ScopeUnavailable,
 }
 
-/// Verificador de revogação de usuário após enfileiramento (ADR-024).
+/// Verificador de revogação de ator após enfileiramento (ADR-024).
 pub trait RevocationChecker: Send + Sync {
     fn is_user_revoked(&self, user: &UserId) -> bool;
+
+    /// Verifica revogação para qualquer ator (`User`, `ApiKey`, `ResourceHolder`, `Service`).
+    fn is_actor_revoked(&self, actor: &Actor) -> bool {
+        match actor {
+            Actor::User(uid) => self.is_user_revoked(uid),
+            _ => false,
+        }
+    }
 }
 
 /// Contexto mínimo de segurança propagado para workers (spec §7.13).
@@ -198,6 +216,11 @@ impl SignedJobContext {
     }
 
     pub fn decode(raw: &str) -> Result<Self, JobError> {
+        if raw.len() > MAX_ENVELOPE_LEN {
+            return Err(JobError::InvalidInput(
+                "envelope JobContext excede o limite de tamanho",
+            ));
+        }
         let parts: Vec<&str> = raw.split('.').collect();
         if parts.len() != 13 {
             return Err(JobError::InvalidInput("envelope JobContext malformado"));
@@ -245,11 +268,50 @@ impl SignedJobContext {
     }
 }
 
+/// Material de chave HMAC protegido contra vazamento em logs (`Debug` redigido, sem `Display`).
+struct SecretBytes(Vec<u8>);
+
+impl SecretBytes {
+    fn new(bytes: Vec<u8>) -> Self {
+        Self(bytes)
+    }
+
+    fn as_slice(&self) -> &[u8] {
+        &self.0
+    }
+
+    fn duplicate(&self) -> Self {
+        Self(self.0.clone())
+    }
+}
+
+impl fmt::Debug for SecretBytes {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "SecretBytes([REDACTED; {} bytes])", self.0.len())
+    }
+}
+
+impl Drop for SecretBytes {
+    fn drop(&mut self) {
+        // Zera o buffer em Rust seguro; será substituído por `zeroize::Zeroizing` em H1.2.
+        self.0.fill(0);
+        compiler_fence(Ordering::SeqCst);
+    }
+}
+
 /// Anel de chaves HMAC-SHA256 rotacionável para assinatura/verificação de jobs.
-#[derive(Debug, Clone)]
 pub struct JobKeyRing {
     active_key_id: String,
-    keys: HashMap<String, Vec<u8>>,
+    keys: HashMap<String, SecretBytes>,
+}
+
+impl fmt::Debug for JobKeyRing {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("JobKeyRing")
+            .field("active_key_id", &self.active_key_id)
+            .field("keys", &self.keys)
+            .finish()
+    }
 }
 
 impl JobKeyRing {
@@ -262,15 +324,28 @@ impl JobKeyRing {
             return Err(JobError::InvalidInput("key_id vazio"));
         }
         let secret_bytes = secret.as_ref().to_vec();
-        if secret_bytes.len() < 16 {
-            return Err(JobError::InvalidInput("chave HMAC deve ter >= 16 bytes"));
+        if secret_bytes.len() < MIN_HMAC_KEY_LEN {
+            return Err(JobError::InvalidInput("chave HMAC deve ter >= 32 bytes"));
         }
         let mut keys = HashMap::new();
-        keys.insert(id.clone(), secret_bytes);
+        keys.insert(id.clone(), SecretBytes::new(secret_bytes));
         Ok(Self {
             active_key_id: id,
             keys,
         })
+    }
+
+    /// Duplicação explícita do anel de chaves (sem `Clone` implícito para evitar cópias acidentais de segredo).
+    pub fn duplicate(&self) -> Self {
+        let keys = self
+            .keys
+            .iter()
+            .map(|(k, v)| (k.clone(), v.duplicate()))
+            .collect();
+        Self {
+            active_key_id: self.active_key_id.clone(),
+            keys,
+        }
     }
 
     /// Adiciona ou promove nova chave ativa mantendo as chaves antigas para verificação durante a janela de rotação.
@@ -284,10 +359,10 @@ impl JobKeyRing {
             return Err(JobError::InvalidInput("key_id vazio"));
         }
         let secret_bytes = secret.as_ref().to_vec();
-        if secret_bytes.len() < 16 {
-            return Err(JobError::InvalidInput("chave HMAC deve ter >= 16 bytes"));
+        if secret_bytes.len() < MIN_HMAC_KEY_LEN {
+            return Err(JobError::InvalidInput("chave HMAC deve ter >= 32 bytes"));
         }
-        self.keys.insert(id.clone(), secret_bytes);
+        self.keys.insert(id.clone(), SecretBytes::new(secret_bytes));
         self.active_key_id = id;
         Ok(())
     }
@@ -305,7 +380,7 @@ impl JobKeyRing {
             .get(&self.active_key_id)
             .ok_or_else(|| JobError::UnknownKey(self.active_key_id.clone()))?;
         let mac_input = canonical_signing_bytes(&self.active_key_id, ctx);
-        let tag = hmac_sha256(secret, &mac_input);
+        let tag = hmac_sha256(secret.as_slice(), &mac_input);
         Ok(SignedJobContext {
             key_id: self.active_key_id.clone(),
             context: ctx.clone(),
@@ -323,7 +398,7 @@ impl JobKeyRing {
             return Err(JobError::InvalidSignature);
         }
         let mac_input = canonical_signing_bytes(&signed.key_id, &signed.context);
-        let expected = hmac_sha256(secret, &mac_input);
+        let expected = hmac_sha256(secret.as_slice(), &mac_input);
         if !constant_time_eq(&expected, &provided) {
             return Err(JobError::InvalidSignature);
         }
@@ -430,6 +505,8 @@ pub struct JobVerifier<'a> {
     expected_purpose: Option<String>,
     revocation: Option<&'a dyn RevocationChecker>,
     max_delegation_depth: u8,
+    max_ttl: Duration,
+    clock_skew: Duration,
 }
 
 impl<'a> JobVerifier<'a> {
@@ -440,6 +517,8 @@ impl<'a> JobVerifier<'a> {
             expected_purpose: None,
             revocation: None,
             max_delegation_depth: 0,
+            max_ttl: DEFAULT_JOB_TTL,
+            clock_skew: DEFAULT_CLOCK_SKEW,
         }
     }
 
@@ -455,6 +534,16 @@ impl<'a> JobVerifier<'a> {
 
     pub fn with_max_delegation_depth(mut self, max_depth: u8) -> Self {
         self.max_delegation_depth = max_depth;
+        self
+    }
+
+    pub fn with_max_ttl(mut self, max_ttl: Duration) -> Self {
+        self.max_ttl = max_ttl;
+        self
+    }
+
+    pub fn with_clock_skew(mut self, clock_skew: Duration) -> Self {
+        self.clock_skew = clock_skew;
         self
     }
 
@@ -479,7 +568,20 @@ impl<'a> JobVerifier<'a> {
         }
 
         let now_secs = to_unix_secs(now)?;
-        if now_secs >= ctx.expires_at_secs || ctx.expires_at_secs <= ctx.issued_at_secs {
+        if ctx.expires_at_secs <= ctx.issued_at_secs {
+            return Err(JobError::Expired);
+        }
+        if ctx.expires_at_secs - ctx.issued_at_secs > self.max_ttl.as_secs() {
+            return Err(JobError::InvalidInput(
+                "TTL do JobContext excede o máximo permitido",
+            ));
+        }
+        if ctx.issued_at_secs > now_secs.saturating_add(self.clock_skew.as_secs()) {
+            return Err(JobError::InvalidInput(
+                "issued_at no futuro além da tolerância",
+            ));
+        }
+        if now_secs >= ctx.expires_at_secs {
             return Err(JobError::Expired);
         }
 
@@ -493,10 +595,8 @@ impl<'a> JobVerifier<'a> {
         }
 
         if let Some(checker) = self.revocation {
-            if let Actor::User(ref uid) = ctx.on_behalf_of {
-                if checker.is_user_revoked(uid) {
-                    return Err(JobError::ActorRevoked(uid.to_string()));
-                }
+            if checker.is_actor_revoked(&ctx.on_behalf_of) {
+                return Err(JobError::ActorRevoked(actor_label(&ctx.on_behalf_of)));
             }
         }
 
@@ -507,6 +607,15 @@ impl<'a> JobVerifier<'a> {
             context: ctx.clone(),
             max_delegation_depth: self.max_delegation_depth,
         })
+    }
+}
+
+fn actor_label(actor: &Actor) -> String {
+    match actor {
+        Actor::User(u) => u.to_string(),
+        Actor::ApiKey { id } => id.clone(),
+        Actor::ResourceHolder { resource } => resource.clone(),
+        Actor::Service { name } => name.clone(),
     }
 }
 
@@ -797,7 +906,7 @@ mod tests {
     #[test]
     fn verify_produces_tenant_scope_and_service_actor() {
         let t0 = UNIX_EPOCH + Duration::from_secs(1_000_000);
-        let keyring = JobKeyRing::new("k1", b"super-secret-hmac-key-01").unwrap();
+        let keyring = JobKeyRing::new("k1", b"super-secret-hmac-key-01-32bytes").unwrap();
         let ctx = JobContext::from_state(&sample_state(), "corr_01", "notes.webhook", t0).unwrap();
         let signed = ctx.sign(&keyring).unwrap();
         let encoded = signed.encode();
@@ -828,7 +937,7 @@ mod tests {
     #[test]
     fn rejects_tampered_and_expired_jobs() {
         let t0 = UNIX_EPOCH + Duration::from_secs(1_000_000);
-        let keyring = JobKeyRing::new("k1", b"super-secret-hmac-key-01").unwrap();
+        let keyring = JobKeyRing::new("k1", b"super-secret-hmac-key-01-32bytes").unwrap();
         let ctx = JobContext::from_state(&sample_state(), "corr_02", "notes.webhook", t0).unwrap();
         let mut tampered = ctx.sign(&keyring).unwrap();
         tampered.context.scope = OutboxScope::Tenant {
@@ -860,12 +969,14 @@ mod tests {
     #[test]
     fn enforces_purpose_key_rotation_revocation_and_delegation() {
         let t0 = UNIX_EPOCH + Duration::from_secs(2_000_000);
-        let mut keyring = JobKeyRing::new("k1", b"super-secret-hmac-key-01").unwrap();
+        let mut keyring = JobKeyRing::new("k1", b"super-secret-hmac-key-01-32bytes").unwrap();
         let ctx = JobContext::from_state(&sample_state(), "corr_03", "notes.index", t0).unwrap();
         let signed = ctx.sign(&keyring).unwrap();
 
         // Rotaciona para k2 mantendo k1 válida; verifica ainda aceita k1.
-        keyring.rotate("k2", b"rotated-hmac-secret-key-02").unwrap();
+        keyring
+            .rotate("k2", b"rotated-hmac-secret-key-02-32byt")
+            .unwrap();
         let rev = ToggleRevocation(AtomicBool::new(false));
         let verifier = JobVerifier::new(&keyring, "notes-worker")
             .with_expected_purpose("notes.index")
@@ -908,7 +1019,7 @@ mod tests {
     #[test]
     fn delegation_respects_depth_limit_and_root_expiration() {
         let t0 = UNIX_EPOCH + Duration::from_secs(3_000_000);
-        let keyring = JobKeyRing::new("k1", b"super-secret-hmac-key-01").unwrap();
+        let keyring = JobKeyRing::new("k1", b"super-secret-hmac-key-01-32bytes").unwrap();
         let ctx =
             JobContext::from_state(&sample_state(), "corr_root", "notes.pipeline", t0).unwrap();
         let signed_root = ctx.sign(&keyring).unwrap();
@@ -938,5 +1049,432 @@ mod tests {
                 max_depth: 1
             })
         ));
+    }
+
+    #[test]
+    fn fips_180_4_sha256_test_vectors() {
+        assert_eq!(
+            hex_encode(&sha256(b"")),
+            "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        );
+        assert_eq!(
+            hex_encode(&sha256(b"abc")),
+            "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+        );
+        assert_eq!(
+            hex_encode(&sha256(
+                b"abcdbcdecdefdefgefghfghighijhijkijkljklmklmnlmnomnopnopq"
+            )),
+            "248d6a61d20638b8e5c026930c3e6039a33ce45964ff2167f6ecedd419db06c1"
+        );
+        let one_million_a = vec![b'a'; 1_000_000];
+        assert_eq!(
+            hex_encode(&sha256(&one_million_a)),
+            "cdc76e5c9914fb9281a1c7e284d73e67f1809a48a497200e046d39ccc7112cd0"
+        );
+
+        // Fronteiras de padding do bloco de 64 bytes (55, 56, 57, 63, 64, 65).
+        let boundaries = [
+            (
+                55usize,
+                "9f4390f8d30c2dd92ec9f095b65e2b9ae9b0a925a5258e241c9f1e910f734318",
+            ),
+            (
+                56,
+                "b35439a4ac6f0948b6d6f9e3c6af0f5f590ce20f1bde7090ef7970686ec6738a",
+            ),
+            (
+                57,
+                "f13b2d724659eb3bf47f2dd6af1accc87b81f09f59f2b75e5c0bed6589dfe8c6",
+            ),
+            (
+                63,
+                "7d3e74a05d7db15bce4ad9ec0658ea98e3f06eeecf16b4c6fff2da457ddc2f34",
+            ),
+            (
+                64,
+                "ffe054fe7ae0cb6dc65c3af9b61d5209f439851db43d0ba5997337df154668eb",
+            ),
+            (
+                65,
+                "635361c48bb9eab14198e76ea8ab7f1a41685d6ad62aa9146d301d4f17eb0ae0",
+            ),
+        ];
+        for (len, expected) in boundaries {
+            let input = vec![b'a'; len];
+            assert_eq!(
+                hex_encode(&sha256(&input)),
+                expected,
+                "falha na fronteira de padding len={}",
+                len
+            );
+        }
+    }
+
+    #[test]
+    fn rfc4231_hmac_sha256_all_test_vectors() {
+        // Test Case 1
+        assert_eq!(
+            hex_encode(&hmac_sha256(&[0x0b; 20], b"Hi There")),
+            "b0344c61d8db38535ca8afceaf0bf12b881dc200c9833da726e9376c2e32cff7"
+        );
+        // Test Case 2
+        assert_eq!(
+            hex_encode(&hmac_sha256(b"Jefe", b"what do ya want for nothing?")),
+            "5bdcc146bf60754e6a042426089575c75a003f089d2739839dec58b964ec3843"
+        );
+        // Test Case 3
+        assert_eq!(
+            hex_encode(&hmac_sha256(&[0xaa; 20], &[0xdd; 50])),
+            "773ea91e36800e46854db8ebd09181a72959098b3ef8c122d9635514ced565fe"
+        );
+        // Test Case 4
+        let key4 = hex_decode("0102030405060708090a0b0c0d0e0f10111213141516171819").unwrap();
+        assert_eq!(
+            hex_encode(&hmac_sha256(&key4, &[0xcd; 50])),
+            "82558a389a443c0ea4cc819899f2083a85f0faa3e578f8077a2e3ff46729665b"
+        );
+        // Test Case 5 (RFC 4231 §4.6 mostra truncamento para 128 bits = primeiros 32 hex chars)
+        let mac5 = hex_encode(&hmac_sha256(&[0x0c; 20], b"Test With Truncation"));
+        assert_eq!(
+            mac5,
+            "a3b6167473100ee06e0c796c2955552bfa6f7c0a6a8aef8b93f860aab0cd20c5"
+        );
+        assert!(mac5.starts_with("a3b6167473100ee06e0c796c2955552b"));
+        // Test Case 6 (chave > 64 bytes)
+        assert_eq!(
+            hex_encode(&hmac_sha256(
+                &[0xaa; 131],
+                b"Test Using Larger Than Block-Size Key - Hash Key First"
+            )),
+            "60e431591ee0b67f0d8a26aacbf5b77f8e0bc6213728c5140546040f0ee37f54"
+        );
+        // Test Case 7 (chave > 64 bytes e dado > 64 bytes)
+        assert_eq!(
+            hex_encode(&hmac_sha256(
+                &[0xaa; 131],
+                b"This is a test using a larger than block-size key and a larger than block-size data. The key needs to be hashed before being used by the HMAC algorithm."
+            )),
+            "9b09ffa71b942fcb27635fbcd5b0e944bfdc63644f0713938a7f51535c3a35e2"
+        );
+    }
+
+    fn flip_ascii_char_bit(s: &str, idx: usize, bit: u8) -> String {
+        let mut bytes = s.as_bytes().to_vec();
+        bytes[idx] ^= 1u8 << bit;
+        String::from_utf8(bytes).expect("flip em ASCII permanece UTF-8 válido")
+    }
+
+    #[test]
+    fn property_bit_flip_in_any_field_or_signature_yields_invalid_signature() {
+        let t0 = UNIX_EPOCH + Duration::from_secs(1_700_000);
+        let keyring = JobKeyRing::new("k1", b"super-secret-hmac-key-01-32bytes").unwrap();
+        let verifier = JobVerifier::new(&keyring, "notes-worker");
+
+        // Gerador determinístico simples (xorshift64) para variar entradas sem dependência externa.
+        let mut rng = 0x9e37_79b9_7f4a_7c15u64;
+        let mut next_u64 = || {
+            rng ^= rng << 13;
+            rng ^= rng >> 7;
+            rng ^= rng << 17;
+            rng
+        };
+
+        for round in 0..32 {
+            let corr = format!("corr_{:016x}", next_u64());
+            let purpose = format!("notes.op_{}", round % 5);
+            let ctx = JobContext::from_state(&sample_state(), corr, purpose, t0).unwrap();
+            let signed = ctx.sign(&keyring).unwrap();
+
+            // 1. Flip de 1 bit na assinatura (cada posição hex).
+            let sig_bytes = hex_decode(&signed.signature_hex).unwrap();
+            for byte_idx in 0..sig_bytes.len() {
+                for bit in [0u8, 3, 7] {
+                    let mut mutated = sig_bytes.clone();
+                    mutated[byte_idx] ^= 1u8 << bit;
+                    let mut bad = signed.clone();
+                    bad.signature_hex = hex_encode(&mutated);
+                    assert!(
+                        matches!(
+                            verifier.verify_signed(&bad, t0 + Duration::from_secs(5)),
+                            Err(JobError::InvalidSignature)
+                        ),
+                        "flip na assinatura byte={} bit={} deveria falhar",
+                        byte_idx,
+                        bit
+                    );
+                }
+            }
+
+            // 2. Mutação em cada campo do contexto.
+            let mut bad_corr = signed.clone();
+            bad_corr.context.correlation_id =
+                flip_ascii_char_bit(&signed.context.correlation_id, 0, 0);
+            assert!(matches!(
+                verifier.verify_signed(&bad_corr, t0 + Duration::from_secs(5)),
+                Err(JobError::InvalidSignature)
+            ));
+
+            let mut bad_purpose = signed.clone();
+            bad_purpose.context.purpose = flip_ascii_char_bit(&signed.context.purpose, 0, 0);
+            assert!(matches!(
+                verifier.verify_signed(&bad_purpose, t0 + Duration::from_secs(5)),
+                Err(JobError::InvalidSignature)
+            ));
+
+            let mut bad_iat = signed.clone();
+            bad_iat.context.issued_at_secs ^= 1;
+            assert!(matches!(
+                verifier.verify_signed(&bad_iat, t0 + Duration::from_secs(5)),
+                Err(JobError::InvalidSignature)
+            ));
+
+            let mut bad_exp = signed.clone();
+            bad_exp.context.expires_at_secs ^= 1;
+            assert!(matches!(
+                verifier.verify_signed(&bad_exp, t0 + Duration::from_secs(5)),
+                Err(JobError::InvalidSignature)
+            ));
+
+            let mut bad_depth = signed.clone();
+            bad_depth.context.depth ^= 1;
+            assert!(matches!(
+                verifier.verify_signed(&bad_depth, t0 + Duration::from_secs(5)),
+                Err(JobError::InvalidSignature)
+            ));
+
+            let mut bad_scope = signed.clone();
+            bad_scope.context.scope = OutboxScope::Tenant {
+                organization: OrganizationId::from_proto("acme").unwrap(),
+                tenant: OrganizationId::from_proto("staging")
+                    .unwrap()
+                    .as_str()
+                    .parse::<String>()
+                    .map(|s| TenantId::from_proto(&s).unwrap())
+                    .unwrap(),
+            };
+            assert!(matches!(
+                verifier.verify_signed(&bad_scope, t0 + Duration::from_secs(5)),
+                Err(JobError::InvalidSignature)
+            ));
+
+            let mut bad_actor = signed.clone();
+            bad_actor.context.on_behalf_of = Actor::User(UserId::from_proto("bob").unwrap());
+            assert!(matches!(
+                verifier.verify_signed(&bad_actor, t0 + Duration::from_secs(5)),
+                Err(JobError::InvalidSignature)
+            ));
+        }
+    }
+
+    #[test]
+    fn canonicalization_prevents_delimiter_and_sliding_length_collisions() {
+        let t0 = UNIX_EPOCH + Duration::from_secs(1_000_000);
+        let mk = |corr: &str, purpose: &str| {
+            JobContext::from_state(&sample_state(), corr, purpose, t0).unwrap()
+        };
+
+        // Comprimentos que "deslizam" entre correlation_id e purpose.
+        let a = canonical_signing_bytes("k1", &mk("ab", "c"));
+        let b = canonical_signing_bytes("k1", &mk("a", "bc"));
+        assert_ne!(a, b);
+
+        // Delimitadores usados no próprio formato canônico (`\n`, `:`, `.`).
+        let c = canonical_signing_bytes("k1", &mk("a\n1:b", "c"));
+        let d = canonical_signing_bytes("k1", &mk("a", "1:b\nc"));
+        assert_ne!(c, d);
+
+        let e = canonical_signing_bytes("k1:v1", &mk("x.y", "z"));
+        let f = canonical_signing_bytes("k1", &mk("v1:x.y", "z"));
+        assert_ne!(e, f);
+    }
+
+    #[test]
+    fn key_rotation_accepts_non_retired_old_key_and_rejects_retired_key() {
+        let t0 = UNIX_EPOCH + Duration::from_secs(2_500_000);
+        let mut ring = JobKeyRing::new("k1", b"first-hmac-secret-key-at-least-32b").unwrap();
+        let ctx = JobContext::from_state(&sample_state(), "corr_rot", "notes.sync", t0).unwrap();
+        let signed_k1 = ctx.sign(&ring).unwrap();
+
+        ring.rotate("k2", b"second-hmac-secret-key-at-least-32b")
+            .unwrap();
+        let signed_k2 = ctx.sign(&ring).unwrap();
+
+        let verifier = JobVerifier::new(&ring, "worker");
+        assert!(verifier
+            .verify_signed(&signed_k1, t0 + Duration::from_secs(1))
+            .is_ok());
+        assert!(verifier
+            .verify_signed(&signed_k2, t0 + Duration::from_secs(1))
+            .is_ok());
+
+        // Não pode aposentar a chave ativa.
+        assert!(!ring.retire_key("k2"));
+        assert!(ring.retire_key("k1"));
+
+        let verifier_after = JobVerifier::new(&ring, "worker");
+        assert!(matches!(
+            verifier_after.verify_signed(&signed_k1, t0 + Duration::from_secs(1)),
+            Err(JobError::UnknownKey(_))
+        ));
+        assert!(verifier_after
+            .verify_signed(&signed_k2, t0 + Duration::from_secs(1))
+            .is_ok());
+    }
+
+    #[test]
+    fn keyring_debug_never_prints_key_material() {
+        let ring = JobKeyRing::new("k1", b"super-secret-hmac-key-01-32bytes").unwrap();
+        let dump = format!("{:?}", ring);
+        assert!(!dump.contains("super-secret"));
+        // `Vec<u8>` derivado imprime os bytes em decimal (ex.: [115, 117, ...]): garanta que não há lista de números.
+        assert!(!dump.contains("[115"));
+    }
+
+    #[test]
+    fn enforces_envelope_size_min_key_len_max_ttl_and_clock_skew_boundaries() {
+        // Chave mínima de 32 bytes (H1.5): 31 falha, 32 passa.
+        assert!(matches!(
+            JobKeyRing::new("k1", [0x11u8; 31]),
+            Err(JobError::InvalidInput(_))
+        ));
+        let mut ring = JobKeyRing::new("k1", [0x11u8; 32]).unwrap();
+        assert!(matches!(
+            ring.rotate("k2", [0x22u8; 31]),
+            Err(JobError::InvalidInput(_))
+        ));
+        ring.rotate("k2", [0x22u8; 32]).unwrap();
+
+        // Envelope acima de MAX_ENVELOPE_LEN (2048 bytes) falha antes de decodificar.
+        let over_limit = "a".repeat(MAX_ENVELOPE_LEN + 1);
+        assert!(matches!(
+            SignedJobContext::decode(&over_limit),
+            Err(JobError::InvalidInput(_))
+        ));
+        // Exatamente MAX_ENVELOPE_LEN ainda passa pela checagem de tamanho (falha por formato, não por limite de tamanho).
+        let at_limit = "a".repeat(MAX_ENVELOPE_LEN);
+        assert!(matches!(
+            SignedJobContext::decode(&at_limit),
+            Err(JobError::InvalidInput("envelope JobContext malformado"))
+        ));
+
+        let t0 = UNIX_EPOCH + Duration::from_secs(5_000_000);
+        // TTL máximo: exatamente DEFAULT_JOB_TTL passa; +1s falha.
+        let ctx_exact_ttl = JobContext::new(
+            OutboxScope::from(&sample_state()),
+            sample_state().actor(),
+            "corr_ttl_ok",
+            "notes.sync",
+            t0,
+            DEFAULT_JOB_TTL,
+        )
+        .unwrap()
+        .sign(&ring)
+        .unwrap();
+        let verifier = JobVerifier::new(&ring, "worker");
+        assert!(verifier.verify_signed(&ctx_exact_ttl, t0).is_ok());
+
+        let ctx_over_ttl = JobContext::new(
+            OutboxScope::from(&sample_state()),
+            sample_state().actor(),
+            "corr_ttl_bad",
+            "notes.sync",
+            t0,
+            DEFAULT_JOB_TTL + Duration::from_secs(1),
+        )
+        .unwrap()
+        .sign(&ring)
+        .unwrap();
+        assert!(matches!(
+            verifier.verify_signed(&ctx_over_ttl, t0),
+            Err(JobError::InvalidInput(_))
+        ));
+
+        // Clock skew: issued_at exatamente now + 30s passa; now + 31s falha.
+        let now = t0 - DEFAULT_CLOCK_SKEW;
+        assert!(verifier.verify_signed(&ctx_exact_ttl, now).is_ok());
+        let too_early = t0 - DEFAULT_CLOCK_SKEW - Duration::from_secs(1);
+        assert!(matches!(
+            verifier.verify_signed(&ctx_exact_ttl, too_early),
+            Err(JobError::InvalidInput(_))
+        ));
+    }
+
+    struct ApiKeyAndResourceRevocation;
+    impl RevocationChecker for ApiKeyAndResourceRevocation {
+        fn is_user_revoked(&self, _user: &UserId) -> bool {
+            false
+        }
+
+        fn is_actor_revoked(&self, actor: &Actor) -> bool {
+            matches!(
+                actor,
+                Actor::ApiKey { id } if id == "key_revoked"
+            ) || matches!(
+                actor,
+                Actor::ResourceHolder { resource } if resource == "doc_revoked"
+            )
+        }
+    }
+
+    #[test]
+    fn revokes_api_key_and_resource_holder_actors() {
+        let t0 = UNIX_EPOCH + Duration::from_secs(6_000_000);
+        let ring = JobKeyRing::new("k1", [0x33u8; 32]).unwrap();
+        let rev = ApiKeyAndResourceRevocation;
+        let verifier = JobVerifier::new(&ring, "worker").with_revocation_checker(&rev);
+
+        let api_key_ctx = JobContext::new(
+            OutboxScope::from(&sample_state()),
+            Actor::ApiKey {
+                id: "key_revoked".to_string(),
+            },
+            "corr_key",
+            "notes.export",
+            t0,
+            Duration::from_secs(60),
+        )
+        .unwrap()
+        .sign(&ring)
+        .unwrap();
+        assert!(matches!(
+            verifier.verify_signed(&api_key_ctx, t0 + Duration::from_secs(1)),
+            Err(JobError::ActorRevoked(ref id)) if id == "key_revoked"
+        ));
+
+        let holder_ctx = JobContext::new(
+            OutboxScope::from(&sample_state()),
+            Actor::ResourceHolder {
+                resource: "doc_revoked".to_string(),
+            },
+            "corr_res",
+            "notes.export",
+            t0,
+            Duration::from_secs(60),
+        )
+        .unwrap()
+        .sign(&ring)
+        .unwrap();
+        assert!(matches!(
+            verifier.verify_signed(&holder_ctx, t0 + Duration::from_secs(1)),
+            Err(JobError::ActorRevoked(ref id)) if id == "doc_revoked"
+        ));
+
+        let valid_api_key_ctx = JobContext::new(
+            OutboxScope::from(&sample_state()),
+            Actor::ApiKey {
+                id: "key_active".to_string(),
+            },
+            "corr_key_ok",
+            "notes.export",
+            t0,
+            Duration::from_secs(60),
+        )
+        .unwrap()
+        .sign(&ring)
+        .unwrap();
+        assert!(verifier
+            .verify_signed(&valid_api_key_ctx, t0 + Duration::from_secs(1))
+            .is_ok());
     }
 }

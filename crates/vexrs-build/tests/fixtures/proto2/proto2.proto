@@ -1,0 +1,21 @@
+syntax = "proto2";
+package app.api.proto2.v1;
+import "vexrs/policy/v1/policy.proto";
+
+service LegacyService {
+  option (vexrs.policy.v1.service) = { surface: API default_scope: TENANT };
+
+  rpc LegacyCall(LegacyRequest) returns (LegacyResponse) {
+    option (vexrs.policy.v1.method) = {
+      auth: REQUIRED
+      min_role: MEMBER
+      api_key: DENIED
+    };
+  }
+}
+
+message LegacyRequest {
+  optional string title = 1;
+}
+
+message LegacyResponse {}

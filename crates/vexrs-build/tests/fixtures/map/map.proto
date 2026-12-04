@@ -1,0 +1,21 @@
+syntax = "proto3";
+package app.api.maps.v1;
+import "vexrs/policy/v1/policy.proto";
+
+service MapService {
+  option (vexrs.policy.v1.service) = { surface: API default_scope: TENANT };
+
+  rpc Tag(TagRequest) returns (TagResponse) {
+    option (vexrs.policy.v1.method) = {
+      auth: REQUIRED
+      min_role: MEMBER
+      api_key: DENIED
+    };
+  }
+}
+
+message TagRequest {
+  map<string, string> labels = 1;
+}
+
+message TagResponse {}

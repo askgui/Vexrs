@@ -599,7 +599,9 @@ Rules:
 
 The same decision engine produces both these events and the `vexrs explain` diagnostics (§14.2), so the two never diverge.
 
-### 7.13 Security context propagation to jobs ✅
+### 7.13 Security context propagation to jobs 🚧 (experimental)
+
+> **Notice (H1.0):** implemented, **experimental** (custom cryptography in `crates/vexrs-outbox/src/job.rs`; do not use in production until H1.2/H1.3 in [`docs/HARDENING.md`](HARDENING.md) are completed).
 
 A job (worker, queue, outbox dispatch §7.10) runs outside the request. In `vexrs-outbox`, propagated context follows the rules decided in ADR-024:
 
@@ -1378,7 +1380,7 @@ None of this lands before v1.0.
 
 **How do I find out why a request was denied?** Every gate decision emits a structured event with `reason_code` (§7.12), and `vexrs explain` simulates the decision offline (§14.2). The detailed reason never goes to the client.
 
-**Does security context reach workers?** Yes ✅, in `vexrs-outbox` (§7.13, ADR-024). Credentials are never copied to queues; what travels is a signed `JobContext` (HMAC-SHA256 + `key_id`, 15 min default TTL), verified with `RevocationChecker` and with chained delegation denied by default, yielding `TenantScope` only via `JobContext::verify()`.
+**Does security context reach workers?** Implemented, **experimental** (see [`docs/HARDENING.md`](HARDENING.md) H1), in `vexrs-outbox` (§7.13, ADR-024). Credentials are never copied to queues; what travels is a signed `JobContext` (HMAC-SHA256 + `key_id`, 15 min default TTL), verified with `RevocationChecker` and with chained delegation denied by default, yielding `TenantScope` only via `JobContext::verify()`.
 
 **Does this already exist?** The idea of declaring policy in `.proto` and refusing to start without it exists in Go projects (see §1.6). In Rust, combined with a TypeScript/React client generated from the same contract, the full Vexrs core (`v0.0`–`v0.8`) is already implemented and offline-tested in this repository. It is **not** yet published on `crates.io` or `npm` (`publish = false` until v1.0), awaiting closure of external items (`buf`, real browser call, Postgres container, and Protobuf extension registration).
 

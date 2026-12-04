@@ -599,7 +599,9 @@ Regras:
 
 O mesmo motor de decisão gera os eventos e o diagnóstico de `vexrs explain` (§14.2), para que os dois nunca divirjam.
 
-### 7.13 Propagação do contexto de segurança para jobs ✅
+### 7.13 Propagação do contexto de segurança para jobs 🚧 (experimental)
+
+> **Aviso (H1.0):** implementado, **experimental** (criptografia própria em `crates/vexrs-outbox/src/job.rs`; não usar em produção até a conclusão de H1.2/H1.3 em [`docs/HARDENING.md`](HARDENING.md)).
 
 Um job (worker, fila, despacho da outbox §7.10) roda fora da requisição. Em `vexrs-outbox`, o contexto propagado segue as regras decididas no ADR-024:
 
@@ -1378,7 +1380,7 @@ Nada disso entra antes da v1.0.
 
 **Como descubro por que uma requisição foi negada?** Cada decisão do portão gera um evento estruturado com `reason_code` (§7.12), e o `vexrs explain` simula a decisão offline (§14.2). O motivo detalhado nunca vai ao cliente.
 
-**O contexto de segurança chega aos workers?** Sim ✅, em `vexrs-outbox` (§7.13, ADR-024). Credenciais nunca são copiadas para filas; o que trafega é um `JobContext` assinado (HMAC-SHA256 + `key_id`, TTL padrão de 15 min), verificado com `RevocationChecker` e sem delegação encadeada por padrão, que gera `TenantScope` somente via `JobContext::verify()`.
+**O contexto de segurança chega aos workers?** Implementado, **experimental** (veja [`docs/HARDENING.md`](HARDENING.md) H1), em `vexrs-outbox` (§7.13, ADR-024). Credenciais nunca são copiadas para filas; o que trafega é um `JobContext` assinado (HMAC-SHA256 + `key_id`, TTL padrão de 15 min), verificado com `RevocationChecker` e sem delegação encadeada por padrão, que gera `TenantScope` somente via `JobContext::verify()`.
 
 **Isso já existe?** A ideia de declarar política no `.proto` e recusar subir sem ela existe em projetos Go (veja a §1.6). Em Rust, combinada com um cliente TypeScript/React gerado do mesmo contrato, o núcleo completo do Vexrs (`v0.0`–`v0.8`) já está implementado e testado offline neste repositório. Ainda **não** está publicado em `crates.io` ou `npm` (`publish = false` até v1.0), aguardando o fechamento das pendências externas (`buf`, chamada real no navegador, container Postgres e registro da extensão Protobuf).
 

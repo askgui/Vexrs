@@ -1,0 +1,24 @@
+syntax = "proto3";
+package app.api.targetnoreason.v1;
+import "vexrs/policy/v1/policy.proto";
+
+service TargetNoReasonService {
+  option (vexrs.policy.v1.service) = { surface: API default_scope: TENANT };
+
+  rpc Filter(FilterRequest) returns (FilterResponse) {
+    option (vexrs.policy.v1.method) = {
+      auth: REQUIRED
+      min_role: ADMIN_ROLE
+      api_key: DENIED
+    };
+  }
+}
+
+message FilterRequest {
+  string user_id = 1 [(vexrs.policy.v1.field) = {
+    target: true
+    reason: "   "
+  }];
+}
+
+message FilterResponse {}

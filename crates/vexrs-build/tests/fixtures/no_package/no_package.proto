@@ -1,0 +1,21 @@
+syntax = "proto3";
+import "vexrs/policy/v1/policy.proto";
+
+service NoPackageService {
+  option (vexrs.policy.v1.service) = { surface: API default_scope: TENANT };
+
+  rpc Hello(HelloRequest) returns (HelloResponse) {
+    option (vexrs.policy.v1.method) = {
+      auth: REQUIRED
+      min_role: MEMBER
+      api_key: DENIED
+      read_only: true
+    };
+  }
+}
+
+message HelloRequest {
+  string name = 1;
+}
+
+message HelloResponse {}

@@ -1,0 +1,24 @@
+syntax = "proto3";
+package app.api.oneof.v1;
+import "vexrs/policy/v1/policy.proto";
+
+service OneofService {
+  option (vexrs.policy.v1.service) = { surface: API default_scope: TENANT };
+
+  rpc Submit(SubmitRequest) returns (SubmitResponse) {
+    option (vexrs.policy.v1.method) = {
+      auth: REQUIRED
+      min_role: MEMBER
+      api_key: DENIED
+    };
+  }
+}
+
+message SubmitRequest {
+  oneof target_ref {
+    string tenant_id = 1;
+    string label = 2;
+  }
+}
+
+message SubmitResponse {}
