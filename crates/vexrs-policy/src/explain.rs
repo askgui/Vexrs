@@ -1,0 +1,369 @@
+//! Diagnóstico offline de política (`vexrs explain`, spec §14.2, ADR-023).
+//!
+//! Roda apenas na CLI e no harness de testes (`TestApp::explain`), nunca como
+//! endpoint do servidor.
+
+use crate::model::{MethodInfo, PolicyModel, ServiceInfo};
+use crate::types::{ApiKeyAccess, Auth, MinRole, Scope, Surface};
+use crate::validate::effective_scope;
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SimulatedActor {
+    Anonymous,
+    Bearer { role: MinRole },
+    ApiKey { role: MinRole },
+    Service,
+    CredentialConflict,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ExplainRequest {
+    pub method: String,
+    pub actor: SimulatedActor,
+    pub scope: Option<Scope>,
+    pub is_member: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum StepStatus {
+    Pass,
+    Fail,
+    Skip,
+}
+
+impl StepStatus {
+    pub fn tag(self) -> &'static str {
+        match self {
+            StepStatus::Pass => "PASS",
+            StepStatus::Fail => "FAIL",
+            StepStatus::Skip => "SKIP",
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ExplainStep {
+    pub status: StepStatus,
+    pub stage: &'static str,
+    pub detail: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ExplainResult {
+    pub allowed: bool,
+    pub reason_code: Option<&'static str>,
+    pub steps: Vec<ExplainStep>,
+}
+
+fn find_method<'a>(
+    model: &'a PolicyModel,
+    target: &str,
+) -> Option<(&'a ServiceInfo, &'a MethodInfo)> {
+    let target = target.trim_start_matches('/');
+    for svc in &model.services {
+        let short_prefix = format!("{}/", svc.name);
+        let full_prefix = format!("{}/", svc.full_name());
+        for method in &svc.methods {
+            if target == format!("{}{}", full_prefix, method.name)
+                || target == format!("{}{}", short_prefix, method.name)
+            {
+                return Some((svc, method));
+            }
+        }
+    }
+    None
+}
+
+fn role_satisfies(have: MinRole, required: MinRole) -> bool {
+    match (have, required) {
+        (MinRole::Unspecified, _) | (_, MinRole::Unspecified) => false,
+        (MinRole::PlatformAdmin, MinRole::PlatformAdmin) => true,
+        (MinRole::PlatformAdmin, _) | (_, MinRole::PlatformAdmin) => false,
+        (MinRole::AdminRole, MinRole::Member | MinRole::AdminRole) => true,
+        (MinRole::Member, MinRole::Member) => true,
+        (MinRole::Member, MinRole::AdminRole) => false,
+    }
+}
+
+fn deny(steps: Vec<ExplainStep>, reason_code: &'static str) -> ExplainResult {
+    ExplainResult {
+        allowed: false,
+        reason_code: Some(reason_code),
+        steps,
+    }
+}
+
+pub fn explain(model: &PolicyModel, req: &ExplainRequest) -> ExplainResult {
+    let mut steps = Vec::new();
+
+    let Some((svc, method)) = find_method(model, &req.method) else {
+        steps.push(ExplainStep {
+            status: StepStatus::Fail,
+            stage: "Política",
+            detail: format!("método `{}` não encontrado no modelo", req.method),
+        });
+        return deny(steps, "POLICY_MISSING");
+    };
+
+    let (Some(svc_policy), Some(method_policy)) = (&svc.policy, &method.policy) else {
+        steps.push(ExplainStep {
+            status: StepStatus::Fail,
+            stage: "Política",
+            detail: "serviço ou método sem declaração de política".to_string(),
+        });
+        return deny(steps, "POLICY_MISSING");
+    };
+
+    let surface = svc_policy.surface;
+    let scope = effective_scope(method_policy, Some(svc_policy));
+
+    if method_policy.auth == Auth::Anonymous {
+        if surface == Surface::Internal {
+            steps.push(ExplainStep {
+                status: StepStatus::Fail,
+                stage: "Superfície",
+                detail: "INTERNAL não aceita chamadas anônimas".to_string(),
+            });
+            return deny(steps, "SURFACE_MISMATCH");
+        }
+        steps.push(ExplainStep {
+            status: StepStatus::Pass,
+            stage: "Autenticação",
+            detail: "método anônimo".to_string(),
+        });
+        steps.push(ExplainStep {
+            status: StepStatus::Pass,
+            stage: "Superfície",
+            detail: surface.as_str().to_string(),
+        });
+        steps.push(ExplainStep {
+            status: StepStatus::Skip,
+            stage: "Autorização do recurso",
+            detail: "responsabilidade do domínio (§12.3)".to_string(),
+        });
+        return ExplainResult {
+            allowed: true,
+            reason_code: None,
+            steps,
+        };
+    }
+
+    if method_policy.auth != Auth::Required {
+        steps.push(ExplainStep {
+            status: StepStatus::Fail,
+            stage: "Política",
+            detail: "auth está UNSPECIFIED".to_string(),
+        });
+        return deny(steps, "POLICY_MISSING");
+    }
+
+    let (actor_role, is_api_key, is_service) = match req.actor {
+        SimulatedActor::Anonymous => {
+            steps.push(ExplainStep {
+                status: StepStatus::Fail,
+                stage: "Autenticação",
+                detail: "credencial ausente em método REQUIRED".to_string(),
+            });
+            return deny(steps, "UNAUTHENTICATED");
+        }
+        SimulatedActor::CredentialConflict => {
+            steps.push(ExplainStep {
+                status: StepStatus::Fail,
+                stage: "Autenticação",
+                detail: "múltiplas credenciais em modo strict".to_string(),
+            });
+            return deny(steps, "CREDENTIAL_CONFLICT");
+        }
+        SimulatedActor::Bearer { role } => {
+            steps.push(ExplainStep {
+                status: StepStatus::Pass,
+                stage: "Autenticação",
+                detail: "credencial Bearer simulada".to_string(),
+            });
+            (role, false, false)
+        }
+        SimulatedActor::ApiKey { role } => {
+            steps.push(ExplainStep {
+                status: StepStatus::Pass,
+                stage: "Autenticação",
+                detail: "credencial API key simulada".to_string(),
+            });
+            (role, true, false)
+        }
+        SimulatedActor::Service => {
+            steps.push(ExplainStep {
+                status: StepStatus::Pass,
+                stage: "Autenticação",
+                detail: "credencial de serviço simulada".to_string(),
+            });
+            (MinRole::Member, false, true)
+        }
+    };
+
+    if surface == Surface::Internal && !is_service {
+        steps.push(ExplainStep {
+            status: StepStatus::Fail,
+            stage: "Superfície",
+            detail: "INTERNAL exige credencial de serviço".to_string(),
+        });
+        return deny(steps, "SURFACE_MISMATCH");
+    }
+
+    if is_api_key && method_policy.api_key != ApiKeyAccess::Allowed {
+        steps.push(ExplainStep {
+            status: StepStatus::Fail,
+            stage: "Superfície",
+            detail: format!("API key é {} neste método", method_policy.api_key.as_str()),
+        });
+        return deny(steps, "API_KEY_DENIED");
+    }
+
+    steps.push(ExplainStep {
+        status: StepStatus::Pass,
+        stage: "Superfície",
+        detail: surface.as_str().to_string(),
+    });
+
+    if let Some(requested_scope) = req.scope {
+        if requested_scope != scope {
+            steps.push(ExplainStep {
+                status: StepStatus::Fail,
+                stage: "Pertencimento ao escopo",
+                detail: format!(
+                    "exige {}, simulado {}",
+                    scope.as_str(),
+                    requested_scope.as_str()
+                ),
+            });
+            return deny(steps, "SURFACE_MISMATCH");
+        }
+    }
+
+    if matches!(scope, Scope::Tenant | Scope::Organization) && !req.is_member {
+        steps.push(ExplainStep {
+            status: StepStatus::Fail,
+            stage: "Pertencimento ao escopo",
+            detail: "principal não pertence ao escopo".to_string(),
+        });
+        return deny(steps, "NOT_A_MEMBER");
+    }
+
+    steps.push(ExplainStep {
+        status: StepStatus::Pass,
+        stage: "Pertencimento ao escopo",
+        detail: format!("{} simulado", scope.as_str().to_lowercase()),
+    });
+
+    if method_policy.min_role == MinRole::Unspecified {
+        steps.push(ExplainStep {
+            status: StepStatus::Fail,
+            stage: "Papel mínimo",
+            detail: "min_role está UNSPECIFIED".to_string(),
+        });
+        return deny(steps, "POLICY_MISSING");
+    }
+
+    if !role_satisfies(actor_role, method_policy.min_role) {
+        steps.push(ExplainStep {
+            status: StepStatus::Fail,
+            stage: "Papel mínimo",
+            detail: format!(
+                "exige {}, simulado {}",
+                method_policy.min_role.as_str(),
+                actor_role.as_str()
+            ),
+        });
+        return deny(steps, "INSUFFICIENT_ROLE");
+    }
+
+    steps.push(ExplainStep {
+        status: StepStatus::Pass,
+        stage: "Papel mínimo",
+        detail: format!(
+            "exige {}, simulado {}",
+            method_policy.min_role.as_str(),
+            actor_role.as_str()
+        ),
+    });
+    steps.push(ExplainStep {
+        status: StepStatus::Skip,
+        stage: "Autorização do recurso",
+        detail: "responsabilidade do domínio (§12.3)".to_string(),
+    });
+
+    ExplainResult {
+        allowed: true,
+        reason_code: None,
+        steps,
+    }
+}
+
+pub fn format_explain(res: &ExplainResult) -> String {
+    let mut out = String::new();
+    for step in &res.steps {
+        out.push_str(&format!(
+            "[{}] {:<24} {}\n",
+            step.status.tag(),
+            step.stage,
+            step.detail
+        ));
+    }
+    out.push('\n');
+    if res.allowed {
+        out.push_str("Decisão: ALLOW\n");
+    } else {
+        out.push_str(&format!(
+            "Decisão: DENY  ·  reason_code: {}\n",
+            res.reason_code.unwrap_or("UNKNOWN")
+        ));
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::demo;
+
+    #[test]
+    fn member_on_delete_note_is_denied_with_insufficient_role() {
+        let model = demo::valid_model();
+        let res = explain(
+            &model,
+            &ExplainRequest {
+                method: "NotesService/DeleteNote".into(),
+                actor: SimulatedActor::Bearer {
+                    role: MinRole::Member,
+                },
+                scope: Some(Scope::Tenant),
+                is_member: true,
+            },
+        );
+        assert!(!res.allowed);
+        assert_eq!(res.reason_code, Some("INSUFFICIENT_ROLE"));
+        let rendered = format_explain(&res);
+        assert!(rendered.contains("[FAIL] Papel mínimo"));
+        assert!(rendered.contains("reason_code: INSUFFICIENT_ROLE"));
+    }
+
+    #[test]
+    fn admin_on_delete_note_is_allowed_with_domain_skip() {
+        let model = demo::valid_model();
+        let res = explain(
+            &model,
+            &ExplainRequest {
+                method: "app.api.notes.v1.NotesService/DeleteNote".into(),
+                actor: SimulatedActor::Bearer {
+                    role: MinRole::AdminRole,
+                },
+                scope: Some(Scope::Tenant),
+                is_member: true,
+            },
+        );
+        assert!(res.allowed);
+        assert!(res.reason_code.is_none());
+        let rendered = format_explain(&res);
+        assert!(rendered.contains("[SKIP] Autorização do recurso"));
+        assert!(rendered.contains("Decisão: ALLOW"));
+    }
+}

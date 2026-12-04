@@ -6,4 +6,5 @@ export const VEXRS_HEADERS = {
   idempotencyKey: "idempotency-key",
   idempotentReplay: "x-vexrs-idempotent-replay",
   version: "x-vexrs-version",
+  retryAfter: "retry-after",
 } as const;

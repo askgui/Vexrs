@@ -8,11 +8,15 @@
 //! de validação é testável sem toolchain de protobuf.
 
 pub mod demo;
+pub mod explain;
 pub mod model;
 pub mod report;
 pub mod types;
 pub mod validate;
 
+pub use explain::{
+    explain, format_explain, ExplainRequest, ExplainResult, ExplainStep, SimulatedActor, StepStatus,
+};
 pub use model::{FieldInfo, MethodInfo, PolicyModel, ServiceInfo};
 pub use types::{
     ApiKeyAccess, Auth, FieldPolicy, MethodPolicy, MinRole, RateKey, RateLimit, Scope,

@@ -20,4 +20,6 @@ vexrs-policy.workspace = true
 vexrs-server.workspace = true
 
 [dev-dependencies]
+bytes = "1"
+thiserror = "2"
 tokio = { version = "1", features = ["macros", "rt"] }

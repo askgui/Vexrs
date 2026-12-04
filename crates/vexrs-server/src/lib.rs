@@ -11,6 +11,7 @@
 //! - [`idempotency`]: cache e chave de idempotência (§7.7).
 //! - [`rate_limit`]: limitador de taxa por método/IP/ator/tenant (§7.8).
 //! - [`request`]: `RequestExt` para `tonic::Request<T>` (§7.3).
+//! - [`role_cache`]: cache de papéis com TTL e invalidação (§7.2, ADR-017).
 
 pub mod auth;
 pub mod builder;
@@ -21,6 +22,7 @@ pub mod gate;
 pub mod idempotency;
 pub mod rate_limit;
 pub mod request;
+pub mod role_cache;
 
 #[cfg(test)]
 pub(crate) mod testutil;
@@ -42,3 +44,6 @@ pub use idempotency::{
 };
 pub use rate_limit::{InMemoryRateLimiter, RateLimitDecision, RateLimiter};
 pub use request::RequestExt;
+pub use role_cache::{
+    CachedContextResolver, InMemoryRoleCache, RoleCache, RoleCacheKey, DEFAULT_ROLE_CACHE_TTL,
+};

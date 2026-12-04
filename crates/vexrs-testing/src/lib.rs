@@ -17,7 +17,10 @@ use tower_layer::Layer;
 use tower_service::Service;
 use vexrs_core::{headers, Actor, AuthorizedState, OrganizationId, Role, TenantId, UserId};
 use vexrs_errors::Code;
-use vexrs_policy::{ApiKeyAccess, Auth, MethodPolicy, MinRole, PolicyModel, Scope, Surface};
+use vexrs_policy::{
+    explain, ApiKeyAccess, Auth, ExplainRequest, ExplainResult, MethodPolicy, MinRole, PolicyModel,
+    Scope, Surface,
+};
 use vexrs_server::{
     AuthError, Authenticator, BoxFuture, BuildError, ContextResolver, CredentialKind, HeaderView,
     Principal, ReasonCode, RequestedContext, SecurityEvent, SecurityEventSink,
@@ -426,6 +429,11 @@ where
 
     pub fn security_events(&self) -> &SecurityEventsView {
         &self.events
+    }
+
+    /// Simula uma decisão offline contra a tabela de política (spec §14.2, ADR-023).
+    pub fn explain(&self, req: &ExplainRequest) -> ExplainResult {
+        explain(self.vexrs.model(), req)
     }
 
     pub fn methods(&self) -> Vec<MethodEntry> {

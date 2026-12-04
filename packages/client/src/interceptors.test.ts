@@ -3,16 +3,22 @@ import { describe, expect, it, vi } from "vitest";
 import { contextInterceptor } from "./context.js";
 import { errorInterceptor, isVexrsError } from "./errors.js";
 import { VEXRS_HEADERS } from "./headers.js";
+import { idempotencyInterceptor } from "./idempotency.js";
+import { retryInterceptor } from "./retry.js";
 
-function fakeReq() {
+function fakeReq(methodName = "ListNotes", idempotencyLevel?: number) {
   return {
     stream: false as const,
-    url: "http://localhost/app.api.notes.v1.NotesService/ListNotes",
+    url: `http://localhost/app.api.notes.v1.NotesService/${methodName}`,
     init: {},
     header: new Headers(),
     contextValues: {} as never,
-    service: {} as never,
-    method: {} as never,
+    service: { typeName: "app.api.notes.v1.NotesService" } as never,
+    method: {
+      name: methodName,
+      service: { typeName: "app.api.notes.v1.NotesService" },
+      proto: idempotencyLevel !== undefined ? { options: { idempotencyLevel } } : undefined,
+    } as never,
     message: {} as never,
   };
 }
@@ -90,5 +96,110 @@ describe("errorInterceptor", () => {
     expect(isVexrsError(caught, Code.NotFound)).toBe(false);
     expect(onUnauthenticated).not.toHaveBeenCalled();
     expect(onError).toHaveBeenCalledOnce();
+  });
+});
+
+describe("idempotencyInterceptor", () => {
+  it("generates idempotency-key only for idempotent methods and preserves existing keys", async () => {
+    let counter = 0;
+    const interceptor = idempotencyInterceptor({
+      getMethodPolicy: (m) =>
+        m.name === "CreateNote" ? { idempotent: true } : { idempotent: false },
+      generateKey: () => `key_0000000${++counter}`,
+    });
+
+    const reqCreate = fakeReq("CreateNote");
+    const reqDelete = fakeReq("DeleteNote");
+    const next = vi.fn(async (req) => req as never);
+
+    await interceptor(next)(reqCreate as never);
+    await interceptor(next)(reqCreate as never); // segunda chamada na mesma req reutiliza chave
+    await interceptor(next)(reqDelete as never);
+
+    expect(reqCreate.header.get(VEXRS_HEADERS.idempotencyKey)).toBe("key_00000001");
+    expect(reqDelete.header.has(VEXRS_HEADERS.idempotencyKey)).toBe(false);
+  });
+});
+
+describe("retryInterceptor", () => {
+  it("retries idempotent/readOnly methods on transient errors and keeps the same idempotency-key", async () => {
+    const sleeps: number[] = [];
+    const seenKeys: string[] = [];
+    let attempt = 0;
+
+    const idem = idempotencyInterceptor({
+      getMethodPolicy: () => ({ idempotent: true }),
+      generateKey: () => "idem_key_123456",
+    });
+    const retry = retryInterceptor({
+      getMethodPolicy: () => ({ idempotent: true }),
+      maxAttempts: 3,
+      baseDelayMs: 50,
+      sleep: async (ms) => {
+        sleeps.push(ms);
+      },
+    });
+
+    const chain = retry(
+      idem(async (req) => {
+        attempt++;
+        seenKeys.push(req.header.get(VEXRS_HEADERS.idempotencyKey) ?? "");
+        if (attempt < 3) {
+          throw new ConnectError("temporariamente indisponível", Code.Unavailable);
+        }
+        return { ok: true } as never;
+      }),
+    );
+
+    const res = await chain(fakeReq("CreateNote") as never);
+    expect(res).toEqual({ ok: true });
+    expect(attempt).toBe(3);
+    expect(seenKeys).toEqual(["idem_key_123456", "idem_key_123456", "idem_key_123456"]);
+    expect(sleeps).toEqual([50, 100]);
+  });
+
+  it("never retries non-idempotent mutations", async () => {
+    const retry = retryInterceptor({
+      getMethodPolicy: () => ({ idempotent: false, readOnly: false }),
+      maxAttempts: 3,
+      sleep: async () => {},
+    });
+
+    const next = vi.fn(async () => {
+      throw new ConnectError("falha transitória", Code.Unavailable);
+    });
+
+    await expect(retry(next)(fakeReq("DeleteNote") as never)).rejects.toThrow();
+    expect(next).toHaveBeenCalledOnce();
+  });
+
+  it("respects retry-after metadata and never retries PermissionDenied", async () => {
+    const sleeps: number[] = [];
+    const retry = retryInterceptor({
+      getMethodPolicy: () => ({ readOnly: true }),
+      maxAttempts: 3,
+      baseDelayMs: 10,
+      sleep: async (ms) => {
+        sleeps.push(ms);
+      },
+    });
+
+    let calls = 0;
+    await expect(
+      retry(async () => {
+        calls++;
+        if (calls === 1) {
+          throw new ConnectError(
+            "rate limited",
+            Code.ResourceExhausted,
+            new Headers({ [VEXRS_HEADERS.retryAfter]: "2" }),
+          );
+        }
+        throw new ConnectError("negado", Code.PermissionDenied);
+      })(fakeReq("ListNotes") as never),
+    ).rejects.toThrow();
+
+    expect(calls).toBe(2);
+    expect(sleeps).toEqual([2000]);
   });
 });
