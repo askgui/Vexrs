@@ -4,6 +4,7 @@ description = "Outbox transacional opcional do Vexrs (spec §7.10)"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
+license.workspace = true
 publish.workspace = true
 
 [lints]

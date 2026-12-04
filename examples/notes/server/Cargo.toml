@@ -4,6 +4,7 @@ description = "Servidor de prova do Vexrs: tonic + gRPC-Web + política em .prot
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
+license.workspace = true
 publish.workspace = true
 
 [lints]

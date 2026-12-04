@@ -4,8 +4,8 @@
 > **política de acesso declarada ao lado do contrato**, identidade resolvida no servidor, e verificação
 > que **recusa compilar/subir** quando a política está incompleta.
 
-> Status: especificação v0.4-draft com implementação núcleo Rust + TypeScript. **Não é um pacote publicado.**
-> Licença: a decidir (ADR-008). `publish = false` em todos os crates por enquanto.
+> Status: especificação v0.4-draft com implementação núcleo Rust + TypeScript. **Não é um pacote publicado ainda.**
+> Licença: `MIT OR Apache-2.0` + DCO (`Signed-off-by`, veja [ADR-008](docs/adr/008-licenca-e-dco.md) e [CONTRIBUTING.md](CONTRIBUTING.md)). `publish = false` até a v1.0.
 
 Documentação: [`docs/SPEC.md`](docs/SPEC.md) · Convenções: [`CONVENTIONS.md`](CONVENTIONS.md) ·
 Protocolo de fio: [`docs/spec/wire-protocol.md`](docs/spec/wire-protocol.md) · ADRs: [`docs/adr/`](docs/adr/README.md) ·

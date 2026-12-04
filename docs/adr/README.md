@@ -11,7 +11,7 @@ Registro de decisões arquiteturais. A tabela abaixo é copiada da §18 da [spec
 | [005](005-versionamento-protocolo.md) | Versionamento do protocolo | Header de versão · só pelo pacote proto | **Aceita:** `x-vexrs-version: 1` (ausente = `"1"`, incompatível = `FailedPrecondition`) |
 | [006](006-credenciais-multiplas.md) | Credenciais múltiplas na mesma chamada | Primeira vence · erro | **Aceita:** padrão = erro (`strict`); `first_wins` opcional |
 | [007](007-backend-idempotencia-rate-limit.md) | Backend de idempotência/rate limit | Memória · Redis · trait | **Aceita:** traits `IdempotencyStore`/`RateLimiter`, memória por padrão |
-| 008 | Licença do framework | MIT/Apache-2.0 · outra | Dupla licença `MIT OR Apache-2.0` + DCO 1.1 antes de aceitar contribuições externas |
+| [008](008-licenca-e-dco.md) | Licença do framework | MIT/Apache-2.0 · outra | **Aceita:** `MIT OR Apache-2.0` + DCO 1.1 (`git commit -s`); `publish = false` até v1.0 |
 | [009](009-numeros-extensao-protobuf.md) | Número de extensão Protobuf | Intervalo interno · registro global | **Aceita (v0.x):** `50100..=50102` interno; registrar globalmente antes da v1.0 |
 | [010](010-renovacao-token-cliente.md) | Renovação de token no cliente | Dentro do `contextInterceptor` · hook separado | **Aceita:** hook `refreshToken` injetado + `onUnauthenticated` anti-rajada |
 | [011](011-carregamento-de-descriptor-sem-perder-options.md) | Como o Rust carrega o descriptor sem perder options | `DescriptorPool` do `prost-reflect` · bytes brutos · `protox` em build | **Aceita:** bytes brutos em build sem `prost_types` (§8) |

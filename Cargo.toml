@@ -18,7 +18,8 @@ members = [
 version = "0.0.1"
 edition = "2021"
 rust-version = "1.75"
-publish = false          # licença ainda não decidida (ADR-008)
+license = "MIT OR Apache-2.0"
+publish = false          # aguardando estabilização v1.0 (ADR-008)
 
 [workspace.dependencies]
 vexrs-core          = { path = "crates/vexrs-core" }

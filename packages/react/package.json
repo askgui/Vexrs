@@ -2,6 +2,7 @@
   "name": "@vexrs/react",
   "version": "0.0.1",
   "private": true,
+  "license": "MIT OR Apache-2.0",
   "type": "module",
   "main": "./dist/index.js",
   "types": "./dist/index.d.ts",
