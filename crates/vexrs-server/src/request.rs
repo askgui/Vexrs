@@ -4,7 +4,9 @@
 //! [`AuthorizedState`] inserido pelo portão nas extensions da requisição.
 
 use tonic::{Request, Status};
-use vexrs_core::{Actor, AuthorizedState, OrganizationId, Role, ScopeError, TenantId, UserId};
+use vexrs_core::{
+    Actor, AuthorizedState, OrganizationId, Role, ScopeError, TenantId, TenantScope, UserId,
+};
 
 fn map_scope_err(err: ScopeError) -> Status {
     Status::permission_denied(err.to_string())
@@ -21,6 +23,7 @@ pub trait RequestExt {
     fn actor(&self) -> Result<Actor, Status>;
     fn actor_user(&self) -> Result<UserId, Status>;
     fn tenant(&self) -> Result<TenantId, Status>;
+    fn tenant_scope(&self) -> Result<TenantScope, Status>;
     fn organization(&self) -> Result<OrganizationId, Status>;
     fn role(&self) -> Result<Role, Status>;
     fn resource(&self) -> Result<&str, Status>;
@@ -45,6 +48,10 @@ impl<T> RequestExt for Request<T> {
 
     fn tenant(&self) -> Result<TenantId, Status> {
         state_from(self)?.tenant().cloned().map_err(map_scope_err)
+    }
+
+    fn tenant_scope(&self) -> Result<TenantScope, Status> {
+        state_from(self)?.tenant_scope().map_err(map_scope_err)
     }
 
     fn organization(&self) -> Result<OrganizationId, Status> {
@@ -110,6 +117,9 @@ mod tests {
         req.extensions_mut().insert(tenant_state());
 
         assert_eq!(req.tenant().unwrap().as_str(), "ten_1");
+        let scope = req.tenant_scope().unwrap();
+        assert_eq!(scope.organization().as_str(), "org_1");
+        assert_eq!(scope.tenant().as_str(), "ten_1");
         assert_eq!(req.organization().unwrap().as_str(), "org_1");
         assert_eq!(req.actor_user().unwrap().as_str(), "usr_1");
         assert_eq!(
@@ -133,6 +143,10 @@ mod tests {
 
         assert_eq!(req.actor_user().unwrap().as_str(), "usr_1");
         assert_eq!(req.tenant().unwrap_err().code(), Code::PermissionDenied);
+        assert_eq!(
+            req.tenant_scope().unwrap_err().code(),
+            Code::PermissionDenied
+        );
         assert_eq!(req.role().unwrap_err().code(), Code::PermissionDenied);
     }
 

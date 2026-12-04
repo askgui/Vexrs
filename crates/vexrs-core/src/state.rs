@@ -38,6 +38,36 @@ pub enum AuthorizedState {
     },
 }
 
+/// Escopo de tenant opaco: só pode ser construído a partir de [`AuthorizedState`] (spec §7.11).
+///
+/// Código da aplicação não consegue instanciar este tipo diretamente:
+/// ```compile_fail
+/// use vexrs_core::{OrganizationId, TenantId, TenantScope};
+/// let s = TenantScope {
+///     organization: OrganizationId::from_proto("acme").unwrap(),
+///     tenant: TenantId::from_proto("prod").unwrap(),
+/// };
+/// ```
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct TenantScope {
+    organization: OrganizationId,
+    tenant: TenantId,
+}
+
+impl TenantScope {
+    pub fn organization(&self) -> &OrganizationId {
+        &self.organization
+    }
+
+    pub fn tenant(&self) -> &TenantId {
+        &self.tenant
+    }
+
+    pub fn as_pair(&self) -> (&OrganizationId, &TenantId) {
+        (&self.organization, &self.tenant)
+    }
+}
+
 /// O estado autorizado não tem o escopo pedido.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ScopeError {
@@ -129,6 +159,20 @@ impl AuthorizedState {
             other => Err(other.missing("resource")),
         }
     }
+
+    pub fn tenant_scope(&self) -> Result<TenantScope, ScopeError> {
+        match self {
+            AuthorizedState::Tenant {
+                organization,
+                tenant,
+                ..
+            } => Ok(TenantScope {
+                organization: organization.clone(),
+                tenant: tenant.clone(),
+            }),
+            other => Err(other.missing("tenant")),
+        }
+    }
 }
 
 #[cfg(test)]
@@ -151,6 +195,9 @@ mod tests {
         assert_eq!(s.organization().unwrap().as_str(), "acme");
         assert_eq!(s.actor_user().unwrap().as_str(), "usr_1");
         assert_eq!(s.role().unwrap(), Role::Member);
+        let scope = s.tenant_scope().unwrap();
+        assert_eq!(scope.organization().as_str(), "acme");
+        assert_eq!(scope.tenant().as_str(), "prod");
     }
 
     #[test]

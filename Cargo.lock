@@ -437,6 +437,7 @@ dependencies = [
  "vexrs-outbox",
  "vexrs-policy",
  "vexrs-server",
+ "vexrs-store",
  "vexrs-testing",
 ]
 
@@ -1096,6 +1097,16 @@ dependencies = [
  "vexrs-core",
  "vexrs-errors",
  "vexrs-policy",
+]
+
+[[package]]
+name = "vexrs-store"
+version = "0.0.1"
+dependencies = [
+ "thiserror",
+ "tokio",
+ "vexrs-core",
+ "vexrs-errors",
 ]
 
 [[package]]

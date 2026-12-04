@@ -26,6 +26,7 @@ vexrs-core.workspace = true
 vexrs-errors.workspace = true
 vexrs-outbox.workspace = true
 vexrs-server.workspace = true
+vexrs-store.workspace = true
 
 [build-dependencies]
 prost-build = "0.14"

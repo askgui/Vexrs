@@ -17,4 +17,4 @@ pub mod state;
 pub use ids::{IdError, OrganizationId, TenantId, UserId};
 pub use role::Role;
 pub use secret::SecretString;
-pub use state::{Actor, AuthorizedState, ScopeError};
+pub use state::{Actor, AuthorizedState, ScopeError, TenantScope};

@@ -7,9 +7,8 @@
 //! - Erros com `#[derive(VexrsError)]` e isolamento por tenant.
 //! - Camadas tower: `CorsLayer` -> `GrpcWebLayer` -> `StripSourceDetailsLayer` -> `VexrsGateLayer`.
 
-use std::collections::HashMap;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 
 use http::header::{AUTHORIZATION, CONTENT_TYPE};
 use http::{HeaderName, Method};
@@ -26,6 +25,7 @@ use vexrs_server::{
     AuthError, Authenticator, BoxFuture, ContextResolver, CredentialKind, HeaderView, Principal,
     RequestExt, RequestedContext, StripSourceDetailsLayer, Vexrs, VexrsBuilder, VexrsGateLayer,
 };
+use vexrs_store::{InMemoryScopedTable, StoreError, TenantScope};
 
 pub mod proto {
     include!(concat!(env!("OUT_DIR"), "/app.api.notes.v1.rs"));
@@ -62,6 +62,12 @@ pub enum NotesError {
 }
 
 #[derive(Debug, Clone)]
+pub struct NotePayload {
+    pub title: String,
+    pub body: String,
+}
+
+#[derive(Debug, Clone)]
 pub struct NoteRecord {
     pub id: NoteId,
     pub organization: OrganizationId,
@@ -70,12 +76,10 @@ pub struct NoteRecord {
     pub body: String,
 }
 
-type NotesRecordMap = HashMap<(OrganizationId, TenantId, NoteId), NoteRecord>;
-
 #[derive(Default, Clone)]
 pub struct NotesStore {
     seq: Arc<AtomicU64>,
-    records: Arc<Mutex<NotesRecordMap>>,
+    records: InMemoryScopedTable<NoteId, NotePayload>,
     outbox: InMemoryOutboxStore,
 }
 
@@ -84,12 +88,18 @@ impl NotesStore {
         self.outbox.all_events()
     }
 
-    pub fn list(&self, org: &OrganizationId, tenant: &TenantId) -> Vec<NoteRecord> {
-        let map = self.records.lock().unwrap();
-        let mut items: Vec<NoteRecord> = map
-            .iter()
-            .filter(|((o, t, _), _)| o == org && t == tenant)
-            .map(|(_, rec)| rec.clone())
+    pub fn list(&self, scope: &TenantScope) -> Vec<NoteRecord> {
+        let mut items: Vec<NoteRecord> = self
+            .records
+            .list(scope)
+            .into_iter()
+            .map(|(id, scoped)| NoteRecord {
+                id,
+                organization: scoped.organization().clone(),
+                tenant: scoped.tenant().clone(),
+                title: scoped.data.title,
+                body: scoped.data.body,
+            })
             .collect();
         items.sort_by(|a, b| a.id.as_str().cmp(b.id.as_str()));
         items
@@ -97,8 +107,7 @@ impl NotesStore {
 
     pub fn create(
         &self,
-        organization: OrganizationId,
-        tenant: TenantId,
+        scope: &TenantScope,
         actor: Actor,
         title: String,
         body: String,
@@ -108,58 +117,50 @@ impl NotesStore {
         }
         let n = self.seq.fetch_add(1, Ordering::SeqCst) + 1;
         let id = NoteId::from_proto(&format!("note_{}", n))?;
-        let rec = NoteRecord {
-            id: id.clone(),
-            organization: organization.clone(),
-            tenant: tenant.clone(),
-            title: title.clone(),
-            body,
-        };
         let event = NewOutboxEvent::new(
             OutboxScope::Tenant {
-                organization: organization.clone(),
-                tenant: tenant.clone(),
+                organization: scope.organization().clone(),
+                tenant: scope.tenant().clone(),
             },
             actor,
             "notes.created",
             format!("note_created_{}", id),
             format!(
                 r#"{{"note_id":"{}","tenant":"{}","title":"{}"}}"#,
-                id, tenant, title
+                id,
+                scope.tenant(),
+                title
             ),
         )?;
 
-        self.outbox.commit_with(
-            || -> Result<(), NotesError> {
-                self.records
-                    .lock()
-                    .unwrap()
-                    .insert((organization, tenant, id), rec.clone());
-                Ok(())
+        let scoped = self.outbox.commit_with(
+            || -> Result<_, NotesError> {
+                Ok(self
+                    .records
+                    .insert(scope, id.clone(), NotePayload { title, body }))
             },
             vec![event],
         )?;
-        Ok(rec)
+
+        Ok(NoteRecord {
+            id,
+            organization: scoped.organization().clone(),
+            tenant: scoped.tenant().clone(),
+            title: scoped.data.title,
+            body: scoped.data.body,
+        })
     }
 
-    pub fn delete(
-        &self,
-        org: &OrganizationId,
-        tenant: &TenantId,
-        note_id: NoteId,
-    ) -> Result<(), NotesError> {
-        let removed =
-            self.records
-                .lock()
-                .unwrap()
-                .remove(&(org.clone(), tenant.clone(), note_id.clone()));
-        if removed.is_none() {
-            return Err(NotesError::NotFound {
-                note_id,
-                tenant_id: tenant.clone(),
-            });
-        }
-        Ok(())
+    pub fn delete(&self, scope: &TenantScope, note_id: NoteId) -> Result<(), NotesError> {
+        self.records
+            .delete(scope, &note_id)
+            .map_err(|err| match err {
+                StoreError::NotFound(_) => NotesError::NotFound {
+                    note_id,
+                    tenant_id: scope.tenant().clone(),
+                },
+                _ => NotesError::MissingArgument("note_id"),
+            })
     }
 }
 
@@ -180,12 +181,11 @@ impl proto::notes_service_server::NotesService for NotesRpc {
         &self,
         request: Request<proto::ListNotesRequest>,
     ) -> Result<Response<proto::ListNotesResponse>, Status> {
-        let org = request.organization()?;
-        let tenant = request.tenant()?;
+        let scope = request.tenant_scope()?;
         let limit = request.into_inner().page_size;
         let mut notes: Vec<proto::Note> = self
             .store
-            .list(&org, &tenant)
+            .list(&scope)
             .into_iter()
             .map(|r| proto::Note {
                 id: r.id.as_str().to_string(),
@@ -206,8 +206,7 @@ impl proto::notes_service_server::NotesService for NotesRpc {
         &self,
         request: Request<proto::CreateNoteRequest>,
     ) -> Result<Response<proto::CreateNoteResponse>, Status> {
-        let org = request.organization()?;
-        let tenant = request.tenant()?;
+        let scope = request.tenant_scope()?;
         let actor = request.actor()?;
         let input = request
             .into_inner()
@@ -215,7 +214,7 @@ impl proto::notes_service_server::NotesService for NotesRpc {
             .ok_or(NotesError::MissingArgument("data"))?;
         let rec = self
             .store
-            .create(org, tenant, actor, input.title, input.body)
+            .create(&scope, actor, input.title, input.body)
             .map_err(Status::from)?;
         Ok(Response::new(proto::CreateNoteResponse {
             note: Some(proto::Note {
@@ -230,14 +229,11 @@ impl proto::notes_service_server::NotesService for NotesRpc {
         &self,
         request: Request<proto::DeleteNoteRequest>,
     ) -> Result<Response<proto::DeleteNoteResponse>, Status> {
-        let org = request.organization()?;
-        let tenant = request.tenant()?;
+        let scope = request.tenant_scope()?;
         let note_id = NoteId::from_proto(&request.into_inner().note_id)
             .map_err(NotesError::from)
             .map_err(Status::from)?;
-        self.store
-            .delete(&org, &tenant, note_id)
-            .map_err(Status::from)?;
+        self.store.delete(&scope, note_id).map_err(Status::from)?;
         Ok(Response::new(proto::DeleteNoteResponse {}))
     }
 }

@@ -23,7 +23,7 @@ Registro de decisões arquiteturais. A tabela abaixo é copiada da §18 da [spec
 | 017 | Cache de papéis | Sem cache · TTL fixo · TTL + invalidação | TTL padrão 60 s + invalidação explícita (§7.2) |
 | 018 | Papel de principal autenticado por API key | Sempre `MEMBER` · definido pelo `ApiKeyVerifier` | Definido pelo verificador; padrão `MEMBER` (§6.2.1) |
 | 019 | Verificação estática das invariantes | Só no boot · também em `build.rs`/`vexrs check` | Também no build; o boot permanece como segunda barreira (§8.1) |
-| 020 | Isolamento na persistência | Só convenção · `TenantScope` como tipo · Postgres RLS opt-in | Convenção na v0.x; `TenantScope` e RLS em `vexrs-store`, opt-in (§7.11) |
+| [020](020-isolamento-persistencia.md) | Isolamento na persistência | Só convenção · `TenantScope` como tipo · Postgres RLS opt-in | **Aceita:** `TenantScope` construído só por `AuthorizedState` + `vexrs-store` opt-in sem ORM (§7.11) |
 | 021 | Skills para agentes de IA | Fora do projeto · pacote oficial opcional | Pacote opcional após a CLI, sem regras duplicadas (§14.1) |
 | 022 | Eventos de decisão de segurança | Sem eventos · evento por decisão via trait | Trait `SecurityEventSink`; `deny` sempre, `allow` amostrado; sem segredos (§7.12) |
 | 023 | Diagnóstico de política (`explain`) | Endpoint do servidor · só CLI e harness | Só CLI e harness; nunca endpoint (§14.2) |

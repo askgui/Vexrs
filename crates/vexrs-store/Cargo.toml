@@ -1,0 +1,18 @@
+[package]
+name = "vexrs-store"
+description = "Isolamento opt-in na persistência via TenantScope e Postgres RLS (spec §7.11, ADR-020)"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+thiserror = "2"
+vexrs-core.workspace = true
+vexrs-errors.workspace = true
+
+[dev-dependencies]
+tokio = { version = "1", features = ["macros", "rt"] }

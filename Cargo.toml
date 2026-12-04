@@ -9,6 +9,7 @@ members = [
     "crates/vexrs-testing",
     "crates/vexrs-build",
     "crates/vexrs-outbox",
+    "crates/vexrs-store",
     "cli",
     "examples/notes/server",
 ]
@@ -28,6 +29,7 @@ vexrs-server        = { path = "crates/vexrs-server" }
 vexrs-testing       = { path = "crates/vexrs-testing" }
 vexrs-build         = { path = "crates/vexrs-build" }
 vexrs-outbox        = { path = "crates/vexrs-outbox" }
+vexrs-store         = { path = "crates/vexrs-store" }
 
 [workspace.lints.rust]
 unsafe_code = "forbid"
