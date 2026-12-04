@@ -1,6 +1,6 @@
 # Vexrs
 
-> **Framework Rust + TypeScript para a fronteira entre front-end e back-end.** Contrato único, política declarada, identidade resolvida no servidor, verificação antes de subir.
+> **Framework Rust + TypeScript para a fronteira entre front-end e back-end.** Contrato único, política declarada, identidade resolvida no servidor, verificação antes de subir. ([English version](Whitepaper.en.md))
 
 **Status do documento:** arquitetura e referência pós-implementação (`v0.0`–`v0.8` offline verificadas; pré-lançamento `v1.0`). Evoluiu da especificação original `v0.4-draft` (ver histórico no Apêndice D). **Convenção de marcação usada em todo o texto:**
 
@@ -88,7 +88,7 @@ Vexrs foi projetado para transformar regras arquiteturais de fronteira RPC em ve
 
 ### 1.6 Trabalhos relacionados
 
-A ideia central (política de acesso declarada no `.proto` e recusa de subir quando falta) **não é inédita**. Uma pesquisa curta (dez/2026, não exaustiva) encontrou o seguinte. Verifique de novo antes de qualquer afirmação pública.
+A ideia central (política de acesso declarada no `.proto` e recusa de subir quando falta) **não é inédita**. Uma pesquisa verificada em **2026-12-04** encontrou o seguinte (revisar antes de cada release pública conforme [ADR-013](adr/013-posicionamento-projetos-existentes.md)).
 
 | Projeto | Linguagem | O que faz | Relação com Vexrs |
 | --- | --- | --- | --- |
@@ -1236,7 +1236,7 @@ vexrs/
 | --- | --- | --- | --- |
 | 001 | Onde mora a política? | Options no `.proto` · arquivo TOML | ✅ **Aceito:** options no `.proto` |
 | 002 | Como o Rust lê a política? | `prost-reflect` no boot · bytes brutos · geração em `build.rs` | ✅ **Aceito:** leitura no boot sobre descriptor preservado (corte atual usa bytes brutos + `prost::encoding`; ver ADR-011) |
-| 003 | Escopo para quem não é multi-tenant | Tenant opcional · escopos configuráveis | ⏳ **Em aberto:** implementação suporta `USER`/`ORGANIZATION`/`NONE`, falta formalizar em ADR próprio |
+| 003 | Escopo para quem não é multi-tenant | Tenant opcional · escopos configuráveis | ✅ **Aceito:** `TENANT` opcional; `USER`/`ORGANIZATION`/`RESOURCE`/`NONE` suportados em `AuthorizedState` e `RequestExt` |
 | 004 | Chamada duplicada em andamento | `Aborted` · aguardar · reprocessar | ✅ **Aceito:** retorna `Aborted` com `retry-after: 1` |
 | 005 | Versionamento do protocolo | Header de versão · só pelo pacote proto | ✅ **Aceito:** header `x-vexrs-version: 1` (ausente tratado como `"1"`, incompatível -> `FailedPrecondition`) |
 | 006 | Credenciais múltiplas na mesma chamada | Primeira vence · erro | ✅ **Aceito:** padrão = erro (`CredentialMode::Strict`); `FirstWins` opcional |
@@ -1245,8 +1245,8 @@ vexrs/
 | 009 | Número de extensão Protobuf | Intervalo interno · registro global | 🚧 **Aceito para dev:** `50100..=50102` até a v1.0; registrar antes da publicação |
 | 010 | Renovação de token no cliente | Dentro do `contextInterceptor` · hook separado | ✅ **Aceito:** callback `refreshToken` no `contextInterceptor` |
 | 011 | Como o Rust carrega o descriptor sem perder options | `DescriptorPool` do `prost-reflect` · bytes brutos · `protox` em build | ✅ **Aceito:** `DESCRIPTOR_BYTES` brutos via `protoc` no `vexrs-build`; `prost-reflect`/`protox` opcional após acesso a `crates.io` |
-| 012 | Motor de decisão de autorização | Embutido (papel + escopo) · interface plugável (OPA/Cedar/etc.) | ⏳ **Pós-v1.0:** motor embutido implementado hoje; interface plugável adiada (§1.6, roadmap) |
-| 013 | Posicionamento frente a projetos existentes | Citar trabalhos relacionados (§1.6) · omitir | ⏳ **Contínuo:** citar sempre e revisar a cada release |
+| 012 | Motor de decisão de autorização | Embutido (papel + escopo) · interface plugável (OPA/Cedar/etc.) | ✅ **Aceito (v0.x):** motor embutido; interface plugável (`OPA`/`Cedar`) adiada para pós-v1.0 (§1.6, §17) |
+| 013 | Posicionamento frente a projetos existentes | Citar trabalhos relacionados (§1.6) · omitir | ✅ **Aceito:** citar sempre e revalidar por release (última revisão em 2026-12-04) |
 | 014 | Transporte no navegador | gRPC-Web (`tonic-web` + `createGrpcWebTransport`) · Connect no servidor | 🚧 **Aceito:** gRPC-Web na v0.x (`tonic-web` + CORS testados em Rust; teste real no navegador aguarda `buf`) |
 | 015 | Exceção da regra I7 | Nome diferente · campo `target` com `reason` · relatório de exceções | ✅ **Aceito:** nome alternativo ou `FieldPolicy { target, reason }` com I12 e relatório em `vexrs check --report` |
 | 016 | Mensagens públicas de erro | `Display` ao cliente · `#[public]` obrigatório | ✅ **Aceito:** `#[public("...")]` literal obrigatório em `VexrsError` (exceto `Internal`) |
@@ -1259,7 +1259,7 @@ vexrs/
 | 023 | Diagnóstico de política (`explain`) | Endpoint do servidor · só CLI e harness | ✅ **Aceito:** `vexrs explain` e `TestApp::explain` apenas offline; nunca endpoint |
 | 024 | Contexto de segurança em jobs | Copiar credenciais · `JobContext` mínimo, expirável e verificado | ✅ **Aceito:** `JobContext` (TTL 15 min, HMAC-SHA256 + `key_id`, `RevocationChecker`, delegação negada por padrão) |
 
-Cada decisão aceita possui documento próprio em `docs/adr/NNNN-titulo.md` (indexados em `docs/adr/README.md`). As marcadas com ⏳ seguem registradas apenas na tabela até seu amadurecimento.
+Todas as decisões arquiteturais de `001` a `024` possuem documento próprio em `docs/adr/NNNN-titulo.md` (indexados em [`docs/adr/README.md`](adr/README.md)).
 
 ---
 
@@ -1357,7 +1357,18 @@ Nada disso entra antes da v1.0.
 
 **Posso usar com REST?** O foco é RPC. O modelo de escopo e identidade se aplica a REST, mas a verificação por contrato não é coberta na v0.x.
 
-**E a performance?** Não há benchmarks publicados ainda. Medições reproduzíveis entrarão aqui quando existirem 🚧.
+**E a performance?** O portão e o motor de política agora possuem suíte local reproduzível sem dependências externas em [`crates/vexrs-server/benches/gate_bench.rs`](../crates/vexrs-server/benches/gate_bench.rs) (`cargo bench -p vexrs-server --bench gate_bench --offline` ou `make bench`). Em medição local em modo `--release` (2026-12-04, modelo demo e stores em memória):
+
+| Benchmark | Iters | Média (ns) | p50 (ns) | p99 (ns) | Throughput (ops/s) |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| `policy_validate_demo` | 20000 | 8107.2 | 6100 | 16700 | 123348 |
+| `policy_explain_offline` | 20000 | 5471.0 | 4800 | 11800 | 182781 |
+| `gate_authorize_uncached` | 10000 | 3868.1 | 3600 | 5500 | 258523 |
+| `gate_layer_allow_cached` | 10000 | 8568.8 | 8000 | 17900 | 116702 |
+| `gate_deny_unauthenticated` | 10000 | 2354.0 | 2100 | 5200 | 424816 |
+| `gate_layer_idempotency_replay` | 10000 | 13386.4 | 11800 | 32100 | 74703 |
+
+*(Medições ponta a ponta com I/O real de Postgres e navegador continuam pendentes para a etapa externa 🚧.)*
 
 **O Vexrs valida a segurança em compilação?** Parte dela. O que depende só dos contratos e tipos (política ausente ou contraditória, campos de escopo proibidos, erro sem código, criação indevida de `TenantScope`) falha no build ou na compilação Rust. O que depende da configuração falha no boot. O que depende de dados ("esta fatura é deste tenant?") só é conhecido em execução e fica coberto por testes. Veja §1.2, §8.1 e §12.3.
 
@@ -1381,7 +1392,8 @@ Origem: sincronização deste documento com o estado real do workspace após a e
 
 - Substituídas as marcações de rascunho (`📐`/`🔬`/`🧭`) por status verificáveis (`✅` implementado e testado offline, `🚧` parcial/bloqueio externo, `🧭` pós-v1.0).
 - Atualizados `RequestExt` (§7.3 em `vexrs-server`), `DESCRIPTOR_BYTES` via `protoc` + `prost::encoding` (§8 / ADR-011), `IdempotencyStore` / `Aborted` (ADR-004), `x-vexrs-version` (ADR-005), `vexrs-outbox` + `JobContext` (ADR-024), `vexrs-store` (ADR-020), `skills/` (ADR-021), CLI `vexrs`, `tests/conformance/` (`C-001`..`C-010`) e licenciamento `MIT OR Apache-2.0` (`LICENSE-MIT`/`LICENSE-APACHE`) + DCO 1.1 (ADR-008).
-- Registradas explicitamente as pendências externas para v1.0: `buf` no `PATH` + app `examples/notes/web` em navegador real, acesso a `crates.io` (`prost-reflect`/`protox`/`trybuild`), driver `sqlx`/Postgres real em container e registro global de extensão Protobuf (ADR-009).
+- Adicionados os textos integrais [`LICENSE-MIT`](../LICENSE-MIT) e [`LICENSE-APACHE`](../LICENSE-APACHE) na raiz, os ADRs restantes (`003`, `012`, `013`), a suíte local reproduzível `gate_bench` e a documentação inicial em inglês ([`README.en.md`](../README.en.md) e [`Whitepaper.en.md`](Whitepaper.en.md)).
+- Registradas explicitamente as pendências externas para v1.0: `buf` no `PATH` + app `examples/notes/web` em navegador real, acesso a `crates.io` (`prost-reflect`/`protox`/`trybuild`), driver `sqlx`/Postgres real em container, `publish = true` e registro global de extensão Protobuf (ADR-009).
 
 ### v0.4-draft (arquivo histórico)
 
@@ -1436,4 +1448,4 @@ Origem: revisão externa da v0.1-draft, feita só sobre o texto da especificaç�
 | Links faltando em §1.6 | Corrigido | §1.6 |
 | Número de extensão Protobuf | Já coberto | ADR-009 |
 
-**Pendentes (fora deste arquivo):** refazer a pesquisa de estado da arte com data registrada antes da v1.0; manter uma eventual tradução em inglês sincronizada; executar e validar as pendências externas (`buf generate`, navegador real, Postgres Docker, `crates.io`).
+**Pendentes (fora deste arquivo):** manter [`Whitepaper.en.md`](Whitepaper.en.md) sincronizado em alterações futuras; revalidar a pesquisa da §1.6 no lançamento v1.0 (ADR-013); executar e validar as pendências externas (`buf generate`, navegador real, Postgres Docker, `crates.io`, publicação).

@@ -1,4 +1,4 @@
-.PHONY: test lint demo demo-ok ts proto
+.PHONY: test lint bench demo demo-ok ts proto
 
 test:
 	cargo test --workspace
@@ -6,6 +6,9 @@ test:
 lint:
 	cargo fmt --all -- --check
 	cargo clippy --workspace --all-targets -- -D warnings
+
+bench:
+	cargo bench -p vexrs-server --offline
 
 demo:
 	cargo run -q -p vexrs-cli -- check --demo || true

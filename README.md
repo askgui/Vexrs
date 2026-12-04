@@ -7,7 +7,7 @@
 > **Status:** núcleo Rust + TypeScript (`v0.0`–`v0.8`) implementado e testado offline; pré-lançamento `v1.0` (**não é um pacote publicado ainda**).
 > **Licença:** `MIT OR Apache-2.0` + DCO 1.1 (`Signed-off-by`, veja [ADR-008](docs/adr/008-licenca-e-dco.md) e [CONTRIBUTING.md](CONTRIBUTING.md)). `publish = false` até a `v1.0`.
 
-Documentação: [`docs/Whitepaper.md`](docs/Whitepaper.md) (arquitetura atualizada) · [`docs/SPEC.md`](docs/SPEC.md) (design original `v0.4-draft`) · [`CONVENTIONS.md`](CONVENTIONS.md) · [`docs/FIRST-TASKS.md`](docs/FIRST-TASKS.md) ·
+[English version](README.en.md) · Documentação: [`docs/Whitepaper.md`](docs/Whitepaper.md) (arquitetura atualizada) · [`docs/Whitepaper.en.md`](docs/Whitepaper.en.md) (EN) · [`docs/SPEC.md`](docs/SPEC.md) (design original `v0.4-draft`) · [`CONVENTIONS.md`](CONVENTIONS.md) · [`docs/FIRST-TASKS.md`](docs/FIRST-TASKS.md) ·
 [`docs/spec/wire-protocol.md`](docs/spec/wire-protocol.md) · [`docs/adr/`](docs/adr/README.md) · [`skills/`](skills/README.md)
 
 ## Comece por aqui
@@ -15,7 +15,8 @@ Documentação: [`docs/Whitepaper.md`](docs/Whitepaper.md) (arquitetura atualiza
 ```bash
 cargo fmt --all -- --check
 cargo clippy --workspace --all-targets -- -D warnings
-cargo test --workspace
+cargo test --workspace --offline
+cargo bench -p vexrs-server --offline
 cargo run -q -p vexrs-cli -- check --report
 cargo run -q -p vexrs-cli -- doctor
 pnpm install && pnpm -r typecheck && pnpm -r test && pnpm -r build
@@ -53,8 +54,9 @@ vexrs/
 ├─ CONVENTIONS.md              # regras normativas (DEVE / NÃO DEVE)
 ├─ CONTRIBUTING.md             # política de contribuição (MIT OR Apache-2.0 + DCO 1.1)
 ├─ LICENSE-MIT / LICENSE-APACHE # textos oficiais da dupla licença
+├─ README.md / README.en.md    # entrada PT-BR e inglês
 ├─ docs/
-│  ├─ Whitepaper.md            # arquitetura e status atual (v0.0–v0.8 offline)
+│  ├─ Whitepaper.md / .en.md   # arquitetura e status atual (v0.0–v0.8 offline)
 │  ├─ SPEC.md                  # especificação original v0.4-draft (histórica)
 │  ├─ FIRST-TASKS.md           # roteiro de execução (Dias 0–7) e pendências externas
 │  ├─ spec/wire-protocol.md    # protocolo de fio v1 (§11)

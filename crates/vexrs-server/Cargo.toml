@@ -28,3 +28,7 @@ vexrs-policy.workspace = true
 thiserror = "2"
 tokio = { version = "1", features = ["macros", "rt", "time"] }
 vexrs-errors.workspace = true
+
+[[bench]]
+name = "gate_bench"
+harness = false
