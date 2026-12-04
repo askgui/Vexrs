@@ -3,6 +3,10 @@
 //! Cada decisão do portão gera um [`SecurityEvent`] com `reason_code` interno estável.
 //! Regra: eventos **nunca** contêm tokens, chaves, senhas ou corpo da requisição.
 
+use std::collections::HashMap;
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+
 use vexrs_core::{Actor, AuthorizedState};
 use vexrs_policy::{MinRole, Scope, Surface};
 
@@ -21,7 +25,7 @@ impl Decision {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum ReasonCode {
     Unauthenticated,
     CredentialConflict,
@@ -62,6 +66,7 @@ pub struct SecurityEvent {
     pub actor_kind: Option<&'static str>,
     pub actor_id: Option<String>,
     pub tenant_id: Option<String>,
+    pub trace_id: Option<String>,
 }
 
 impl SecurityEvent {
@@ -104,6 +109,7 @@ impl SecurityEventSink for TracingSecurityEventSink {
                 actor_kind = event.actor_kind.unwrap_or(""),
                 actor_id = event.actor_id.as_deref().unwrap_or(""),
                 tenant_id = event.tenant_id.as_deref().unwrap_or(""),
+                trace_id = event.trace_id.as_deref().unwrap_or(""),
                 "requisição negada pelo portão"
             ),
             Decision::Allow => tracing::info!(
@@ -116,8 +122,120 @@ impl SecurityEventSink for TracingSecurityEventSink {
                 actor_kind = event.actor_kind.unwrap_or(""),
                 actor_id = event.actor_id.as_deref().unwrap_or(""),
                 tenant_id = event.tenant_id.as_deref().unwrap_or(""),
+                trace_id = event.trace_id.as_deref().unwrap_or(""),
                 "requisição autorizada pelo portão"
             ),
         }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+struct DenyBurstKey {
+    method: String,
+    reason_code: Option<ReasonCode>,
+    actor_id: Option<String>,
+}
+
+struct BurstBucket {
+    window_start: Instant,
+    emitted: usize,
+}
+
+/// Envoltório que amostra rajadas idênticas de `Deny` para evitar inundar logs sob ataque (spec §7.12).
+pub struct SamplingSecurityEventSink {
+    inner: Arc<dyn SecurityEventSink>,
+    burst_limit: usize,
+    window: Duration,
+    buckets: Mutex<HashMap<DenyBurstKey, BurstBucket>>,
+}
+
+impl SamplingSecurityEventSink {
+    pub fn new(inner: Arc<dyn SecurityEventSink>, burst_limit: usize, window: Duration) -> Self {
+        Self {
+            inner,
+            burst_limit: burst_limit.max(1),
+            window,
+            buckets: Mutex::new(HashMap::new()),
+        }
+    }
+
+    pub fn should_emit(&self, event: &SecurityEvent, now: Instant) -> bool {
+        if event.decision == Decision::Allow {
+            return true;
+        }
+        let key = DenyBurstKey {
+            method: event.method.clone(),
+            reason_code: event.reason_code,
+            actor_id: event.actor_id.clone(),
+        };
+        let mut guard = self.buckets.lock().unwrap();
+        let entry = guard.entry(key).or_insert_with(|| BurstBucket {
+            window_start: now,
+            emitted: 0,
+        });
+        if now.duration_since(entry.window_start) >= self.window {
+            entry.window_start = now;
+            entry.emitted = 0;
+        }
+        if entry.emitted < self.burst_limit {
+            entry.emitted += 1;
+            true
+        } else {
+            false
+        }
+    }
+}
+
+impl SecurityEventSink for SamplingSecurityEventSink {
+    fn emit(&self, event: &SecurityEvent) {
+        if self.should_emit(event, Instant::now()) {
+            self.inner.emit(event);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    struct CountSink(Mutex<Vec<SecurityEvent>>);
+    impl SecurityEventSink for CountSink {
+        fn emit(&self, event: &SecurityEvent) {
+            self.0.lock().unwrap().push(event.clone());
+        }
+    }
+
+    fn sample_deny(actor: &str) -> SecurityEvent {
+        SecurityEvent {
+            decision: Decision::Deny,
+            reason_code: Some(ReasonCode::InsufficientRole),
+            layer: "policy",
+            method: "/svc/Delete".to_string(),
+            surface: Some(Surface::Api),
+            scope: Some(Scope::Tenant),
+            required_role: Some(MinRole::AdminRole),
+            actor_kind: Some("User"),
+            actor_id: Some(actor.to_string()),
+            tenant_id: Some("ten_1".to_string()),
+            trace_id: None,
+        }
+    }
+
+    #[test]
+    fn sampling_sink_limits_identical_deny_burst_within_window() {
+        let sink = Arc::new(CountSink(Mutex::new(Vec::new())));
+        let sampler = SamplingSecurityEventSink::new(sink.clone(), 2, Duration::from_secs(10));
+        let t0 = Instant::now();
+
+        let ev = sample_deny("usr_1");
+        assert!(sampler.should_emit(&ev, t0));
+        assert!(sampler.should_emit(&ev, t0 + Duration::from_secs(1)));
+        assert!(!sampler.should_emit(&ev, t0 + Duration::from_secs(2)));
+
+        // Ator diferente não é suprimido pelo balde de usr_1.
+        assert!(sampler.should_emit(&sample_deny("usr_2"), t0 + Duration::from_secs(2)));
+
+        // Após a janela expirar, volta a emitir.
+        assert!(sampler.should_emit(&ev, t0 + Duration::from_secs(11)));
     }
 }

@@ -13,7 +13,7 @@ Registro de decisões arquiteturais. A tabela abaixo é copiada da §18 da [spec
 | 007 | Backend de idempotência/rate limit | Memória · Redis · trait | Trait; memória como padrão |
 | 008 | Licença do framework | MIT/Apache-2.0 · outra | Dupla licença `MIT OR Apache-2.0` + DCO 1.1 antes de aceitar contribuições externas |
 | 009 | Número de extensão Protobuf | Intervalo interno · registro global | Interno até v1.0; registrar antes |
-| 010 | Renovação de token no cliente | Dentro do `contextInterceptor` · hook separado | Hook separado |
+| [010](010-renovacao-token-cliente.md) | Renovação de token no cliente | Dentro do `contextInterceptor` · hook separado | **Aceita:** hook `refreshToken` injetado + `onUnauthenticated` anti-rajada |
 | [011](011-carregamento-de-descriptor-sem-perder-options.md) | Como o Rust carrega o descriptor sem perder options | `DescriptorPool` do `prost-reflect` · bytes brutos · `protox` em build | **Aceita:** bytes brutos em build sem `prost_types` (§8) |
 | 012 | Motor de decisão de autorização | Embutido (papel + escopo) · interface plugável (OPA/Cedar/etc.) | Embutido na v0.x, com trait para troca futura |
 | 013 | Posicionamento frente a projetos existentes | Citar trabalhos relacionados (§1.6) · omitir | Citar sempre e revisar a cada release |
@@ -21,7 +21,7 @@ Registro de decisões arquiteturais. A tabela abaixo é copiada da §18 da [spec
 | 015 | Exceção da regra I7 | Nome diferente · campo `target` com `reason` · lista de exceções no `vexrs check` | Os dois primeiros, com relatório de exceções (§6.4) |
 | 016 | Mensagens públicas de erro | `Display` ao cliente · `#[public]` obrigatório | `#[public]` literal obrigatório; interpolação adiada (§7.5) |
 | 017 | Cache de papéis | Sem cache · TTL fixo · TTL + invalidação | TTL padrão 60 s + invalidação explícita (§7.2) |
-| 018 | Papel de principal autenticado por API key | Sempre `MEMBER` · definido pelo `ApiKeyVerifier` | Definido pelo verificador; padrão `MEMBER` (§6.2.1) |
+| [018](018-papel-api-key.md) | Papel de principal autenticado por API key | Sempre `MEMBER` · definido pelo `ApiKeyVerifier` | **Aceita:** definido por `ApiKeyVerifier`, padrão `Role::Member` (§6.2.1) |
 | 019 | Verificação estática das invariantes | Só no boot · também em `build.rs`/`vexrs check` | Também no build; o boot permanece como segunda barreira (§8.1) |
 | [020](020-isolamento-persistencia.md) | Isolamento na persistência | Só convenção · `TenantScope` como tipo · Postgres RLS opt-in | **Aceita:** `TenantScope` construído só por `AuthorizedState` + `vexrs-store` opt-in sem ORM (§7.11) |
 | [021](021-skills-agentes-ia.md) | Skills para agentes de IA | Fora do projeto · pacote oficial opcional | **Aceita:** `skills/` na raiz sem duplicar regras, usando `vexrs check` como árbitro (§14.1) |

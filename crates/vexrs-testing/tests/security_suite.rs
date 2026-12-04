@@ -383,4 +383,105 @@ async fn conforms_to_all_protocol_scenarios_and_security_guarantees() {
         .assert_denied(ReasonCode::SurfaceMismatch);
     app.security_events()
         .assert_no_secrets(&["key_secret_999", "Bearer"]);
+
+    // §13.3: atores diferentes no MESMO tenant não compartilham cache de idempotência.
+    let before_actor_calls = router.create_calls.load(Ordering::SeqCst);
+    let r_other_actor = app
+        .call("app.api.notes.v1.NotesService/CreateNote")
+        .header("authorization", "Bearer usr_admin")
+        .header(headers::CONTEXT, "org_a/ten_a")
+        .idempotency_key("0123456789ab")
+        .send()
+        .await;
+    r_other_actor.assert_code(Code::Ok);
+    assert!(
+        !r_other_actor.is_replayed(),
+        "ator diferente no mesmo tenant não pode receber replay cacheado"
+    );
+    assert_eq!(
+        router.create_calls.load(Ordering::SeqCst),
+        before_actor_calls + 1
+    );
+}
+
+#[tokio::test]
+async fn strip_source_details_never_leaks_internal_display_across_all_error_codes() {
+    use tower_layer::Layer;
+    use vexrs_errors::to_tonic_status;
+    use vexrs_server::StripSourceDetailsLayer;
+
+    #[derive(Debug, thiserror::Error)]
+    #[error("SECRET_SQL_LEAK table=users token=topsecret")]
+    struct InternalLeak(Code);
+
+    impl VexrsError for InternalLeak {
+        fn code(&self) -> Code {
+            self.0
+        }
+
+        fn public_message(&self) -> Option<&'static str> {
+            match self.0 {
+                Code::Internal => None,
+                _ => Some("erro público seguro"),
+            }
+        }
+    }
+
+    #[derive(Clone)]
+    struct FuzzErrorService;
+    impl Service<Request<tonic::body::Body>> for FuzzErrorService {
+        type Response = Response<tonic::body::Body>;
+        type Error = Infallible;
+        type Future = Ready<Result<Response<tonic::body::Body>, Infallible>>;
+
+        fn poll_ready(&mut self, _cx: &mut Context<'_>) -> Poll<Result<(), Self::Error>> {
+            Poll::Ready(Ok(()))
+        }
+
+        fn call(&mut self, req: Request<tonic::body::Body>) -> Self::Future {
+            let code_num: i32 = req
+                .uri()
+                .path()
+                .trim_start_matches('/')
+                .parse()
+                .unwrap_or(13);
+            let code = match code_num {
+                1 => Code::Cancelled,
+                2 => Code::Unknown,
+                3 => Code::InvalidArgument,
+                4 => Code::DeadlineExceeded,
+                5 => Code::NotFound,
+                6 => Code::AlreadyExists,
+                7 => Code::PermissionDenied,
+                8 => Code::ResourceExhausted,
+                9 => Code::FailedPrecondition,
+                10 => Code::Aborted,
+                11 => Code::OutOfRange,
+                12 => Code::Unimplemented,
+                13 => Code::Internal,
+                14 => Code::Unavailable,
+                15 => Code::DataLoss,
+                _ => Code::Unauthenticated,
+            };
+            let status = to_tonic_status(&InternalLeak(code));
+            std::future::ready(Ok(status.into_http::<tonic::body::Body>()))
+        }
+    }
+
+    let mut svc = StripSourceDetailsLayer::new().layer(FuzzErrorService);
+    for code_num in 1..=16 {
+        let req = Request::builder()
+            .uri(format!("/{}", code_num))
+            .body(tonic::body::Body::empty())
+            .unwrap();
+        let resp = svc.call(req).await.unwrap();
+        assert!(!resp.headers().contains_key(headers::SOURCE_DETAILS_BIN));
+        let msg = resp
+            .headers()
+            .get("grpc-message")
+            .and_then(|v| v.to_str().ok())
+            .unwrap_or("");
+        assert!(!msg.contains("SECRET_SQL_LEAK"));
+        assert!(!msg.contains("topsecret"));
+    }
 }

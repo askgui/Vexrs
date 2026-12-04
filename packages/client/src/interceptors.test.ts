@@ -4,6 +4,7 @@ import { contextInterceptor } from "./context.js";
 import { errorInterceptor, isVexrsError } from "./errors.js";
 import { VEXRS_HEADERS } from "./headers.js";
 import { idempotencyInterceptor } from "./idempotency.js";
+import { redactingLogger } from "./logging.js";
 import { retryInterceptor } from "./retry.js";
 
 function fakeReq(methodName = "ListNotes", idempotencyLevel?: number) {
@@ -56,6 +57,53 @@ describe("contextInterceptor", () => {
 
     expect(req.header.has("Authorization")).toBe(false);
     expect(req.header.has(VEXRS_HEADERS.context)).toBe(false);
+  });
+
+  it("supports x-api-key, x-vexrs-token, refreshToken fallback and rejects conflicting credentials", async () => {
+    const next = vi.fn(async (req) => req as never);
+
+    const apiKeyReq = fakeReq();
+    await contextInterceptor({ getApiKey: () => "key_live_1" })(next)(apiKeyReq as never);
+    expect(apiKeyReq.header.get(VEXRS_HEADERS.apiKey)).toBe("key_live_1");
+    expect(apiKeyReq.header.has("Authorization")).toBe(false);
+
+    const portalReq = fakeReq();
+    await contextInterceptor({ getPortalToken: () => "pt_abc" })(next)(portalReq as never);
+    expect(portalReq.header.get(VEXRS_HEADERS.portalToken)).toBe("pt_abc");
+
+    const refreshReq = fakeReq();
+    await contextInterceptor({
+      getToken: () => undefined,
+      refreshToken: async () => "jwt_refreshed",
+    })(next)(refreshReq as never);
+    expect(refreshReq.header.get("Authorization")).toBe("Bearer jwt_refreshed");
+
+    await expect(
+      contextInterceptor({
+        getToken: () => "jwt_1",
+        getApiKey: () => "key_1",
+      })(next)(fakeReq() as never),
+    ).rejects.toThrow(/apenas uma credencial/);
+  });
+});
+
+describe("redactingLogger", () => {
+  it("redacts sensitive fields in request message when logging", async () => {
+    const spy = vi.spyOn(console, "debug").mockImplementation(() => {});
+    const interceptor = redactingLogger({ fields: ["password", "apiKey"] });
+    const req = {
+      ...fakeReq("CreateNote"),
+      message: { title: "Olá", password: "123", nested: { apiKey: "secret" } },
+    };
+
+    await interceptor(async (r) => r as never)(req as never);
+    expect(spy).toHaveBeenCalledOnce();
+    expect(spy.mock.calls[0][1]).toEqual({
+      title: "Olá",
+      password: "[REDACTED]",
+      nested: { apiKey: "[REDACTED]" },
+    });
+    spy.mockRestore();
   });
 });
 

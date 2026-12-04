@@ -1,23 +1,25 @@
 # Vexrs
 
-Framework **Rust + TypeScript** para a fronteira entre front-end e back-end: contrato único (`.proto`),
-**política de acesso declarada ao lado do contrato**, identidade resolvida no servidor, e verificação
-que **recusa compilar/subir** quando a política está incompleta.
+> **Framework Rust + TypeScript para a fronteira entre front-end e back-end.** Contrato único (`.proto`),
+> **política de acesso declarada ao lado do contrato**, identidade resolvida no servidor, e verificação
+> que **recusa compilar/subir** quando a política está incompleta.
 
-> Status: especificação v0.4-draft + scaffold inicial. **Não é um pacote publicado.**
+> Status: especificação v0.4-draft com implementação núcleo Rust + TypeScript. **Não é um pacote publicado.**
 > Licença: a decidir (ADR-008). `publish = false` em todos os crates por enquanto.
 
 Documentação: [`docs/SPEC.md`](docs/SPEC.md) · Convenções: [`CONVENTIONS.md`](CONVENTIONS.md) ·
-Primeiros passos: [`docs/FIRST-TASKS.md`](docs/FIRST-TASKS.md) · ADRs: [`docs/adr/`](docs/adr/README.md)
+Protocolo de fio: [`docs/spec/wire-protocol.md`](docs/spec/wire-protocol.md) · ADRs: [`docs/adr/`](docs/adr/README.md) ·
+Skills: [`skills/`](skills/README.md)
 
 ## Comece por aqui
 
 ```bash
+cargo fmt --all -- --check
+cargo clippy --workspace --all-targets -- -D warnings
 cargo test --workspace
-cargo run -p vexrs-cli -- check --demo      # modelo com violações: lista todas e sai com 1
-cargo run -p vexrs-cli -- check --demo-ok   # modelo válido
-cargo run -p vexrs-cli -- report --demo     # matriz de política por método
-pnpm install && pnpm -r typecheck && pnpm -r test
+cargo run -q -p vexrs-cli -- check --report
+cargo run -q -p vexrs-cli -- doctor
+pnpm install && pnpm -r typecheck && pnpm -r test && pnpm -r build
 buf lint
 ```
 
@@ -25,52 +27,49 @@ buf lint
 
 | Parte | Estado |
 |---|---|
-| `vexrs-core`: `Role`, `Actor`, `AuthorizedState`, `typed_id!`, `SecretString`, headers | escrito, com testes |
-| `vexrs-policy`: tipos, **invariantes I1–I9, I11, I12**, formato de erro da spec, matriz/relatório | escrito, com testes |
-| `vexrs-errors`: `Code`, `VexrsError`, mensagem pública (Internal nunca vaza) | escrito, com testes (derive ainda não) |
-| `vexrs-server`: builder, `Authenticator`, `ContextResolver`, escolha de credencial, **I10 e I1 no boot** | escrito, com testes (**sem tonic ainda**) |
-| `vexrs-testing`: esqueleto | só a matriz de papéis |
-| `vexrs` (CLI): `check`, `report` | só com `--demo` |
-| `proto/vexrs/policy/v1/policy.proto`, `common.proto`, `examples/notes` | escrito |
-| `@vexrs/client`: headers, `formatContext`, `redact`, interceptors, transporte gRPC-Web | escrito |
-| `@vexrs/react` | esqueleto |
+| `vexrs-core`: `Role`, `Actor`, `AuthorizedState`, `TenantScope`, `typed_id!`, `SecretString`, headers | implementado e testado |
+| `vexrs-policy`: tipos, **invariantes I1–I9, I11, I12**, relatório (`text`/`markdown`/`json`, avisos, exceções `target`), `explain` offline | implementado e testado |
+| `vexrs-errors` + `vexrs-errors-derive`: `Code`, `#[derive(VexrsError)]` (`#[code]`, `#[public]`), testes `compile_fail` | implementado e testado |
+| `vexrs-build`: compilação de `.proto` via `protoc` preservando extensões `50100..=50102` em bytes brutos + regressão `prost_types` | implementado e testado |
+| `vexrs-server`: `Vexrs::builder()` (I1 + I10), `VexrsGateLayer`, `RequestExt`, `StripSourceDetailsLayer`, `VexrsTelemetryLayer` (`grpc.health.v1` ignorado), `SecurityEventSink` c/ amostragem, `JwtBearer`/`ApiKeyAuthenticator`/`ScopedTokenAuthenticator`, `IdempotencyStore`, `RateLimiter`, `RoleCache`, `x-vexrs-version` | implementado e testado |
+| `vexrs-testing`: `TestApp`, `sweep_policy`, cenários C-001..C-010 e suíte de segurança (§13.3) | implementado e testado |
+| `vexrs-outbox`: outbox transacional, bloqueio de credenciais no payload, `OutboxWorker` + `JobContext` assinado (HMAC-SHA256 + `key_id` + revogação + delegação) | implementado e testado |
+| `vexrs-store`: `TenantScope`, `ScopedRecord<T>`, `InMemoryScopedTable`, `PostgresRls` (`SET LOCAL` + DDL) | implementado e testado |
+| `vexrs` (CLI): `check` (`--report`, `--format`), `report`, `explain`, `doctor`, `new app/service`, `gen` | implementado e testado |
+| `@vexrs/client` e `@vexrs/react`: transporte gRPC-Web, interceptors (`context`, `error`, `idempotency`, `retry`, `redactingLogger`), `VexrsProvider`, `useQuery`/`useMutation` c/ input obrigatório | implementado e testado |
+| `examples/notes/server`: servidor Tonic + gRPC-Web + `vexrs-build` + `vexrs-store` + `vexrs-outbox` | implementado e testado |
+| `skills/`: `vexrs-add-service`, `vexrs-security-review`, `vexrs-write-security-tests` | implementado |
 
-## O que NÃO existe ainda (e é o trabalho)
+## O que falta / depende de ambiente externo
 
-- **Leitura real dos `.proto`** (`crates/vexrs-build`): o protótipo da §8, prioridade nº 1.
-- Camada tonic/tower, `RequestExt`, `#[derive(VexrsError)]`, harness `TestApp`, eventos de decisão,
-  idempotência, rate limit, exemplo ponta a ponta.
-
-## Honestidade sobre a verificação deste scaffold
-
-- **Rust: não foi compilado.** O scaffold foi gerado em um ambiente sem `cargo`/`rustc`. O código foi
-  revisado à mão, mas **espere pequenos erros de compilação** no primeiro `cargo test`. Corrigir isso é o Dia 0.
-- **TypeScript:** `format.ts` e `redact.ts` foram compilados em modo `strict` e testados com Node.
-  Os demais arquivos (`@connectrpc/*`) **não** foram typechecados (sem instalar dependências).
-- **Protobuf/buf:** não validados (sem `buf`/`protoc`). Rode `buf lint`.
-- O CI (`.github/workflows/ci.yml`) é padrão e também não foi executado.
-
-## Diferenças entre o scaffold e a spec
-
-1. O `.proto` de política fica em `proto/vexrs/policy/v1/policy.proto` e é importado como
-   `vexrs/policy/v1/policy.proto` (convenção do `buf`). A spec mostra `vexrs/policy.proto`.
-2. `AuthorizedState::Tenant` inclui `role` (a spec lista `role()` no `RequestExt`).
-3. Na I2, `api_key` só é exigido em métodos `REQUIRED`, e `min_role` é coberto pela I8. Assim, métodos
-   `ANONYMOUS` não precisam de campos sem sentido.
-4. `vexrs_core::Role::Admin` corresponde a `ADMIN_ROLE` no `.proto`.
-5. `vexrs-server` ainda não depende de tonic: `HeaderView` abstrai os headers.
+- **App browser `examples/notes/web` (Dia 5) e `buf lint`/`buf generate`:** dependem de `buf` no `PATH` + teste ponta a ponta em navegador real.
+- **Postgres real em `examples/notes` (Dia 6):** docker/banco de teste e driver SQL concreto em `vexrs-store` / `IdempotencyStore` Redis (ADR-007).
+- **`prost-reflect` / `protox` / `trybuild`:** substituição opcional caso o ambiente tenha acesso ao `crates.io`.
+- **Pós-v0.x / Publicação (§17, §19):** licença (ADR-008), registro global da extensão Protobuf (ADR-009) e clientes para outras linguagens.
 
 ## Estrutura
 
-```
+```text
 vexrs/
-├─ crates/{vexrs-core,vexrs-policy,vexrs-errors,vexrs-server,vexrs-testing,vexrs-build}
-├─ cli/                       # binário `vexrs`
-├─ packages/{client,react}    # @vexrs/client, @vexrs/react
+├─ CONVENTIONS.md              # regras normativas (DEVE / NÃO DEVE)
+├─ docs/
+│  ├─ SPEC.md                  # especificação de design
+│  ├─ spec/wire-protocol.md    # protocolo de fio v1 (§11)
+│  └─ adr/                     # decisões arquiteturais
 ├─ proto/vexrs/{policy,common}/v1
-├─ examples/notes/            # contrato de prova
-├─ tests/{conformance,security}
-├─ docs/{SPEC.md,FIRST-TASKS.md,adr/}
-├─ CONVENTIONS.md  CLAUDE.md
-└─ buf.yaml  buf.gen.yaml  Cargo.toml  package.json  Makefile  .github/
+├─ crates/
+│  ├─ vexrs-core/
+│  ├─ vexrs-policy/
+│  ├─ vexrs-errors/
+│  ├─ vexrs-errors-derive/
+│  ├─ vexrs-build/
+│  ├─ vexrs-server/
+│  ├─ vexrs-testing/
+│  ├─ vexrs-outbox/
+│  └─ vexrs-store/
+├─ packages/{client,react}/    # @vexrs/client, @vexrs/react
+├─ cli/                        # binário `vexrs`
+├─ skills/                     # skills oficiais para agentes (§14.1)
+├─ tests/{conformance,security}/
+└─ examples/notes/             # servidor Tonic/gRPC-Web de prova
 ```

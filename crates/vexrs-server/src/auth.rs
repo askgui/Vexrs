@@ -82,6 +82,145 @@ fn rank(kind: CredentialKind) -> u8 {
     }
 }
 
+/// Verificador plugável para tokens opacos ou JWT (spec §7.2).
+pub trait TokenVerifier: Send + Sync {
+    fn verify<'a>(&'a self, token: &'a str) -> BoxFuture<'a, Result<Principal, AuthError>>;
+}
+
+/// Identidade retornada por [`ApiKeyVerifier`] (ADR-018).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ApiKeyIdentity {
+    pub id: String,
+    /// Papel da chave; quando `None`, aplica `Role::Member` (spec §6.2.1, ADR-018).
+    pub role: Option<Role>,
+}
+
+/// Verificador plugável de chaves de API (spec §7.2).
+pub trait ApiKeyVerifier: Send + Sync {
+    fn verify<'a>(&'a self, api_key: &'a str) -> BoxFuture<'a, Result<ApiKeyIdentity, AuthError>>;
+}
+
+/// Autenticador embutido `Authorization: Bearer <token>` (spec §7.2).
+pub struct JwtBearer<V> {
+    verifier: V,
+}
+
+impl<V> JwtBearer<V> {
+    pub fn new(verifier: V) -> Self {
+        Self { verifier }
+    }
+}
+
+impl<V: TokenVerifier> Authenticator for JwtBearer<V> {
+    fn kind(&self) -> CredentialKind {
+        CredentialKind::Bearer
+    }
+
+    fn matches(&self, headers: &dyn HeaderView) -> bool {
+        headers.get("authorization").is_some()
+    }
+
+    fn authenticate<'a>(
+        &'a self,
+        headers: &'a dyn HeaderView,
+    ) -> BoxFuture<'a, Result<Principal, AuthError>> {
+        let raw = headers.get("authorization").unwrap_or("").to_string();
+        Box::pin(async move {
+            let token = raw
+                .strip_prefix("Bearer ")
+                .map(str::trim)
+                .filter(|t| !t.is_empty())
+                .ok_or_else(|| AuthError::Unauthenticated("cabeçalho Bearer inválido".into()))?;
+            let mut principal = self.verifier.verify(token).await?;
+            principal.kind = CredentialKind::Bearer;
+            Ok(principal)
+        })
+    }
+}
+
+/// Autenticador embutido `x-api-key` com fallback `Role::Member` (ADR-018).
+pub struct ApiKeyAuthenticator<V> {
+    verifier: V,
+}
+
+impl<V> ApiKeyAuthenticator<V> {
+    pub fn new(verifier: V) -> Self {
+        Self { verifier }
+    }
+}
+
+impl<V: ApiKeyVerifier> Authenticator for ApiKeyAuthenticator<V> {
+    fn kind(&self) -> CredentialKind {
+        CredentialKind::ApiKey
+    }
+
+    fn matches(&self, headers: &dyn HeaderView) -> bool {
+        headers.get(vexrs_core::headers::API_KEY).is_some()
+    }
+
+    fn authenticate<'a>(
+        &'a self,
+        headers: &'a dyn HeaderView,
+    ) -> BoxFuture<'a, Result<Principal, AuthError>> {
+        let raw = headers
+            .get(vexrs_core::headers::API_KEY)
+            .unwrap_or("")
+            .trim()
+            .to_string();
+        Box::pin(async move {
+            if raw.is_empty() {
+                return Err(AuthError::Unauthenticated("x-api-key vazio".into()));
+            }
+            let identity = self.verifier.verify(&raw).await?;
+            Ok(Principal {
+                kind: CredentialKind::ApiKey,
+                subject: identity.id,
+                role: Some(identity.role.unwrap_or(Role::Member)),
+            })
+        })
+    }
+}
+
+/// Autenticador embutido `x-vexrs-token` para superfície `PORTAL` (spec §7.2, §11.1).
+pub struct ScopedTokenAuthenticator<V> {
+    verifier: V,
+}
+
+impl<V> ScopedTokenAuthenticator<V> {
+    pub fn new(verifier: V) -> Self {
+        Self { verifier }
+    }
+}
+
+impl<V: TokenVerifier> Authenticator for ScopedTokenAuthenticator<V> {
+    fn kind(&self) -> CredentialKind {
+        CredentialKind::ScopedToken
+    }
+
+    fn matches(&self, headers: &dyn HeaderView) -> bool {
+        headers.get(vexrs_core::headers::PORTAL_TOKEN).is_some()
+    }
+
+    fn authenticate<'a>(
+        &'a self,
+        headers: &'a dyn HeaderView,
+    ) -> BoxFuture<'a, Result<Principal, AuthError>> {
+        let raw = headers
+            .get(vexrs_core::headers::PORTAL_TOKEN)
+            .unwrap_or("")
+            .trim()
+            .to_string();
+        Box::pin(async move {
+            if raw.is_empty() {
+                return Err(AuthError::Unauthenticated("x-vexrs-token vazio".into()));
+            }
+            let mut principal = self.verifier.verify(&raw).await?;
+            principal.kind = CredentialKind::ScopedToken;
+            Ok(principal)
+        })
+    }
+}
+
 /// Lista todos os autenticadores que reconhecem credencial presente nos headers.
 pub fn matching_authenticators<'a>(
     authenticators: &'a [Box<dyn Authenticator>],
@@ -168,5 +307,47 @@ mod tests {
         let h = MapHeaders::new(&[(headers::API_KEY, "k"), ("authorization", "Bearer x")]);
         let picked = pick_authenticator(&a, &h, CredentialMode::FirstWins).unwrap();
         assert_eq!(picked.unwrap().kind(), CredentialKind::ApiKey);
+    }
+
+    struct StaticTokenVerifier;
+    impl TokenVerifier for StaticTokenVerifier {
+        fn verify<'a>(&'a self, token: &'a str) -> BoxFuture<'a, Result<Principal, AuthError>> {
+            let tok = token.to_string();
+            Box::pin(async move {
+                Ok(Principal {
+                    kind: CredentialKind::Bearer,
+                    subject: tok,
+                    role: None,
+                })
+            })
+        }
+    }
+
+    struct DefaultRoleApiKeyVerifier;
+    impl ApiKeyVerifier for DefaultRoleApiKeyVerifier {
+        fn verify<'a>(&'a self, key: &'a str) -> BoxFuture<'a, Result<ApiKeyIdentity, AuthError>> {
+            let id = format!("id_{}", key);
+            Box::pin(async move { Ok(ApiKeyIdentity { id, role: None }) })
+        }
+    }
+
+    #[tokio::test]
+    async fn builtin_authenticators_parse_headers_and_default_api_key_role() {
+        let jwt = JwtBearer::new(StaticTokenVerifier);
+        let bearer_hdrs = MapHeaders::new(&[("authorization", "Bearer tok_abc")]);
+        assert!(jwt.matches(&bearer_hdrs));
+        let p = jwt.authenticate(&bearer_hdrs).await.unwrap();
+        assert_eq!(p.subject, "tok_abc");
+
+        let api_key = ApiKeyAuthenticator::new(DefaultRoleApiKeyVerifier);
+        let key_hdrs = MapHeaders::new(&[(headers::API_KEY, "k_live")]);
+        let pk = api_key.authenticate(&key_hdrs).await.unwrap();
+        assert_eq!(pk.role, Some(Role::Member)); // ADR-018
+
+        let portal = ScopedTokenAuthenticator::new(StaticTokenVerifier);
+        let portal_hdrs = MapHeaders::new(&[(headers::PORTAL_TOKEN, "pt_inv_1")]);
+        let pp = portal.authenticate(&portal_hdrs).await.unwrap();
+        assert_eq!(pp.kind, CredentialKind::ScopedToken);
+        assert_eq!(pp.subject, "pt_inv_1");
     }
 }

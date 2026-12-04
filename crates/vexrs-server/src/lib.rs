@@ -23,19 +23,22 @@ pub mod idempotency;
 pub mod rate_limit;
 pub mod request;
 pub mod role_cache;
+pub mod telemetry;
 
 #[cfg(test)]
 pub(crate) mod testutil;
 
 pub use auth::{
-    matching_authenticators, pick_authenticator, AuthError, Authenticator, BoxFuture,
-    ContextResolver, CredentialKind, CredentialMode, HeaderView, Principal,
+    matching_authenticators, pick_authenticator, ApiKeyAuthenticator, ApiKeyIdentity,
+    ApiKeyVerifier, AuthError, Authenticator, BoxFuture, ContextResolver, CredentialKind,
+    CredentialMode, HeaderView, JwtBearer, Principal, ScopedTokenAuthenticator, TokenVerifier,
 };
 pub use builder::{BuildError, Vexrs, VexrsBuilder};
 pub use context::{ContextParseError, RequestedContext};
 pub use error_layer::{StripSourceDetailsLayer, StripSourceDetailsService};
 pub use events::{
-    Decision, ReasonCode, SecurityEvent, SecurityEventSink, TracingSecurityEventSink,
+    Decision, ReasonCode, SamplingSecurityEventSink, SecurityEvent, SecurityEventSink,
+    TracingSecurityEventSink,
 };
 pub use gate::{authorize_request, VexrsGateLayer, VexrsGateService};
 pub use idempotency::{
@@ -46,4 +49,8 @@ pub use rate_limit::{InMemoryRateLimiter, RateLimitDecision, RateLimiter};
 pub use request::RequestExt;
 pub use role_cache::{
     CachedContextResolver, InMemoryRoleCache, RoleCache, RoleCacheKey, DEFAULT_ROLE_CACHE_TTL,
+};
+pub use telemetry::{
+    is_health_check_path, InMemoryMetrics, MethodMetricSnapshot, MetricKey, MetricsRecorder,
+    TracingMetrics, VexrsTelemetryLayer, VexrsTelemetryService, GRPC_HEALTH_PREFIX,
 };

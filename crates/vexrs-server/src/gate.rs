@@ -430,6 +430,7 @@ fn deny(
         actor_kind: None,
         actor_id: None,
         tenant_id: None,
+        trace_id: None,
     };
     if let Some(s) = state {
         event = event.with_state(s);
@@ -460,6 +461,7 @@ fn emit_allow(
         actor_kind: None,
         actor_id: None,
         tenant_id: None,
+        trace_id: None,
     };
     if let Some(s) = state {
         event = event.with_state(s);
