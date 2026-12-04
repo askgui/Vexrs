@@ -4,8 +4,8 @@ Registro de decisões arquiteturais. A tabela abaixo é copiada da §18 da [spec
 
 | ADR | Pergunta | Opções | Recomendação inicial |
 |---|---|---|---|
-| [001](001-politica-no-proto.md) | Onde mora a política? | Options no `.proto` · arquivo TOML | Aceita (confirmar no protótipo §8) |
-| [002](002-leitura-de-politica-com-prost-reflect.md) | Como o Rust lê a política? | `prost-reflect` no boot · geração em `build.rs` | Proposta (`prost-reflect`; validar no protótipo §8) |
+| [001](001-politica-no-proto.md) | Onde mora a política? | Options no `.proto` · arquivo TOML | Aceita (validada no protótipo §8) |
+| [002](002-leitura-de-politica-com-prost-reflect.md) | Como o Rust lê a política? | `prost-reflect` no boot · geração em `build.rs` | **Aceita:** `vexrs-build` lendo bytes brutos do descriptor (§8) |
 | 003 | Escopo para quem não é multi-tenant | Tenant opcional · escopos configuráveis | Tenant opcional; `USER`/`ORGANIZATION` suficientes |
 | 004 | Chamada duplicada em andamento | `Aborted` · aguardar · reprocessar | `Aborted` com `retry-after` |
 | 005 | Versionamento do protocolo | Header de versão · só pelo pacote proto | Header `x-vexrs-version` desde o início |
@@ -14,7 +14,7 @@ Registro de decisões arquiteturais. A tabela abaixo é copiada da §18 da [spec
 | 008 | Licença do framework | MIT/Apache-2.0 · outra | Dupla licença `MIT OR Apache-2.0` + DCO 1.1 antes de aceitar contribuições externas |
 | 009 | Número de extensão Protobuf | Intervalo interno · registro global | Interno até v1.0; registrar antes |
 | 010 | Renovação de token no cliente | Dentro do `contextInterceptor` · hook separado | Hook separado |
-| [011](011-carregamento-de-descriptor-sem-perder-options.md) | Como o Rust carrega o descriptor sem perder options | `DescriptorPool` do `prost-reflect` · bytes brutos · `protox` em build | Proposta (`protox` + `DescriptorPool`; validar no protótipo §8) |
+| [011](011-carregamento-de-descriptor-sem-perder-options.md) | Como o Rust carrega o descriptor sem perder options | `DescriptorPool` do `prost-reflect` · bytes brutos · `protox` em build | **Aceita:** bytes brutos em build sem `prost_types` (§8) |
 | 012 | Motor de decisão de autorização | Embutido (papel + escopo) · interface plugável (OPA/Cedar/etc.) | Embutido na v0.x, com trait para troca futura |
 | 013 | Posicionamento frente a projetos existentes | Citar trabalhos relacionados (§1.6) · omitir | Citar sempre e revisar a cada release |
 | 014 | Transporte no navegador | gRPC-Web (`tonic-web` + `createGrpcWebTransport`) · protocolo Connect no servidor | gRPC-Web na v0.x; validar no exemplo (§10.6) |

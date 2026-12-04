@@ -1,19 +1,22 @@
 # ADR 011: Carregamento do descriptor sem perder options customizadas
 
-- **Status:** proposta (validar no protótipo da §8)
+- **Status:** aceita (validada no protótipo da §8)
 - **Data:** 2026-12-04
 
 ## Problema
 O compilador Protobuf preserva extensões customizadas no `FileDescriptorSet` binário, mas decodificar e reencodar esse conjunto via `prost_types::FileDescriptorSet` descarta campos de extensão desconhecidos. Se isso acontecer entre o `build.rs` e o binário, todas as options `(vexrs.policy.v1.*)` desaparecem silenciosamente.
 
 ## Alternativas
-1. **Compilar com `protox` em build e manter os bytes brutos do `FileDescriptorSet` / `DescriptorPool` do `prost-reflect`**, sem nunca passar por `prost_types` para reencodar.
+1. **Manter os bytes brutos do `FileDescriptorSet`** gerados no build (`protoc --include_imports --descriptor_set_out=...`), gravar em `OUT_DIR` e decodificar diretamente via `prost::encoding` (ou `prost_reflect::DescriptorPool::decode`), sem nunca passar por `prost_types` para reencodar.
 2. **Passar `FileDescriptorSet` por `prost_types`** (descartada: perde extensões).
 
 ## Decisão
-Compilar os `.proto` com `protox` (ou preservar os bytes brutos gerados no build), carregar diretamente em `prost_reflect::DescriptorPool::decode(&bytes[..])`, e proibir o round-trip via `prost_types`. Adicionalmente, se nenhuma option `vexrs.policy.v1.*` for encontrada em todo o pool, falhar com mensagem explícita apontando possível perda de extensões, em vez de emitir I1 em cada método.
+Em `crates/vexrs-build`:
+1. `compile_descriptor_bytes` compila com `protoc --include_imports --descriptor_set_out=...` e preserva os bytes brutos.
+2. `write_descriptor_and_check` grava esses bytes em `OUT_DIR` e valida I1–I12 ainda no `build.rs`.
+3. `policy_model_from_descriptor_bytes` lê os bytes brutos diretamente (sem `prost_types`).
+4. Quando há serviços no descriptor mas **nenhuma** option `vexrs.policy` é encontrada, falha explicitamente com `BuildCheckError::MissingExtensions` ("nenhuma option `vexrs.policy` lida: o descriptor pode ter perdido as extensões").
 
 ## Consequências
-- Exige teste de regressão reproduzindo a perda de options ao passar por `prost_types`.
-- Exige teste garantindo que as options sobrevivem ao ciclo completo `build.rs` (`include_bytes!`) → binário em execução.
-- O protótipo da §8 (Dia 4) validará esse fluxo com `protox` + `prost-reflect` e `examples/notes/proto`.
+- **Armadilha reproduzida em teste de regressão:** `regression_prost_types_roundtrip_drops_policy_options` comprova que decodificar e reencodar os bytes reais de `examples/notes/proto` via `prost_types::FileDescriptorSet` apaga todas as options e dispara `MissingExtensions`.
+- **Ciclo `build.rs` → binário validado:** `descriptor_bytes_survive_build_to_binary_file_roundtrip` comprova que os bytes gravados em disco preservam integralmente o `PolicyModel` ao serem lidos em runtime.

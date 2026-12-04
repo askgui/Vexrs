@@ -1,8 +1,8 @@
-//! CLI do Vexrs (esqueleto).
+//! CLI do Vexrs (`check`, `report`, `explain`).
 //!
-//! Hoje: `check`, `report` e `explain` rodam sobre modelos de demonstração (`--demo`, `--demo-ok`).
-//! Quando o `vexrs-build` existir (protótipo da §8), passam a ler os `.proto` do projeto.
+//! Lê contratos `.proto` reais via `vexrs-build` (ou modelos `--demo` / `--demo-ok`).
 
+use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use vexrs_policy::{
@@ -11,42 +11,75 @@ use vexrs_policy::{
 };
 
 const HELP: &str = "\
-vexrs (v0.0.1, esqueleto)
+vexrs (v0.0.1)
 
 USO:
-    vexrs check   [--demo | --demo-ok]    Roda as invariantes e sai com 1 se houver violação
-    vexrs report  [--demo | --demo-ok]    Matriz de política + violações
-    vexrs explain <Método> [--demo | --demo-ok] [--as <ATOR>] [--scope <ESCOPO>] [--outsider]
+    vexrs check   [--proto <DIR>...] [--demo | --demo-ok]
+    vexrs report  [--proto <DIR>...] [--demo | --demo-ok]
+    vexrs explain <Método> [--proto <DIR>...] [--demo | --demo-ok] [--as <ATOR>] [--scope <ESCOPO>] [--outsider]
     vexrs help
 
 NOTAS:
-    --demo     modelo com violações de propósito (I1, I7, I8)
-    --demo-ok  modelo válido (padrão no `explain` quando nenhuma flag é passada)
+    Sem --demo/--demo-ok, lê os diretórios informados em --proto (ou detecta `proto` e `examples/notes/proto`).
+    --demo     modelo em memória com violações de propósito (I1, I7, I8)
+    --demo-ok  modelo válido em memória
     --as       ANONYMOUS | MEMBER | ADMIN_ROLE | PLATFORM_ADMIN | API_KEY | SERVICE | CONFLICT
     --scope    TENANT | ORGANIZATION | USER | RESOURCE | NONE
 ";
 
-fn model_from(args: &[String]) -> Option<PolicyModel> {
-    if args.iter().any(|a| a == "--demo") {
-        Some(demo::broken_model())
-    } else if args.iter().any(|a| a == "--demo-ok") {
-        Some(demo::valid_model())
-    } else {
-        None
+fn default_proto_dirs() -> Vec<PathBuf> {
+    let mut dirs = Vec::new();
+    for candidate in ["proto", "examples/notes/proto"] {
+        let p = Path::new(candidate);
+        if p.exists() {
+            dirs.push(p.to_path_buf());
+        }
     }
+    dirs
 }
 
-fn not_implemented() -> ExitCode {
-    eprintln!(
-        "vexrs: a leitura dos .proto ainda não está implementada (protótipo da §8, vexrs-build).\n\
-         Use --demo ou --demo-ok para ver a saída."
-    );
-    ExitCode::from(2)
+fn collect_proto_dirs(args: &[String]) -> Result<Vec<PathBuf>, String> {
+    let mut dirs = Vec::new();
+    let mut i = 0;
+    while i < args.len() {
+        if args[i] == "--proto" {
+            i += 1;
+            let val = args.get(i).ok_or("falta caminho após --proto")?;
+            dirs.push(PathBuf::from(val));
+        }
+        i += 1;
+    }
+    if dirs.is_empty() {
+        dirs = default_proto_dirs();
+    }
+    Ok(dirs)
+}
+
+fn load_model(args: &[String]) -> Result<PolicyModel, String> {
+    if args.iter().any(|a| a == "--demo") {
+        return Ok(demo::broken_model());
+    }
+    if args.iter().any(|a| a == "--demo-ok") {
+        return Ok(demo::valid_model());
+    }
+    let dirs = collect_proto_dirs(args)?;
+    if dirs.is_empty() {
+        return Err(
+            "nenhum diretório .proto encontrado; informe --proto <DIR> ou use --demo/--demo-ok"
+                .to_string(),
+        );
+    }
+    let refs: Vec<&Path> = dirs.iter().map(PathBuf::as_path).collect();
+    vexrs_build::load_policy_model(&refs).map_err(|e| e.to_string())
 }
 
 fn cmd_check(args: &[String]) -> ExitCode {
-    let Some(model) = model_from(args) else {
-        return not_implemented();
+    let model = match load_model(args) {
+        Ok(m) => m,
+        Err(msg) => {
+            eprintln!("vexrs check: {}", msg);
+            return ExitCode::from(2);
+        }
     };
     let violations = validate(&model, &ValidateOptions::default());
     if violations.is_empty() {
@@ -62,8 +95,12 @@ fn cmd_check(args: &[String]) -> ExitCode {
 }
 
 fn cmd_report(args: &[String]) -> ExitCode {
-    let Some(model) = model_from(args) else {
-        return not_implemented();
+    let model = match load_model(args) {
+        Ok(m) => m,
+        Err(msg) => {
+            eprintln!("vexrs report: {}", msg);
+            return ExitCode::from(2);
+        }
     };
     print!("{}", report::report(&model, &ValidateOptions::default()));
     ExitCode::SUCCESS
@@ -102,7 +139,7 @@ fn parse_scope(raw: &str) -> Result<Scope, String> {
 }
 
 fn parse_explain_args(args: &[String]) -> Result<(PolicyModel, ExplainRequest), String> {
-    let model = model_from(args).unwrap_or_else(demo::valid_model);
+    let model = load_model(args)?;
     let mut method: Option<String> = None;
     let mut actor = SimulatedActor::Bearer {
         role: MinRole::Member,
@@ -115,6 +152,9 @@ fn parse_explain_args(args: &[String]) -> Result<(PolicyModel, ExplainRequest), 
         match args[i].as_str() {
             "--demo" | "--demo-ok" => {}
             "--outsider" => is_member = false,
+            "--proto" => {
+                i += 1;
+            }
             "--as" => {
                 i += 1;
                 let val = args.get(i).ok_or("falta valor após --as")?;
@@ -189,6 +229,7 @@ mod tests {
     fn explain_cli_parses_spec_example() {
         let args: Vec<String> = vec![
             "NotesService/DeleteNote".into(),
+            "--demo-ok".into(),
             "--as".into(),
             "MEMBER".into(),
             "--scope".into(),

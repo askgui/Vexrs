@@ -1,0 +1,39 @@
+[package]
+name = "notes-server"
+description = "Servidor de prova do Vexrs: tonic + gRPC-Web + política em .proto (spec §10.6, Dia 6)"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+http = "1"
+prost = "0.14"
+thiserror = "2"
+tokio = { version = "1", features = ["macros", "rt-multi-thread", "net"] }
+tonic = { version = "0.14.6", default-features = false, features = ["codegen", "router", "server"] }
+tonic-prost = "0.14.6"
+tonic-web = "0.14.6"
+tower = "0.5"
+tower-http = { version = "0.6", features = ["cors"] }
+tracing = "0.1"
+tracing-subscriber = "0.3"
+vexrs-build.workspace = true
+vexrs-core.workspace = true
+vexrs-errors.workspace = true
+vexrs-server.workspace = true
+
+[build-dependencies]
+prost-build = "0.14"
+tonic-prost-build = "0.14.6"
+vexrs-build.workspace = true
+
+[dev-dependencies]
+bytes = "1"
+http-body = "1"
+http-body-util = "0.1"
+vexrs-policy.workspace = true
+vexrs-testing.workspace = true
