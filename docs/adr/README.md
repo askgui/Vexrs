@@ -8,7 +8,7 @@ Registro de decisões arquiteturais. A tabela abaixo é copiada da §18 da [spec
 | [002](002-leitura-de-politica-com-prost-reflect.md) | Como o Rust lê a política? | `prost-reflect` no boot · geração em `build.rs` | **Aceita:** `vexrs-build` lendo bytes brutos do descriptor (§8) |
 | 003 | Escopo para quem não é multi-tenant | Tenant opcional · escopos configuráveis | Tenant opcional; `USER`/`ORGANIZATION` suficientes |
 | 004 | Chamada duplicada em andamento | `Aborted` · aguardar · reprocessar | `Aborted` com `retry-after` |
-| 005 | Versionamento do protocolo | Header de versão · só pelo pacote proto | Header `x-vexrs-version` desde o início |
+| [005](005-versionamento-protocolo.md) | Versionamento do protocolo | Header de versão · só pelo pacote proto | **Aceita:** `x-vexrs-version: 1` (ausente = `"1"`, incompatível = `FailedPrecondition`) |
 | [006](006-credenciais-multiplas.md) | Credenciais múltiplas na mesma chamada | Primeira vence · erro | **Aceita:** padrão = erro (`strict`); `first_wins` opcional |
 | 007 | Backend de idempotência/rate limit | Memória · Redis · trait | Trait; memória como padrão |
 | 008 | Licença do framework | MIT/Apache-2.0 · outra | Dupla licença `MIT OR Apache-2.0` + DCO 1.1 antes de aceitar contribuições externas |
@@ -24,7 +24,7 @@ Registro de decisões arquiteturais. A tabela abaixo é copiada da §18 da [spec
 | 018 | Papel de principal autenticado por API key | Sempre `MEMBER` · definido pelo `ApiKeyVerifier` | Definido pelo verificador; padrão `MEMBER` (§6.2.1) |
 | 019 | Verificação estática das invariantes | Só no boot · também em `build.rs`/`vexrs check` | Também no build; o boot permanece como segunda barreira (§8.1) |
 | [020](020-isolamento-persistencia.md) | Isolamento na persistência | Só convenção · `TenantScope` como tipo · Postgres RLS opt-in | **Aceita:** `TenantScope` construído só por `AuthorizedState` + `vexrs-store` opt-in sem ORM (§7.11) |
-| 021 | Skills para agentes de IA | Fora do projeto · pacote oficial opcional | Pacote opcional após a CLI, sem regras duplicadas (§14.1) |
+| [021](021-skills-agentes-ia.md) | Skills para agentes de IA | Fora do projeto · pacote oficial opcional | **Aceita:** `skills/` na raiz sem duplicar regras, usando `vexrs check` como árbitro (§14.1) |
 | 022 | Eventos de decisão de segurança | Sem eventos · evento por decisão via trait | Trait `SecurityEventSink`; `deny` sempre, `allow` amostrado; sem segredos (§7.12) |
 | 023 | Diagnóstico de política (`explain`) | Endpoint do servidor · só CLI e harness | Só CLI e harness; nunca endpoint (§14.2) |
 | 024 | Contexto de segurança em jobs | Copiar credenciais · `JobContext` mínimo, expirável e verificado | `JobContext`; questões de revogação e delegação em aberto (§7.13) |

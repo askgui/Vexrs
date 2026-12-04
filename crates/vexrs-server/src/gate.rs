@@ -83,10 +83,20 @@ where
         let vexrs = self.vexrs.clone();
 
         Box::pin(async move {
+            if let Err(status) = check_protocol_version(req.headers()) {
+                return Ok(with_protocol_version(
+                    status.into_http::<tonic::body::Body>(),
+                ));
+            }
+
             let path = req.uri().path().to_string();
             let outcome = match authorize_outcome(&vexrs, &path, req.headers()).await {
                 Ok(o) => o,
-                Err(status) => return Ok(status.into_http::<tonic::body::Body>()),
+                Err(status) => {
+                    return Ok(with_protocol_version(
+                        status.into_http::<tonic::body::Body>(),
+                    ));
+                }
             };
 
             if let Some(ref state) = outcome.state {
@@ -124,7 +134,9 @@ where
                         status,
                         outcome.state.as_ref(),
                     );
-                    return Ok(err_status.into_http::<tonic::body::Body>());
+                    return Ok(with_protocol_version(
+                        err_status.into_http::<tonic::body::Body>(),
+                    ));
                 }
             }
 
@@ -137,7 +149,9 @@ where
                 let valid = match validate_idempotency_key(&raw_key) {
                     Ok(k) => k,
                     Err(msg) => {
-                        return Ok(Status::invalid_argument(msg).into_http::<tonic::body::Body>());
+                        return Ok(with_protocol_version(
+                            Status::invalid_argument(msg).into_http::<tonic::body::Body>(),
+                        ));
                     }
                 };
 
@@ -154,7 +168,7 @@ where
                                 outcome.required_role,
                                 outcome.state.as_ref(),
                             );
-                            return Ok(build_replayed_response(cached));
+                            return Ok(with_protocol_version(build_replayed_response(cached)));
                         }
                         IdempotencyLookup::InFlight => {
                             let mut status = Status::aborted("requisição idêntica em andamento");
@@ -176,7 +190,9 @@ where
                                 status,
                                 outcome.state.as_ref(),
                             );
-                            return Ok(err_status.into_http::<tonic::body::Body>());
+                            return Ok(with_protocol_version(
+                                err_status.into_http::<tonic::body::Body>(),
+                            ));
                         }
                         IdempotencyLookup::Acquired => {
                             acquired_key = Some(key);
@@ -195,7 +211,8 @@ where
             );
 
             let Some(idem_key) = acquired_key else {
-                return inner.call(req).await;
+                let Ok(resp) = inner.call(req).await;
+                return Ok(with_protocol_version(resp));
             };
 
             let Ok(resp) = inner.call(req).await;
@@ -204,7 +221,9 @@ where
                 Ok(c) => c,
                 Err(_) => {
                     vexrs.idempotency_store().release(&idem_key).await;
-                    return Ok(Status::internal("internal error").into_http::<tonic::body::Body>());
+                    return Ok(with_protocol_version(
+                        Status::internal("internal error").into_http::<tonic::body::Body>(),
+                    ));
                 }
             };
 
@@ -227,9 +246,37 @@ where
                 data: Some(body_bytes),
                 trailers,
             });
-            Ok(Response::from_parts(parts, rebuilt_body))
+            Ok(with_protocol_version(Response::from_parts(
+                parts,
+                rebuilt_body,
+            )))
         })
     }
+}
+
+fn check_protocol_version(headers: &HeaderMap) -> Result<(), Status> {
+    if let Some(raw) = headers.get(headers::VERSION) {
+        let ver = raw
+            .to_str()
+            .map(str::trim)
+            .map_err(|_| Status::failed_precondition("cabeçalho x-vexrs-version inválido"))?;
+        if ver != headers::PROTOCOL_VERSION {
+            return Err(Status::failed_precondition(format!(
+                "versão de protocolo não suportada: `{}` (suportada: `{}`)",
+                ver,
+                headers::PROTOCOL_VERSION
+            )));
+        }
+    }
+    Ok(())
+}
+
+fn with_protocol_version(mut resp: Response<tonic::body::Body>) -> Response<tonic::body::Body> {
+    resp.headers_mut().insert(
+        HeaderName::from_static(headers::VERSION),
+        HeaderValue::from_static(headers::PROTOCOL_VERSION),
+    );
+    resp
 }
 
 struct BufferedGrpcBody {
@@ -1349,5 +1396,44 @@ mod tests {
             events.lock().unwrap().last().unwrap().reason_code,
             Some(ReasonCode::RateLimited)
         );
+    }
+
+    #[tokio::test]
+    async fn protocol_version_allows_absent_or_v1_and_rejects_incompatible() {
+        let vexrs = Arc::new(
+            Vexrs::builder()
+                .policy_model(demo::valid_model())
+                .authenticator(SecretAwareBearerAuth)
+                .authenticator(FakeAuthenticator::new(
+                    CredentialKind::ApiKey,
+                    headers::API_KEY,
+                ))
+                .context_resolver(TestResolver)
+                .build()
+                .unwrap(),
+        );
+        let calls = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let mut svc = VexrsGateLayer::new(vexrs).layer(CountingHandler { calls });
+
+        // Sem header x-vexrs-version -> aceito como v1 e resposta devolve x-vexrs-version: 1.
+        let mut req_no_ver = Request::new(tonic::body::Body::empty());
+        *req_no_ver.uri_mut() = "/app.api.status.v1.StatusService/GetStatus"
+            .parse()
+            .unwrap();
+        let resp_ok = svc.call(req_no_ver).await.unwrap();
+        assert_eq!(resp_ok.headers().get("grpc-status").unwrap(), "0");
+        assert_eq!(resp_ok.headers().get(headers::VERSION).unwrap(), "1");
+
+        // Versão incompatível -> FailedPrecondition (9) e resposta informa versão suportada.
+        let mut req_bad = Request::new(tonic::body::Body::empty());
+        *req_bad.uri_mut() = "/app.api.status.v1.StatusService/GetStatus"
+            .parse()
+            .unwrap();
+        req_bad
+            .headers_mut()
+            .insert(headers::VERSION, "99".parse().unwrap());
+        let resp_bad = svc.call(req_bad).await.unwrap();
+        assert_eq!(resp_bad.headers().get("grpc-status").unwrap(), "9");
+        assert_eq!(resp_bad.headers().get(headers::VERSION).unwrap(), "1");
     }
 }

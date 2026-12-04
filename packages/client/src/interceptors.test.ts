@@ -38,6 +38,7 @@ describe("contextInterceptor", () => {
 
     expect(req.header.get("Authorization")).toBe("Bearer jwt_123");
     expect(req.header.get(VEXRS_HEADERS.context)).toBe("acme/prod");
+    expect(req.header.get(VEXRS_HEADERS.version)).toBe("1");
     expect(next).toHaveBeenCalledOnce();
   });
 

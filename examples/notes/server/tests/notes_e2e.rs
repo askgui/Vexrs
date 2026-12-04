@@ -219,4 +219,9 @@ async fn grpc_web_browser_request_and_cors_headers_work() {
     assert!(exposed.contains("grpc-status"));
     assert!(exposed.contains("grpc-message"));
     assert!(exposed.contains(headers::IDEMPOTENT_REPLAY));
+    assert!(exposed.contains(headers::VERSION));
+    assert_eq!(
+        resp.headers().get(headers::VERSION).unwrap(),
+        headers::PROTOCOL_VERSION
+    );
 }

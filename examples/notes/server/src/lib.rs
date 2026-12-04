@@ -381,6 +381,7 @@ pub fn grpc_web_cors_layer() -> CorsLayer {
             HeaderName::from_static("grpc-status-details-bin"),
             HeaderName::from_static(headers::IDEMPOTENT_REPLAY),
             HeaderName::from_static(headers::RETRY_AFTER),
+            HeaderName::from_static(headers::VERSION),
         ])
 }
 

@@ -1,6 +1,6 @@
 import type { Interceptor } from "@connectrpc/connect";
 import { formatContext, type VexrsContext } from "./format.js";
-import { VEXRS_HEADERS } from "./headers.js";
+import { VEXRS_HEADERS, VEXRS_PROTOCOL_VERSION } from "./headers.js";
 
 export interface ContextInterceptorOptions {
   /** Token Bearer da sessão. Injetado pelo app (o framework não conhece o seu auth). */
@@ -20,6 +20,10 @@ export function contextInterceptor(options: ContextInterceptorOptions): Intercep
 
     const context = formatContext(options.getContext?.());
     if (context) req.header.set(VEXRS_HEADERS.context, context);
+
+    if (!req.header.has(VEXRS_HEADERS.version)) {
+      req.header.set(VEXRS_HEADERS.version, VEXRS_PROTOCOL_VERSION);
+    }
 
     return await next(req);
   };
