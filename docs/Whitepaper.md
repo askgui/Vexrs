@@ -1178,7 +1178,7 @@ Resultado esperado: um app React que lista e cria notas, com autenticação, con
 vexrs/
 ├─ CONVENTIONS.md              # regras normativas (DEVE / NÃO DEVE)
 ├─ CONTRIBUTING.md             # política de contribuição (MIT OR Apache-2.0 + DCO 1.1)
-├─ LICENSE-MIT / LICENSE-APACHE # 🚧 adicionar textos padrão antes de publicar v1.0 (ADR-008)
+├─ LICENSE-MIT / LICENSE-APACHE # ✅ textos oficiais da dupla licença na raiz (ADR-008)
 ├─ docs/
 │  ├─ adr/                     # decisões arquiteturais (ADRs aceitos + pendentes)
 │  ├─ spec/wire-protocol.md    # §11 como especificação canônica
@@ -1223,7 +1223,7 @@ vexrs/
 | **v0.6** | ✅ | `vexrs-outbox` (opcional) | `OutboxStore`, bloqueio de credenciais e `OutboxWorker` testados em memória e em `examples/notes/server` |
 | **v0.7** | 🚧 | Skills para agentes (§14.1), `vexrs explain` (§14.2) e `vexrs-store` com `TenantScope`/RLS opt-in (§7.11) | Skills, `explain` e API `vexrs-store` ✅; driver `sqlx`/Postgres real pendente |
 | **v0.8** | ✅ | Propagação de contexto de segurança para jobs (§7.13), sobre a outbox | `JobContext` com TTL 15 min, HMAC-SHA256 + `key_id`, `RevocationChecker` e delegação negada por padrão |
-| **v1.0** | 🚧 | API estável (`publish = true`), textos `LICENSE-MIT`/`LICENSE-APACHE`, registro de extensão Protobuf, driver Postgres/Redis opcionais e exemplo browser+Docker | Metadado `MIT OR Apache-2.0` + `CONTRIBUTING.md` (DCO) prontos; publicação e registro aguardam lançamento |
+| **v1.0** | 🚧 | API estável (`publish = true`), registro de extensão Protobuf, driver Postgres/Redis opcionais e exemplo browser+Docker | `MIT OR Apache-2.0` (`LICENSE-MIT`/`LICENSE-APACHE` na raiz) + `CONTRIBUTING.md` (DCO) prontos; publicação e registro aguardam lançamento |
 | **depois** | 🧭 | Motor de decisão plugável OPA/Cedar (ADR-012) e clientes/sidecar para outras linguagens (§19) | Fora do escopo atual até consolidação da v1.0 |
 
 **Nota sobre `crates.io`:** a eventual substituição de `protoc` + `prost::encoding` / doctests por `prost-reflect`, `protox` e `trybuild` permanece como melhoria opcional para quando houver acesso ao registro.
@@ -1241,7 +1241,7 @@ vexrs/
 | 005 | Versionamento do protocolo | Header de versão · só pelo pacote proto | ✅ **Aceito:** header `x-vexrs-version: 1` (ausente tratado como `"1"`, incompatível -> `FailedPrecondition`) |
 | 006 | Credenciais múltiplas na mesma chamada | Primeira vence · erro | ✅ **Aceito:** padrão = erro (`CredentialMode::Strict`); `FirstWins` opcional |
 | 007 | Backend de idempotência/rate limit | Memória · Redis · trait | ✅ **Aceito:** traits com memória padrão; backend Redis opcional fica para pós-v0.x 🚧 |
-| 008 | Licença do framework | MIT/Apache-2.0 · outra | ✅ **Aceito (arquivos pendentes):** `MIT OR Apache-2.0` + DCO 1.1 (`CONTRIBUTING.md` e `Cargo.toml` configurados; `publish = false` até adicionar `LICENSE-MIT`/`LICENSE-APACHE` e lançar v1.0) |
+| 008 | Licença do framework | MIT/Apache-2.0 · outra | ✅ **Aceito:** `MIT OR Apache-2.0` (`LICENSE-MIT`/`LICENSE-APACHE` na raiz) + DCO 1.1 (`CONTRIBUTING.md` e `Cargo.toml` configurados; `publish = false` até lançar v1.0) |
 | 009 | Número de extensão Protobuf | Intervalo interno · registro global | 🚧 **Aceito para dev:** `50100..=50102` até a v1.0; registrar antes da publicação |
 | 010 | Renovação de token no cliente | Dentro do `contextInterceptor` · hook separado | ✅ **Aceito:** callback `refreshToken` no `contextInterceptor` |
 | 011 | Como o Rust carrega o descriptor sem perder options | `DescriptorPool` do `prost-reflect` · bytes brutos · `protox` em build | ✅ **Aceito:** `DESCRIPTOR_BYTES` brutos via `protoc` no `vexrs-build`; `prost-reflect`/`protox` opcional após acesso a `crates.io` |
@@ -1380,8 +1380,8 @@ Nada disso entra antes da v1.0.
 Origem: sincronização deste documento com o estado real do workspace após a entrega dos blocos offline `v0.0`–`v0.8` e das decisões de protocolo e licenciamento:
 
 - Substituídas as marcações de rascunho (`📐`/`🔬`/`🧭`) por status verificáveis (`✅` implementado e testado offline, `🚧` parcial/bloqueio externo, `🧭` pós-v1.0).
-- Atualizados `RequestExt` (§7.3 em `vexrs-server`), `DESCRIPTOR_BYTES` via `protoc` + `prost::encoding` (§8 / ADR-011), `IdempotencyStore` / `Aborted` (ADR-004), `x-vexrs-version` (ADR-005), `vexrs-outbox` + `JobContext` (ADR-024), `vexrs-store` (ADR-020), `skills/` (ADR-021), CLI `vexrs`, `tests/conformance/` (`C-001`..`C-010`) e licenciamento `MIT OR Apache-2.0` + DCO 1.1 (ADR-008).
-- Registradas explicitamente as pendências externas para v1.0: `buf` no `PATH` + app `examples/notes/web` em navegador real, acesso a `crates.io` (`prost-reflect`/`protox`/`trybuild`), driver `sqlx`/Postgres real em container, textos `LICENSE-MIT`/`LICENSE-APACHE` e registro global de extensão Protobuf (ADR-009).
+- Atualizados `RequestExt` (§7.3 em `vexrs-server`), `DESCRIPTOR_BYTES` via `protoc` + `prost::encoding` (§8 / ADR-011), `IdempotencyStore` / `Aborted` (ADR-004), `x-vexrs-version` (ADR-005), `vexrs-outbox` + `JobContext` (ADR-024), `vexrs-store` (ADR-020), `skills/` (ADR-021), CLI `vexrs`, `tests/conformance/` (`C-001`..`C-010`) e licenciamento `MIT OR Apache-2.0` (`LICENSE-MIT`/`LICENSE-APACHE`) + DCO 1.1 (ADR-008).
+- Registradas explicitamente as pendências externas para v1.0: `buf` no `PATH` + app `examples/notes/web` em navegador real, acesso a `crates.io` (`prost-reflect`/`protox`/`trybuild`), driver `sqlx`/Postgres real em container e registro global de extensão Protobuf (ADR-009).
 
 ### v0.4-draft (arquivo histórico)
 

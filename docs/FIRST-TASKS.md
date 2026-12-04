@@ -57,5 +57,5 @@ Em `crates/vexrs-build` (no workspace):
 - [x] Cenários `C-001`..`C-010` de `tests/conformance/scenarios.yaml` e fuzz de erros executados em `tests/security/security_suite.rs` via `cargo test -p vexrs-testing --offline`.
 
 ## Blocos seguintes (`v0.3`–`v0.8`) — ✅ Concluídos offline / 🚧 Pré-v1.0
-- [x] Eventos de decisão (`§7.12`), idempotência e rate limit (`v0.3`), hooks `@vexrs/react` (`v0.4`), CLI `new`/`gen`/`doctor`/`check --report` (`v0.5`), `vexrs-outbox` (`v0.6`), `skills/` + `vexrs explain` + `vexrs-store` (`v0.7`), `JobContext` assinado (`v0.8`), `x-vexrs-version` (ADR-005) e licenciamento `MIT OR Apache-2.0` + DCO (`CONTRIBUTING.md`, ADR-008).
-- [ ] **Pré-v1.0 / Pós-v0.x:** adicionar `LICENSE-MIT` / `LICENSE-APACHE` e publicar (`publish = true`), registro global da extensão Protobuf (ADR-009), backend Redis opcional (ADR-007), motor plugável OPA/Cedar (ADR-012) e clientes em outras linguagens (§19).
+- [x] Eventos de decisão (`§7.12`), idempotência e rate limit (`v0.3`), hooks `@vexrs/react` (`v0.4`), CLI `new`/`gen`/`doctor`/`check --report` (`v0.5`), `vexrs-outbox` (`v0.6`), `skills/` + `vexrs explain` + `vexrs-store` (`v0.7`), `JobContext` assinado (`v0.8`), `x-vexrs-version` (ADR-005) e licenciamento `MIT OR Apache-2.0` (`LICENSE-MIT`/`LICENSE-APACHE`) + DCO (`CONTRIBUTING.md`, ADR-008).
+- [ ] **Pré-v1.0 / Pós-v0.x:** estabilizar e publicar (`publish = true`), registro global da extensão Protobuf (ADR-009), backend Redis opcional (ADR-007), motor plugável OPA/Cedar (ADR-012) e clientes em outras linguagens (§19).

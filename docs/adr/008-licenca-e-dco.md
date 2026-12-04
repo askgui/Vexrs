@@ -20,4 +20,4 @@ Adotar a alternativa **2**:
 ## Consequências
 - Adoção sem atrito tanto para quem prefere `MIT` quanto para empresas que exigem proteção de patentes da `Apache-2.0`.
 - Pull requests são validados por checagem de `Signed-off-by` no CI.
-- Os arquivos de texto integral `LICENSE-MIT` e `LICENSE-APACHE` devem ser adicionados na raiz a partir dos templates oficiais antes da publicação pública.
+- Os arquivos de texto integral [`LICENSE-MIT`](../../LICENSE-MIT) e [`LICENSE-APACHE`](../../LICENSE-APACHE) já estão presentes na raiz do repositório.

@@ -44,7 +44,7 @@ buf lint
 - **App browser `examples/notes/web` (Dia 5) e `buf lint`/`buf generate`:** dependem de `buf` no `PATH` + teste ponta a ponta em navegador real (`examples/notes/server` em Rust já está pronto e testado).
 - **Postgres real em `examples/notes` (Dia 6):** docker/banco de teste e driver SQL concreto (`sqlx`) em `vexrs-store` / backend Redis opcional em `vexrs-server` (ADR-007).
 - **`prost-reflect` / `protox` / `trybuild`:** substituição opcional caso o ambiente tenha acesso ao `crates.io`.
-- **Pré-v1.0 / Pós-v0.x (§17, §19):** adicionar os textos `LICENSE-MIT` / `LICENSE-APACHE` e mudar `publish = true` (ADR-008), registro global da extensão Protobuf (ADR-009), motor plugável OPA/Cedar (ADR-012) e clientes para outras linguagens.
+- **Pré-v1.0 / Pós-v0.x (§17, §19):** mudar `publish = true` na publicação `v1.0` (`LICENSE-MIT` / `LICENSE-APACHE` e DCO já na raiz, ADR-008), registro global da extensão Protobuf (ADR-009), motor plugável OPA/Cedar (ADR-012) e clientes para outras linguagens.
 
 ## Estrutura
 
@@ -52,6 +52,7 @@ buf lint
 vexrs/
 ├─ CONVENTIONS.md              # regras normativas (DEVE / NÃO DEVE)
 ├─ CONTRIBUTING.md             # política de contribuição (MIT OR Apache-2.0 + DCO 1.1)
+├─ LICENSE-MIT / LICENSE-APACHE # textos oficiais da dupla licença
 ├─ docs/
 │  ├─ Whitepaper.md            # arquitetura e status atual (v0.0–v0.8 offline)
 │  ├─ SPEC.md                  # especificação original v0.4-draft (histórica)
