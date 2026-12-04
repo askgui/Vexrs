@@ -323,6 +323,13 @@ dependencies = [
 name = "vexrs-testing"
 version = "0.0.1"
 dependencies = [
+ "http",
+ "tokio",
+ "tonic",
+ "tower-layer",
+ "tower-service",
  "vexrs-core",
+ "vexrs-errors",
  "vexrs-policy",
+ "vexrs-server",
 ]

@@ -1,6 +1,6 @@
 [package]
 name = "vexrs-testing"
-description = "Harness de testes de segurança do Vexrs (esqueleto)"
+description = "Harness de testes de segurança e varredura do Vexrs (spec §13)"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -10,5 +10,14 @@ publish.workspace = true
 workspace = true
 
 [dependencies]
+http = "1"
+tonic = { version = "0.14.6", default-features = false }
+tower-layer = "0.3"
+tower-service = "0.3"
 vexrs-core.workspace = true
+vexrs-errors.workspace = true
 vexrs-policy.workspace = true
+vexrs-server.workspace = true
+
+[dev-dependencies]
+tokio = { version = "1", features = ["macros", "rt"] }

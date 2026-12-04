@@ -12,5 +12,7 @@ pub const IDEMPOTENCY_KEY: &str = "idempotency-key";
 pub const IDEMPOTENT_REPLAY: &str = "x-vexrs-idempotent-replay";
 /// Versão do protocolo (ADR-005).
 pub const VERSION: &str = "x-vexrs-version";
+/// Tempo de espera em segundos (em `ResourceExhausted` / `Aborted`).
+pub const RETRY_AFTER: &str = "retry-after";
 /// Metadata binária interna com o detalhe do erro. Removida antes da resposta.
 pub const SOURCE_DETAILS_BIN: &str = "x-vexrs-source-details-bin";

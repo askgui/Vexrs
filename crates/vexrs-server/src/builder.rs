@@ -13,6 +13,8 @@ use vexrs_policy::{
 
 use crate::auth::{Authenticator, ContextResolver, CredentialKind, CredentialMode};
 use crate::events::{SecurityEventSink, TracingSecurityEventSink};
+use crate::idempotency::{IdempotencyStore, InMemoryIdempotencyStore};
+use crate::rate_limit::{InMemoryRateLimiter, RateLimiter};
 
 #[derive(Debug)]
 pub enum BuildError {
@@ -42,6 +44,8 @@ pub struct Vexrs {
     credential_mode: CredentialMode,
     event_sink: Box<dyn SecurityEventSink>,
     emit_allow_events: bool,
+    idempotency_store: Box<dyn IdempotencyStore>,
+    rate_limiter: Box<dyn RateLimiter>,
 }
 
 impl Vexrs {
@@ -72,6 +76,14 @@ impl Vexrs {
     pub fn emit_allow_events(&self) -> bool {
         self.emit_allow_events
     }
+
+    pub fn idempotency_store(&self) -> &dyn IdempotencyStore {
+        self.idempotency_store.as_ref()
+    }
+
+    pub fn rate_limiter(&self) -> &dyn RateLimiter {
+        self.rate_limiter.as_ref()
+    }
 }
 
 #[derive(Default)]
@@ -84,6 +96,8 @@ pub struct VexrsBuilder {
     credential_mode: CredentialMode,
     event_sink: Option<Box<dyn SecurityEventSink>>,
     emit_allow_events: bool,
+    idempotency_store: Option<Box<dyn IdempotencyStore>>,
+    rate_limiter: Option<Box<dyn RateLimiter>>,
 }
 
 impl VexrsBuilder {
@@ -129,6 +143,16 @@ impl VexrsBuilder {
         self
     }
 
+    pub fn idempotency_store(mut self, store: impl IdempotencyStore + 'static) -> Self {
+        self.idempotency_store = Some(Box::new(store));
+        self
+    }
+
+    pub fn rate_limiter(mut self, limiter: impl RateLimiter + 'static) -> Self {
+        self.rate_limiter = Some(Box::new(limiter));
+        self
+    }
+
     pub fn build(self) -> Result<Vexrs, BuildError> {
         let model = self
             .model
@@ -167,6 +191,12 @@ impl VexrsBuilder {
                 .event_sink
                 .unwrap_or_else(|| Box::new(TracingSecurityEventSink)),
             emit_allow_events: self.emit_allow_events,
+            idempotency_store: self
+                .idempotency_store
+                .unwrap_or_else(|| Box::new(InMemoryIdempotencyStore::default())),
+            rate_limiter: self
+                .rate_limiter
+                .unwrap_or_else(|| Box::new(InMemoryRateLimiter::default())),
         })
     }
 }

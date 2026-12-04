@@ -8,10 +8,9 @@
 //! - [`events`]: eventos estruturados de decisão de segurança (§7.12, ADR-022).
 //! - [`error_layer`]: camada tower que registra e remove `x-vexrs-source-details-bin` (§7.5).
 //! - [`gate`]: camada tower de autorização (`VexrsGateLayer`, §5).
+//! - [`idempotency`]: cache e chave de idempotência (§7.7).
+//! - [`rate_limit`]: limitador de taxa por método/IP/ator/tenant (§7.8).
 //! - [`request`]: `RequestExt` para `tonic::Request<T>` (§7.3).
-//!
-//! Próximos passos (veja `docs/FIRST-TASKS.md`):
-//! 1. Camadas: rate limit, idempotência.
 
 pub mod auth;
 pub mod builder;
@@ -19,6 +18,8 @@ pub mod context;
 pub mod error_layer;
 pub mod events;
 pub mod gate;
+pub mod idempotency;
+pub mod rate_limit;
 pub mod request;
 
 #[cfg(test)]
@@ -35,4 +36,9 @@ pub use events::{
     Decision, ReasonCode, SecurityEvent, SecurityEventSink, TracingSecurityEventSink,
 };
 pub use gate::{authorize_request, VexrsGateLayer, VexrsGateService};
+pub use idempotency::{
+    validate_idempotency_key, CachedResponse, IdempotencyKey, IdempotencyLookup, IdempotencyStore,
+    InMemoryIdempotencyStore,
+};
+pub use rate_limit::{InMemoryRateLimiter, RateLimitDecision, RateLimiter};
 pub use request::RequestExt;

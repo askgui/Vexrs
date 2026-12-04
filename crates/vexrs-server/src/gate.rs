@@ -9,17 +9,27 @@ use std::pin::Pin;
 use std::sync::Arc;
 use std::task::{Context, Poll};
 
-use http::{HeaderMap, Request, Response};
+use bytes::Bytes;
+use http::{HeaderMap, HeaderName, HeaderValue, Request, Response, StatusCode};
+use http_body::{Body as HttpBody, Frame};
+use http_body_util::BodyExt;
+use tonic::metadata::{MetadataKey, MetadataValue};
 use tonic::Status;
 use tower_layer::Layer;
 use tower_service::Service;
 use vexrs_core::{headers, AuthorizedState, Role};
-use vexrs_policy::{ApiKeyAccess, Auth, MethodInfo, MinRole, Scope, ServiceInfo, Surface};
+use vexrs_policy::{
+    ApiKeyAccess, Auth, MethodInfo, MethodPolicy, MinRole, Scope, ServiceInfo, Surface,
+};
 
 use crate::auth::{matching_authenticators, AuthError, CredentialKind, CredentialMode, HeaderView};
 use crate::builder::Vexrs;
 use crate::context::RequestedContext;
 use crate::events::{Decision, ReasonCode, SecurityEvent};
+use crate::idempotency::{
+    validate_idempotency_key, CachedResponse, IdempotencyKey, IdempotencyLookup,
+};
+use crate::rate_limit::{rate_bucket_key, RateLimitDecision};
 
 #[derive(Clone)]
 pub struct VexrsGateLayer {
@@ -74,17 +84,244 @@ where
 
         Box::pin(async move {
             let path = req.uri().path().to_string();
-            match authorize_request(&vexrs, &path, req.headers()).await {
-                Ok(maybe_state) => {
-                    if let Some(state) = maybe_state {
-                        req.extensions_mut().insert(state);
-                    }
-                    inner.call(req).await
-                }
-                Err(status) => Ok(status.into_http::<tonic::body::Body>()),
+            let outcome = match authorize_outcome(&vexrs, &path, req.headers()).await {
+                Ok(o) => o,
+                Err(status) => return Ok(status.into_http::<tonic::body::Body>()),
+            };
+
+            if let Some(ref state) = outcome.state {
+                req.extensions_mut().insert(state.clone());
             }
+
+            // Etapa 7: Rate limit (spec §7.8)
+            if let Some(ref limit) = outcome.policy.rate {
+                let bucket = rate_bucket_key(
+                    &outcome.method,
+                    limit.key,
+                    req.headers(),
+                    outcome.state.as_ref(),
+                );
+                if let RateLimitDecision::Exceeded { retry_after_secs } =
+                    vexrs.rate_limiter().check_and_record(&bucket, limit).await
+                {
+                    let mut status = Status::resource_exhausted("limite de requisições excedido");
+                    if let Ok(val) = MetadataValue::try_from(retry_after_secs.to_string()) {
+                        status
+                            .metadata_mut()
+                            .insert(MetadataKey::from_static(headers::RETRY_AFTER), val);
+                    }
+                    let meta = PolicyMeta {
+                        surface: Some(outcome.surface),
+                        scope: Some(outcome.scope),
+                        required_role: outcome.required_role,
+                    };
+                    let err_status = deny(
+                        &vexrs,
+                        &outcome.method,
+                        meta,
+                        "rate_limit",
+                        ReasonCode::RateLimited,
+                        status,
+                        outcome.state.as_ref(),
+                    );
+                    return Ok(err_status.into_http::<tonic::body::Body>());
+                }
+            }
+
+            // Etapa 8: Idempotência (spec §7.7, ADR-004)
+            let raw_idem =
+                HeaderView::get(req.headers(), headers::IDEMPOTENCY_KEY).map(str::to_string);
+            let mut acquired_key: Option<IdempotencyKey> = None;
+
+            if let Some(raw_key) = raw_idem {
+                let valid = match validate_idempotency_key(&raw_key) {
+                    Ok(k) => k,
+                    Err(msg) => {
+                        return Ok(Status::invalid_argument(msg).into_http::<tonic::body::Body>());
+                    }
+                };
+
+                if outcome.policy.idempotent {
+                    let key =
+                        IdempotencyKey::from_state(&outcome.method, valid, outcome.state.as_ref());
+                    match vexrs.idempotency_store().acquire(&key).await {
+                        IdempotencyLookup::Hit(cached) => {
+                            emit_allow(
+                                &vexrs,
+                                &outcome.method,
+                                outcome.surface,
+                                outcome.scope,
+                                outcome.required_role,
+                                outcome.state.as_ref(),
+                            );
+                            return Ok(build_replayed_response(cached));
+                        }
+                        IdempotencyLookup::InFlight => {
+                            let mut status = Status::aborted("requisição idêntica em andamento");
+                            status.metadata_mut().insert(
+                                MetadataKey::from_static(headers::RETRY_AFTER),
+                                MetadataValue::from_static("1"),
+                            );
+                            let meta = PolicyMeta {
+                                surface: Some(outcome.surface),
+                                scope: Some(outcome.scope),
+                                required_role: outcome.required_role,
+                            };
+                            let err_status = deny(
+                                &vexrs,
+                                &outcome.method,
+                                meta,
+                                "idempotency",
+                                ReasonCode::IdempotencyConflict,
+                                status,
+                                outcome.state.as_ref(),
+                            );
+                            return Ok(err_status.into_http::<tonic::body::Body>());
+                        }
+                        IdempotencyLookup::Acquired => {
+                            acquired_key = Some(key);
+                        }
+                    }
+                }
+            }
+
+            emit_allow(
+                &vexrs,
+                &outcome.method,
+                outcome.surface,
+                outcome.scope,
+                outcome.required_role,
+                outcome.state.as_ref(),
+            );
+
+            let Some(idem_key) = acquired_key else {
+                return inner.call(req).await;
+            };
+
+            let Ok(resp) = inner.call(req).await;
+            let (parts, body) = resp.into_parts();
+            let collected = match body.collect().await {
+                Ok(c) => c,
+                Err(_) => {
+                    vexrs.idempotency_store().release(&idem_key).await;
+                    return Ok(Status::internal("internal error").into_http::<tonic::body::Body>());
+                }
+            };
+
+            let trailers = collected.trailers().cloned();
+            let body_bytes = collected.to_bytes();
+
+            if is_cacheable_grpc_success(parts.status, &parts.headers, trailers.as_ref()) {
+                let cached = CachedResponse {
+                    status: parts.status.as_u16(),
+                    headers: headers_to_pairs(&parts.headers),
+                    body: body_bytes.clone(),
+                    trailers: trailers.as_ref().map(headers_to_pairs).unwrap_or_default(),
+                };
+                vexrs.idempotency_store().complete(&idem_key, cached).await;
+            } else {
+                vexrs.idempotency_store().release(&idem_key).await;
+            }
+
+            let rebuilt_body = tonic::body::Body::new(BufferedGrpcBody {
+                data: Some(body_bytes),
+                trailers,
+            });
+            Ok(Response::from_parts(parts, rebuilt_body))
         })
     }
+}
+
+struct BufferedGrpcBody {
+    data: Option<Bytes>,
+    trailers: Option<HeaderMap>,
+}
+
+impl HttpBody for BufferedGrpcBody {
+    type Data = Bytes;
+    type Error = Status;
+
+    fn poll_frame(
+        mut self: Pin<&mut Self>,
+        _cx: &mut Context<'_>,
+    ) -> Poll<Option<Result<Frame<Self::Data>, Self::Error>>> {
+        if let Some(bytes) = self.data.take() {
+            if !bytes.is_empty() {
+                return Poll::Ready(Some(Ok(Frame::data(bytes))));
+            }
+        }
+        if let Some(trailers) = self.trailers.take() {
+            return Poll::Ready(Some(Ok(Frame::trailers(trailers))));
+        }
+        Poll::Ready(None)
+    }
+}
+
+fn headers_to_pairs(headers: &HeaderMap) -> Vec<(String, String)> {
+    headers
+        .iter()
+        .filter_map(|(k, v)| {
+            v.to_str()
+                .ok()
+                .map(|val| (k.as_str().to_string(), val.to_string()))
+        })
+        .collect()
+}
+
+fn is_cacheable_grpc_success(
+    status: StatusCode,
+    headers: &HeaderMap,
+    trailers: Option<&HeaderMap>,
+) -> bool {
+    if !status.is_success() {
+        return false;
+    }
+    let header_ok = headers
+        .get("grpc-status")
+        .and_then(|v| v.to_str().ok())
+        .map(|v| v == "0")
+        .unwrap_or(true);
+    let trailer_ok = trailers
+        .and_then(|t| t.get("grpc-status"))
+        .and_then(|v| v.to_str().ok())
+        .map(|v| v == "0")
+        .unwrap_or(true);
+    header_ok && trailer_ok
+}
+
+fn build_replayed_response(cached: CachedResponse) -> Response<tonic::body::Body> {
+    let mut builder =
+        Response::builder().status(StatusCode::from_u16(cached.status).unwrap_or(StatusCode::OK));
+    for (k, v) in &cached.headers {
+        if let (Ok(name), Ok(val)) = (
+            HeaderName::from_bytes(k.as_bytes()),
+            HeaderValue::from_str(v),
+        ) {
+            builder = builder.header(name, val);
+        }
+    }
+    builder = builder.header(headers::IDEMPOTENT_REPLAY, "true");
+
+    let trailers = if cached.trailers.is_empty() {
+        None
+    } else {
+        let mut map = HeaderMap::new();
+        for (k, v) in &cached.trailers {
+            if let (Ok(name), Ok(val)) = (
+                HeaderName::from_bytes(k.as_bytes()),
+                HeaderValue::from_str(v),
+            ) {
+                map.insert(name, val);
+            }
+        }
+        Some(map)
+    };
+
+    let body = tonic::body::Body::new(BufferedGrpcBody {
+        data: Some(cached.body),
+        trailers,
+    });
+    builder.body(body).unwrap()
 }
 
 fn parse_grpc_path(path: &str) -> Option<(&str, &str)> {
@@ -299,12 +536,38 @@ fn state_matches_scope_and_surface(
     }
 }
 
+struct AuthOutcome {
+    state: Option<AuthorizedState>,
+    method: String,
+    surface: Surface,
+    scope: Scope,
+    required_role: Option<MinRole>,
+    policy: MethodPolicy,
+}
+
 /// Avalia uma requisição contra o modelo de política e os autenticadores configurados.
 pub async fn authorize_request(
     vexrs: &Vexrs,
     path: &str,
     headers_map: &HeaderMap,
 ) -> Result<Option<AuthorizedState>, Status> {
+    let outcome = authorize_outcome(vexrs, path, headers_map).await?;
+    emit_allow(
+        vexrs,
+        &outcome.method,
+        outcome.surface,
+        outcome.scope,
+        outcome.required_role,
+        outcome.state.as_ref(),
+    );
+    Ok(outcome.state)
+}
+
+async fn authorize_outcome(
+    vexrs: &Vexrs,
+    path: &str,
+    headers_map: &HeaderMap,
+) -> Result<AuthOutcome, Status> {
     let Some((service_name, method_name)) = parse_grpc_path(path) else {
         return Err(deny(
             vexrs,
@@ -369,8 +632,14 @@ pub async fn authorize_request(
                 None,
             ));
         }
-        emit_allow(vexrs, &full_method, surface, scope, None, None);
-        return Ok(None);
+        return Ok(AuthOutcome {
+            state: None,
+            method: full_method,
+            surface,
+            scope,
+            required_role: None,
+            policy: method_policy.clone(),
+        });
     }
 
     if method_policy.auth != Auth::Required {
@@ -548,8 +817,14 @@ pub async fn authorize_request(
         ));
     }
 
-    emit_allow(vexrs, &full_method, surface, scope, req_role, Some(&state));
-    Ok(Some(state))
+    Ok(AuthOutcome {
+        state: Some(state),
+        method: full_method,
+        surface,
+        scope,
+        required_role: req_role,
+        policy: method_policy.clone(),
+    })
 }
 
 #[cfg(test)]
@@ -860,5 +1135,219 @@ mod tests {
         assert_eq!(ev[0].decision, Decision::Allow);
         assert_eq!(ev[0].actor_id.as_deref(), Some("usr_admin"));
         assert_eq!(ev[0].tenant_id.as_deref(), Some("ten_1"));
+    }
+
+    #[derive(Clone)]
+    struct CountingHandler {
+        calls: Arc<std::sync::atomic::AtomicUsize>,
+    }
+
+    impl Service<Request<tonic::body::Body>> for CountingHandler {
+        type Response = Response<tonic::body::Body>;
+        type Error = Infallible;
+        type Future = std::future::Ready<Result<Response<tonic::body::Body>, Infallible>>;
+
+        fn poll_ready(&mut self, _cx: &mut Context<'_>) -> Poll<Result<(), Self::Error>> {
+            Poll::Ready(Ok(()))
+        }
+
+        fn call(&mut self, _req: Request<tonic::body::Body>) -> Self::Future {
+            let n = self.calls.fetch_add(1, std::sync::atomic::Ordering::SeqCst) + 1;
+            let body = tonic::body::Body::new(BufferedGrpcBody {
+                data: Some(Bytes::from(format!("call-{}", n))),
+                trailers: None,
+            });
+            std::future::ready(Ok(Response::builder()
+                .status(StatusCode::OK)
+                .header("grpc-status", "0")
+                .body(body)
+                .unwrap()))
+        }
+    }
+
+    fn make_req(
+        path: &str,
+        token: &str,
+        ctx: &str,
+        idem: Option<&str>,
+    ) -> Request<tonic::body::Body> {
+        let mut req = Request::new(tonic::body::Body::empty());
+        *req.uri_mut() = path.parse().unwrap();
+        req.headers_mut()
+            .insert("authorization", token.parse().unwrap());
+        req.headers_mut()
+            .insert(headers::CONTEXT, ctx.parse().unwrap());
+        if let Some(k) = idem {
+            req.headers_mut()
+                .insert(headers::IDEMPOTENCY_KEY, k.parse().unwrap());
+        }
+        req
+    }
+
+    #[tokio::test]
+    async fn c007_idempotency_replays_once_and_isolates_tenants() {
+        let (vexrs, _) = build_gate(false);
+        let calls = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let mut svc = VexrsGateLayer::new(vexrs).layer(CountingHandler {
+            calls: calls.clone(),
+        });
+
+        // 1a chamada no tenant ten_1
+        let r1 = svc
+            .call(make_req(
+                "/app.api.notes.v1.NotesService/CreateNote",
+                "Bearer tok_member",
+                "org_1/ten_1",
+                Some("0123456789ab"),
+            ))
+            .await
+            .unwrap();
+        assert!(r1.headers().get(headers::IDEMPOTENT_REPLAY).is_none());
+        let b1 = r1.into_body().collect().await.unwrap().to_bytes();
+        assert_eq!(b1.as_ref(), b"call-1");
+
+        // 2a chamada idêntica no mesmo tenant: replay sem executar o handler
+        let r2 = svc
+            .call(make_req(
+                "/app.api.notes.v1.NotesService/CreateNote",
+                "Bearer tok_member",
+                "org_1/ten_1",
+                Some("0123456789ab"),
+            ))
+            .await
+            .unwrap();
+        assert_eq!(
+            r2.headers().get(headers::IDEMPOTENT_REPLAY).unwrap(),
+            "true"
+        );
+        let b2 = r2.into_body().collect().await.unwrap().to_bytes();
+        assert_eq!(b2.as_ref(), b"call-1");
+        assert_eq!(calls.load(std::sync::atomic::Ordering::SeqCst), 1);
+
+        // 3a chamada com mesma chave mas outro tenant: executa normalmente
+        let r3 = svc
+            .call(make_req(
+                "/app.api.notes.v1.NotesService/CreateNote",
+                "Bearer tok_member",
+                "org_1/ten_2",
+                Some("0123456789ab"),
+            ))
+            .await
+            .unwrap();
+        assert!(r3.headers().get(headers::IDEMPOTENT_REPLAY).is_none());
+        let b3 = r3.into_body().collect().await.unwrap().to_bytes();
+        assert_eq!(b3.as_ref(), b"call-2");
+        assert_eq!(calls.load(std::sync::atomic::Ordering::SeqCst), 2);
+    }
+
+    #[tokio::test]
+    async fn c007_inflight_duplicate_returns_aborted_with_retry_after() {
+        let (vexrs, events) = build_gate(false);
+        let key = IdempotencyKey::from_state(
+            "app.api.notes.v1.NotesService/CreateNote",
+            "0123456789ab",
+            Some(&AuthorizedState::Tenant {
+                tenant: TenantId::from_proto("ten_1").unwrap(),
+                organization: OrganizationId::from_proto("org_1").unwrap(),
+                actor: Actor::User(UserId::from_proto("usr_member").unwrap()),
+                role: Role::Member,
+            }),
+        );
+        assert_eq!(
+            vexrs.idempotency_store().acquire(&key).await,
+            IdempotencyLookup::Acquired
+        );
+
+        let mut svc = VexrsGateLayer::new(vexrs).layer(CountingHandler {
+            calls: Arc::new(std::sync::atomic::AtomicUsize::new(0)),
+        });
+        let resp = svc
+            .call(make_req(
+                "/app.api.notes.v1.NotesService/CreateNote",
+                "Bearer tok_member",
+                "org_1/ten_1",
+                Some("0123456789ab"),
+            ))
+            .await
+            .unwrap();
+
+        assert_eq!(resp.headers().get("grpc-status").unwrap(), "10"); // Aborted
+        assert_eq!(resp.headers().get(headers::RETRY_AFTER).unwrap(), "1");
+        assert_eq!(
+            events.lock().unwrap().last().unwrap().reason_code,
+            Some(ReasonCode::IdempotencyConflict)
+        );
+    }
+
+    #[tokio::test]
+    async fn invalid_idempotency_key_returns_invalid_argument() {
+        let (vexrs, _) = build_gate(false);
+        let mut svc = VexrsGateLayer::new(vexrs).layer(CountingHandler {
+            calls: Arc::new(std::sync::atomic::AtomicUsize::new(0)),
+        });
+        let resp = svc
+            .call(make_req(
+                "/app.api.notes.v1.NotesService/CreateNote",
+                "Bearer tok_member",
+                "org_1/ten_1",
+                Some("short"),
+            ))
+            .await
+            .unwrap();
+        assert_eq!(resp.headers().get("grpc-status").unwrap(), "3"); // InvalidArgument
+    }
+
+    #[tokio::test]
+    async fn c008_rate_limit_exceeded_returns_resource_exhausted_with_retry_after() {
+        let mut model = demo::valid_model();
+        // StatusService::GetStatus no demo tem 60/60s; reduzimos para 2/60s no teste
+        model.services[1].methods[0].policy.as_mut().unwrap().rate =
+            Some(vexrs_policy::RateLimit {
+                requests: 2,
+                per_seconds: 60,
+                key: vexrs_policy::RateKey::ByIp,
+            });
+        let events = Arc::new(Mutex::new(Vec::new()));
+        let vexrs = Arc::new(
+            Vexrs::builder()
+                .policy_model(model)
+                .authenticator(SecretAwareBearerAuth)
+                .authenticator(FakeAuthenticator::new(
+                    CredentialKind::ApiKey,
+                    headers::API_KEY,
+                ))
+                .context_resolver(TestResolver)
+                .event_sink(CollectingSink(events.clone()))
+                .build()
+                .unwrap(),
+        );
+        let calls = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let mut svc = VexrsGateLayer::new(vexrs).layer(CountingHandler { calls });
+
+        for _ in 0..2 {
+            let mut req = Request::new(tonic::body::Body::empty());
+            *req.uri_mut() = "/app.api.status.v1.StatusService/GetStatus"
+                .parse()
+                .unwrap();
+            req.headers_mut()
+                .insert("x-forwarded-for", "203.0.113.10".parse().unwrap());
+            let resp = svc.call(req).await.unwrap();
+            assert_eq!(resp.headers().get("grpc-status").unwrap(), "0");
+        }
+
+        let mut req3 = Request::new(tonic::body::Body::empty());
+        *req3.uri_mut() = "/app.api.status.v1.StatusService/GetStatus"
+            .parse()
+            .unwrap();
+        req3.headers_mut()
+            .insert("x-forwarded-for", "203.0.113.10".parse().unwrap());
+        let resp3 = svc.call(req3).await.unwrap();
+
+        assert_eq!(resp3.headers().get("grpc-status").unwrap(), "8"); // ResourceExhausted
+        assert!(resp3.headers().get(headers::RETRY_AFTER).is_some());
+        assert_eq!(
+            events.lock().unwrap().last().unwrap().reason_code,
+            Some(ReasonCode::RateLimited)
+        );
     }
 }
