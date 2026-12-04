@@ -18,6 +18,10 @@ pub use explain::{
     explain, format_explain, ExplainRequest, ExplainResult, ExplainStep, SimulatedActor, StepStatus,
 };
 pub use model::{FieldInfo, MethodInfo, PolicyModel, ServiceInfo};
+pub use report::{
+    analyze as analyze_report, format_report, MethodReportRow, PolicyReport, ReportFormat,
+    ReportWarning, TargetException,
+};
 pub use types::{
     ApiKeyAccess, Auth, FieldPolicy, MethodPolicy, MinRole, RateKey, RateLimit, Scope,
     ServicePolicy, Surface,
