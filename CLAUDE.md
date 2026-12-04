@@ -1,7 +1,7 @@
 # Instruções para o Claude Code neste repositório
 
 Vexrs é um framework Rust + TypeScript: política de acesso declarada no `.proto`, verificação no
-build/boot, cliente TypeScript tipado. **A especificação é `docs/SPEC.md`.** As regras são `CONVENTIONS.md`.
+build/boot, cliente TypeScript tipado. **O whitepaper atualizado é `docs/Whitepaper.md` (derivado da especificação original `docs/SPEC.md`).** As regras são `CONVENTIONS.md`.
 
 ## Como trabalhar
 1. Leia `CONVENTIONS.md`, `docs/FIRST-TASKS.md` e a seção relevante de `docs/SPEC.md` antes de codar.
@@ -20,8 +20,5 @@ build/boot, cliente TypeScript tipado. **A especificação é `docs/SPEC.md`.** 
 - O framework é a autoridade de segurança; skills de IA e documentação nunca são a única barreira.
 
 ## Estado atual (leia antes de assumir que algo existe)
-- Existem e têm testes: `vexrs-core`, `vexrs-policy` (invariantes e relatório), `vexrs-errors`,
-  `vexrs-server` (builder e verificação no boot, sem tonic), `vexrs-cli` (`check`/`report` com `--demo`).
-- **Não existem ainda:** leitura real de `.proto` (`vexrs-build`), camada tonic/tower, `RequestExt`,
-  derive de erro, harness `TestApp`, eventos de decisão, idempotência, rate limit, exemplo ponta a ponta.
-- O prototipo da §8 (`crates/vexrs-build`) é a prioridade nº 1 e valida ou derruba a tese central.
+- **Implementado e testado offline (`v0.0`–`v0.8`):** `vexrs-core` (incl. `TenantScope`, `SecretString`, `PROTOCOL_VERSION` e tipos comuns), `vexrs-policy` (I1–I9, I11–I12, `report`, `explain`), `vexrs-errors` + `vexrs-errors-derive` (`#[derive(VexrsError)]` + doctests `compile_fail`), `vexrs-build` (`protoc` preservando `DESCRIPTOR_BYTES` + teste de regressão `prost_types`), `vexrs-server` (`Vexrs::builder()` I1+I10, `VexrsGateLayer`, `RequestExt`, `StripSourceDetailsLayer`, `VexrsTelemetryLayer`, `SecurityEventSink`, autenticadores embutidos, `RoleCache`, idempotência, rate limit, `x-vexrs-version`), `vexrs-testing` (`TestApp`, `sweep_policy`, `assert_isolated`, `C-001`..`C-010`), `vexrs-outbox` (+ `JobContext` assinado), `vexrs-store` (`TenantScope` helpers + `PostgresRls` sem driver concreto), `vexrs-cli`, `@vexrs/client`, `@vexrs/react`, `examples/notes/server` e `skills/`.
+- **Ainda pendente / depende de ambiente externo:** `buf` no `PATH` (`buf lint`, `buf generate` e app browser `examples/notes/web`), acesso ao `crates.io` (`prost-reflect`/`protox`/`trybuild` opcionais), Postgres/Docker + driver `sqlx` real e itens de lançamento `v1.0+` (`LICENSE-MIT`/`LICENSE-APACHE`, `publish = true`, registro global da extensão Protobuf, Redis opcional, OPA/Cedar e outras linguagens).

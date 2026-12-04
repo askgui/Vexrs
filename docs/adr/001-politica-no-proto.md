@@ -1,6 +1,6 @@
 # ADR 001: Onde mora a política de acesso
 
-- **Status:** aceita (a confirmar no protótipo da §8)
+- **Status:** aceita (validada na implementação de `vexrs-build` e `vexrs-server`)
 - **Data:** 2026-12-04
 
 ## Problema

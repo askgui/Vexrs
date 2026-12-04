@@ -4,12 +4,11 @@
 > **política de acesso declarada ao lado do contrato**, identidade resolvida no servidor, e verificação
 > que **recusa compilar/subir** quando a política está incompleta.
 
-> Status: especificação v0.4-draft com implementação núcleo Rust + TypeScript. **Não é um pacote publicado ainda.**
-> Licença: `MIT OR Apache-2.0` + DCO (`Signed-off-by`, veja [ADR-008](docs/adr/008-licenca-e-dco.md) e [CONTRIBUTING.md](CONTRIBUTING.md)). `publish = false` até a v1.0.
+> **Status:** núcleo Rust + TypeScript (`v0.0`–`v0.8`) implementado e testado offline; pré-lançamento `v1.0` (**não é um pacote publicado ainda**).
+> **Licença:** `MIT OR Apache-2.0` + DCO 1.1 (`Signed-off-by`, veja [ADR-008](docs/adr/008-licenca-e-dco.md) e [CONTRIBUTING.md](CONTRIBUTING.md)). `publish = false` até a `v1.0`.
 
-Documentação: [`docs/SPEC.md`](docs/SPEC.md) · Convenções: [`CONVENTIONS.md`](CONVENTIONS.md) ·
-Protocolo de fio: [`docs/spec/wire-protocol.md`](docs/spec/wire-protocol.md) · ADRs: [`docs/adr/`](docs/adr/README.md) ·
-Skills: [`skills/`](skills/README.md)
+Documentação: [`docs/Whitepaper.md`](docs/Whitepaper.md) (arquitetura atualizada) · [`docs/SPEC.md`](docs/SPEC.md) (design original `v0.4-draft`) · [`CONVENTIONS.md`](CONVENTIONS.md) · [`docs/FIRST-TASKS.md`](docs/FIRST-TASKS.md) ·
+[`docs/spec/wire-protocol.md`](docs/spec/wire-protocol.md) · [`docs/adr/`](docs/adr/README.md) · [`skills/`](skills/README.md)
 
 ## Comece por aqui
 
@@ -42,18 +41,21 @@ buf lint
 
 ## O que falta / depende de ambiente externo
 
-- **App browser `examples/notes/web` (Dia 5) e `buf lint`/`buf generate`:** dependem de `buf` no `PATH` + teste ponta a ponta em navegador real.
-- **Postgres real em `examples/notes` (Dia 6):** docker/banco de teste e driver SQL concreto em `vexrs-store` / `IdempotencyStore` Redis (ADR-007).
+- **App browser `examples/notes/web` (Dia 5) e `buf lint`/`buf generate`:** dependem de `buf` no `PATH` + teste ponta a ponta em navegador real (`examples/notes/server` em Rust já está pronto e testado).
+- **Postgres real em `examples/notes` (Dia 6):** docker/banco de teste e driver SQL concreto (`sqlx`) em `vexrs-store` / backend Redis opcional em `vexrs-server` (ADR-007).
 - **`prost-reflect` / `protox` / `trybuild`:** substituição opcional caso o ambiente tenha acesso ao `crates.io`.
-- **Pós-v0.x / Publicação (§17, §19):** licença (ADR-008), registro global da extensão Protobuf (ADR-009) e clientes para outras linguagens.
+- **Pré-v1.0 / Pós-v0.x (§17, §19):** adicionar os textos `LICENSE-MIT` / `LICENSE-APACHE` e mudar `publish = true` (ADR-008), registro global da extensão Protobuf (ADR-009), motor plugável OPA/Cedar (ADR-012) e clientes para outras linguagens.
 
 ## Estrutura
 
 ```text
 vexrs/
 ├─ CONVENTIONS.md              # regras normativas (DEVE / NÃO DEVE)
+├─ CONTRIBUTING.md             # política de contribuição (MIT OR Apache-2.0 + DCO 1.1)
 ├─ docs/
-│  ├─ SPEC.md                  # especificação de design
+│  ├─ Whitepaper.md            # arquitetura e status atual (v0.0–v0.8 offline)
+│  ├─ SPEC.md                  # especificação original v0.4-draft (histórica)
+│  ├─ FIRST-TASKS.md           # roteiro de execução (Dias 0–7) e pendências externas
 │  ├─ spec/wire-protocol.md    # protocolo de fio v1 (§11)
 │  └─ adr/                     # decisões arquiteturais
 ├─ proto/vexrs/{policy,common}/v1
