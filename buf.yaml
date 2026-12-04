@@ -1,0 +1,14 @@
+version: v2
+modules:
+  - path: proto
+  - path: examples/notes/proto
+lint:
+  use:
+    - STANDARD
+  except:
+    # Os valores de enum da política são curtos de propósito (`TENANT`, `MEMBER`, ...),
+    # para que `scope: TENANT` fique legível nos options. Veja a spec §6.2.
+    - ENUM_VALUE_PREFIX
+breaking:
+  use:
+    - FILE

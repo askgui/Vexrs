@@ -1,0 +1,24 @@
+// Tipos comuns (spec §10.2). Decimais e dinheiro nunca usam double.
+syntax = "proto3";
+
+package vexrs.common.v1;
+
+message Decimal {
+  // Representação textual, ex.: "12.34".
+  string value = 1;
+}
+
+message Date {
+  int32 year = 1;
+  int32 month = 2;
+  int32 day = 3;
+}
+
+message Pagination {
+  uint32 page_size = 1;
+  string page_token = 2;
+}
+
+message PageInfo {
+  string next_page_token = 1;
+}

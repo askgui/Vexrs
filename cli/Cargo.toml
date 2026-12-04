@@ -1,0 +1,17 @@
+[package]
+name = "vexrs-cli"
+description = "CLI do Vexrs (check, report)"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[[bin]]
+name = "vexrs"
+path = "src/main.rs"
+
+[dependencies]
+vexrs-policy.workspace = true

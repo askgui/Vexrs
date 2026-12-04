@@ -1,0 +1,139 @@
+//! Modelos de exemplo, usados em testes e em `vexrs check --demo`.
+
+use crate::model::{FieldInfo, MethodInfo, PolicyModel, ServiceInfo};
+use crate::types::{
+    ApiKeyAccess, Auth, MethodPolicy, MinRole, RateKey, RateLimit, Scope, ServicePolicy, Surface,
+};
+
+fn authenticated(min_role: MinRole, api_key: ApiKeyAccess) -> MethodPolicy {
+    MethodPolicy {
+        auth: Auth::Required,
+        min_role,
+        api_key,
+        ..MethodPolicy::default()
+    }
+}
+
+fn notes_service(methods: Vec<MethodInfo>) -> ServiceInfo {
+    ServiceInfo {
+        package: "app.api.notes.v1".to_string(),
+        name: "NotesService".to_string(),
+        policy: Some(ServicePolicy {
+            surface: Surface::Api,
+            default_scope: Scope::Tenant,
+        }),
+        methods,
+    }
+}
+
+fn valid_notes_methods() -> Vec<MethodInfo> {
+    let mut list = authenticated(MinRole::Member, ApiKeyAccess::Allowed);
+    list.read_only = true;
+
+    let mut create = authenticated(MinRole::Member, ApiKeyAccess::Allowed);
+    create.idempotent = true;
+
+    let delete = authenticated(MinRole::AdminRole, ApiKeyAccess::Denied);
+
+    vec![
+        MethodInfo {
+            name: "ListNotes".to_string(),
+            policy: Some(list),
+            request_fields: vec![],
+        },
+        MethodInfo {
+            name: "CreateNote".to_string(),
+            policy: Some(create),
+            request_fields: vec![FieldInfo {
+                name: "data".to_string(),
+                policy: None,
+            }],
+        },
+        MethodInfo {
+            name: "DeleteNote".to_string(),
+            policy: Some(delete),
+            request_fields: vec![FieldInfo {
+                name: "note_id".to_string(),
+                policy: None,
+            }],
+        },
+    ]
+}
+
+fn status_service() -> ServiceInfo {
+    ServiceInfo {
+        package: "app.api.status.v1".to_string(),
+        name: "StatusService".to_string(),
+        policy: Some(ServicePolicy {
+            surface: Surface::Api,
+            default_scope: Scope::None,
+        }),
+        methods: vec![MethodInfo {
+            name: "GetStatus".to_string(),
+            policy: Some(MethodPolicy {
+                auth: Auth::Anonymous,
+                scope: Scope::None,
+                rate: Some(RateLimit {
+                    requests: 60,
+                    per_seconds: 60,
+                    key: RateKey::ByIp,
+                }),
+                read_only: true,
+                ..MethodPolicy::default()
+            }),
+            request_fields: vec![],
+        }],
+    }
+}
+
+/// Modelo que passa em todas as invariantes.
+pub fn valid_model() -> PolicyModel {
+    PolicyModel {
+        services: vec![notes_service(valid_notes_methods()), status_service()],
+    }
+}
+
+/// Modelo com violações de propósito: I1 (ArchiveNote), I8 e I7 (RestoreNote).
+pub fn broken_model() -> PolicyModel {
+    let mut methods = valid_notes_methods();
+    methods.push(MethodInfo {
+        name: "ArchiveNote".to_string(),
+        policy: None,
+        request_fields: vec![],
+    });
+    methods.push(MethodInfo {
+        name: "RestoreNote".to_string(),
+        policy: Some(MethodPolicy {
+            auth: Auth::Required,
+            api_key: ApiKeyAccess::Denied,
+            ..MethodPolicy::default()
+        }),
+        request_fields: vec![FieldInfo {
+            name: "tenant_id".to_string(),
+            policy: None,
+        }],
+    });
+    PolicyModel {
+        services: vec![notes_service(methods), status_service()],
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::validate::{validate, Invariant, ValidateOptions};
+
+    #[test]
+    fn valid_model_is_valid() {
+        assert!(validate(&valid_model(), &ValidateOptions::default()).is_empty());
+    }
+
+    #[test]
+    fn broken_model_triggers_expected_invariants() {
+        let vs = validate(&broken_model(), &ValidateOptions::default());
+        let codes: Vec<Invariant> = vs.iter().map(|v| v.invariant).collect();
+        assert!(codes.contains(&Invariant::I1));
+        assert!(codes.contains(&Invariant::I7));
+        assert!(codes.contains(&Invariant::I8));
+    }
+}

@@ -1,0 +1,33 @@
+[workspace]
+resolver = "2"
+members = [
+    "crates/vexrs-core",
+    "crates/vexrs-policy",
+    "crates/vexrs-errors",
+    "crates/vexrs-errors-derive",
+    "crates/vexrs-server",
+    "crates/vexrs-testing",
+    "cli",
+]
+# vexrs-build depende de prost-reflect/protox (protótipo da §8 da spec).
+# Entra no workspace quando você fizer o Dia 4 (veja docs/FIRST-TASKS.md).
+exclude = ["crates/vexrs-build"]
+
+[workspace.package]
+version = "0.0.1"
+edition = "2021"
+rust-version = "1.75"
+publish = false          # licença ainda não decidida (ADR-008)
+
+[workspace.dependencies]
+vexrs-core          = { path = "crates/vexrs-core" }
+vexrs-policy        = { path = "crates/vexrs-policy" }
+vexrs-errors        = { path = "crates/vexrs-errors" }
+vexrs-errors-derive = { path = "crates/vexrs-errors-derive" }
+vexrs-server        = { path = "crates/vexrs-server" }
+
+[workspace.lints.rust]
+unsafe_code = "forbid"
+
+[workspace.lints.clippy]
+all = { level = "warn", priority = -1 }

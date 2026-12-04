@@ -1,0 +1,55 @@
+# Suíte de conformidade do protocolo (spec §13.6). Independente de linguagem.
+# Ainda não há executor: o runner é parte do `vexrs-testing` (Dia 7).
+# Cada cenário descreve uma chamada e a resposta esperada.
+version: 1
+scenarios:
+  - id: C-001
+    nome: método protegido sem credencial
+    quando: { credenciais: [] }
+    entao: { codigo: Unauthenticated }
+
+  - id: C-002
+    nome: corpo da requisição não troca a identidade do chamador
+    quando: { credenciais: [usuario_A], corpo_com_identidade_de: usuario_B }
+    entao: { acao_executada_como: usuario_A }
+
+  - id: C-003
+    nome: contexto de organização à qual o principal não pertence
+    quando: { credenciais: [usuario_A], contexto: "org_de_B/" }
+    entao: { codigo: PermissionDenied }
+
+  - id: C-004
+    nome: tenant não enxerga registro de outro tenant
+    dado: { recurso_do_tenant: A }
+    quando: { credenciais: [usuario_do_tenant_B] }
+    entao: { codigo: NotFound }
+
+  - id: C-005
+    nome: API key em método com api_key DENIED
+    quando: { credenciais: [api_key_valida], metodo: com_api_key_denied }
+    entao: { codigo: PermissionDenied }
+
+  - id: C-006
+    nome: papel inferior ao min_role
+    quando: { credenciais: [usuario_member], metodo: exige_admin }
+    entao: { codigo: PermissionDenied }
+
+  - id: C-007
+    nome: repetição com a mesma idempotency-key não executa duas vezes
+    quando: { repetir: 2, idempotency_key: "0123456789ab", metodo: idempotente }
+    entao: { efeitos_colaterais: 1, header_replay_na_segunda: true }
+
+  - id: C-008
+    nome: excedente de rate limit
+    quando: { repetir: "limite + 1", metodo: com_rate }
+    entao: { codigo: ResourceExhausted, header: retry-after }
+
+  - id: C-009
+    nome: duas credenciais na mesma requisição (modo strict)
+    quando: { credenciais: [api_key_valida, bearer_valido] }
+    entao: { codigo: Unauthenticated }
+
+  - id: C-010
+    nome: serviço INTERNAL fora da superfície pública
+    quando: { credenciais: [usuario_A], metodo: servico_internal }
+    entao: { codigo: PermissionDenied }

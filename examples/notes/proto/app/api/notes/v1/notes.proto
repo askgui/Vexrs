@@ -1,0 +1,75 @@
+// Exemplo mínimo: serviço de notas com política declarada (spec §6.3).
+// Repare: nenhuma requisição carrega tenant_id/user_id (I7).
+syntax = "proto3";
+
+package app.api.notes.v1;
+
+import "vexrs/policy/v1/policy.proto";
+
+service NotesService {
+  option (vexrs.policy.v1.service) = {
+    surface: API
+    default_scope: TENANT
+  };
+
+  rpc ListNotes(ListNotesRequest) returns (ListNotesResponse) {
+    option (vexrs.policy.v1.method) = {
+      auth: REQUIRED
+      min_role: MEMBER
+      api_key: ALLOWED
+      read_only: true
+    };
+  }
+
+  rpc CreateNote(CreateNoteRequest) returns (CreateNoteResponse) {
+    option (vexrs.policy.v1.method) = {
+      auth: REQUIRED
+      min_role: MEMBER
+      api_key: ALLOWED
+      idempotent: true
+    };
+  }
+
+  rpc DeleteNote(DeleteNoteRequest) returns (DeleteNoteResponse) {
+    option (vexrs.policy.v1.method) = {
+      auth: REQUIRED
+      min_role: ADMIN_ROLE
+      api_key: DENIED
+    };
+  }
+}
+
+message Note {
+  string id = 1;
+  string title = 2;
+  string body = 3;
+}
+
+message NoteInput {
+  string title = 1;
+  string body = 2;
+}
+
+message ListNotesRequest {
+  uint32 page_size = 1;
+  string page_token = 2;
+}
+
+message ListNotesResponse {
+  repeated Note notes = 1;
+  string next_page_token = 2;
+}
+
+message CreateNoteRequest {
+  NoteInput data = 1;
+}
+
+message CreateNoteResponse {
+  Note note = 1;
+}
+
+message DeleteNoteRequest {
+  string note_id = 1;
+}
+
+message DeleteNoteResponse {}

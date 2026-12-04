@@ -1,0 +1,19 @@
+[package]
+name = "vexrs-errors"
+description = "Códigos de erro e mensagens públicas do Vexrs"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+tonic = { version = "0.14.6", default-features = false }
+vexrs-core.workspace = true
+vexrs-errors-derive.workspace = true
+
+[dev-dependencies]
+thiserror = "2"
+

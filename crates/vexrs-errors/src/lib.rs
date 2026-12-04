@@ -1,0 +1,269 @@
+//! # vexrs-errors
+//!
+//! Códigos gRPC, macro `#[derive(VexrsError)]` e mensagens públicas (spec §7.5, ADR-016).
+//!
+//! Regras:
+//! - O texto de `Display` (thiserror) é só para **log**; nunca vai ao cliente.
+//! - A única mensagem enviada ao cliente é [`VexrsError::public_message`].
+//! - `#[code(Internal)]` sempre usa a mensagem genérica [`INTERNAL_PUBLIC_MESSAGE`].
+//! - Os detalhes internos (erro e cadeia `source()`) viajam em `x-vexrs-source-details-bin`
+//!   até a camada de resposta do servidor, que registra e **remove** esse metadata.
+//!
+//! ## Falhas de compilação garantidas pelo derive
+//!
+//! Variante sem `#[code(...)]` não compila:
+//! ```compile_fail
+//! use vexrs_errors::VexrsError;
+//! #[derive(Debug, VexrsError)]
+//! enum Bad {
+//!     #[public("falha")]
+//!     MissingCode,
+//! }
+//! impl std::fmt::Display for Bad {
+//!     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result { Ok(()) }
+//! }
+//! impl std::error::Error for Bad {}
+//! ```
+//!
+//! Variante não-`Internal` sem `#[public("...")]` não compila:
+//! ```compile_fail
+//! use vexrs_errors::VexrsError;
+//! #[derive(Debug, VexrsError)]
+//! enum Bad {
+//!     #[code(NotFound)]
+//!     MissingPublic,
+//! }
+//! impl std::fmt::Display for Bad {
+//!     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result { Ok(()) }
+//! }
+//! impl std::error::Error for Bad {}
+//! ```
+//!
+//! `#[public(...)]` com expressão não literal não compila:
+//! ```compile_fail
+//! use vexrs_errors::VexrsError;
+//! #[derive(Debug, VexrsError)]
+//! enum Bad {
+//!     #[code(InvalidArgument)]
+//!     #[public(123)]
+//!     NonLiteral,
+//! }
+//! impl std::fmt::Display for Bad {
+//!     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result { Ok(()) }
+//! }
+//! impl std::error::Error for Bad {}
+//! ```
+//!
+//! `#[code(Internal)]` com `#[public("...")]` não compila:
+//! ```compile_fail
+//! use vexrs_errors::VexrsError;
+//! #[derive(Debug, VexrsError)]
+//! enum Bad {
+//!     #[code(Internal)]
+//!     #[public("vaza algo")]
+//!     InternalWithPublic,
+//! }
+//! impl std::fmt::Display for Bad {
+//!     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result { Ok(()) }
+//! }
+//! impl std::error::Error for Bad {}
+//! ```
+
+extern crate self as vexrs_errors;
+
+use std::fmt::Write as _;
+
+use tonic::metadata::{Binary, MetadataKey, MetadataValue};
+use vexrs_core::headers::SOURCE_DETAILS_BIN;
+
+pub use tonic;
+pub use vexrs_errors_derive::VexrsError;
+
+/// Códigos gRPC do Vexrs.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Code {
+    Ok = 0,
+    Cancelled = 1,
+    Unknown = 2,
+    InvalidArgument = 3,
+    DeadlineExceeded = 4,
+    NotFound = 5,
+    AlreadyExists = 6,
+    PermissionDenied = 7,
+    ResourceExhausted = 8,
+    FailedPrecondition = 9,
+    Aborted = 10,
+    OutOfRange = 11,
+    Unimplemented = 12,
+    Internal = 13,
+    Unavailable = 14,
+    DataLoss = 15,
+    Unauthenticated = 16,
+}
+
+impl Code {
+    pub fn as_i32(self) -> i32 {
+        self as i32
+    }
+}
+
+impl From<Code> for tonic::Code {
+    fn from(code: Code) -> Self {
+        match code {
+            Code::Ok => tonic::Code::Ok,
+            Code::Cancelled => tonic::Code::Cancelled,
+            Code::Unknown => tonic::Code::Unknown,
+            Code::InvalidArgument => tonic::Code::InvalidArgument,
+            Code::DeadlineExceeded => tonic::Code::DeadlineExceeded,
+            Code::NotFound => tonic::Code::NotFound,
+            Code::AlreadyExists => tonic::Code::AlreadyExists,
+            Code::PermissionDenied => tonic::Code::PermissionDenied,
+            Code::ResourceExhausted => tonic::Code::ResourceExhausted,
+            Code::FailedPrecondition => tonic::Code::FailedPrecondition,
+            Code::Aborted => tonic::Code::Aborted,
+            Code::OutOfRange => tonic::Code::OutOfRange,
+            Code::Unimplemented => tonic::Code::Unimplemented,
+            Code::Internal => tonic::Code::Internal,
+            Code::Unavailable => tonic::Code::Unavailable,
+            Code::DataLoss => tonic::Code::DataLoss,
+            Code::Unauthenticated => tonic::Code::Unauthenticated,
+        }
+    }
+}
+
+/// Mensagem pública de `Internal`: genérica e fixa, sem detalhe.
+pub const INTERNAL_PUBLIC_MESSAGE: &str = "internal error";
+/// Mensagem usada quando uma variante não declara texto público.
+pub const DEFAULT_PUBLIC_MESSAGE: &str = "request failed";
+
+pub trait VexrsError: std::error::Error {
+    fn code(&self) -> Code;
+
+    /// Texto literal enviado ao cliente. `None` = usar a mensagem padrão.
+    fn public_message(&self) -> Option<&'static str>;
+}
+
+/// O que o cliente recebe. Nunca contém o `Display` do erro.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PublicStatus {
+    pub code: Code,
+    pub message: String,
+}
+
+pub fn to_public_status<E: VexrsError + ?Sized>(error: &E) -> PublicStatus {
+    let code = error.code();
+    let message = if code == Code::Internal {
+        INTERNAL_PUBLIC_MESSAGE
+    } else {
+        error.public_message().unwrap_or(DEFAULT_PUBLIC_MESSAGE)
+    };
+    PublicStatus {
+        code,
+        message: message.to_string(),
+    }
+}
+
+/// Formata o detalhe interno (`Display` + cadeia de `source()`) para log no portão.
+pub fn format_internal_details(error: &(dyn std::error::Error + 'static)) -> String {
+    let mut out = error.to_string();
+    let mut current = error.source();
+    while let Some(cause) = current {
+        let _ = write!(out, " | caused by: {}", cause);
+        current = cause.source();
+    }
+    out
+}
+
+/// Converte um [`VexrsError`] em `tonic::Status` contendo apenas a mensagem pública
+/// e anexando os detalhes internos em `x-vexrs-source-details-bin` para a camada de log.
+pub fn to_tonic_status<E: VexrsError + 'static>(error: &E) -> tonic::Status {
+    let public = to_public_status(error);
+    let mut status = tonic::Status::new(tonic::Code::from(public.code), public.message);
+    let details = format_internal_details(error);
+    let key = MetadataKey::<Binary>::from_static(SOURCE_DETAILS_BIN);
+    status
+        .metadata_mut()
+        .insert_bin(key, MetadataValue::from_bytes(details.as_bytes()));
+    status
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::io;
+
+    #[derive(Debug, thiserror::Error, VexrsError)]
+    enum NoteError {
+        #[error("missing argument: {0}")]
+        #[code(InvalidArgument)]
+        #[public("argumento obrigatório ausente")]
+        MissingArgument(String),
+
+        #[error("note {note_id} not found for tenant {tenant}")]
+        #[code(NotFound)]
+        #[public("nota não encontrada")]
+        NotFound { note_id: String, tenant: String },
+
+        #[error("storage error")]
+        #[code(Internal)]
+        Storage(#[source] io::Error),
+
+        #[error("unexpected empty")]
+        #[code(FailedPrecondition)]
+        #[public("estado inválido")]
+        EmptyState,
+    }
+
+    #[test]
+    fn public_message_replaces_display() {
+        let err = NoteError::MissingArgument("data".into());
+        let status = to_public_status(&err);
+        assert_eq!(status.code, Code::InvalidArgument);
+        assert_eq!(status.message, "argumento obrigatório ausente");
+        assert!(!status.message.contains("data"));
+
+        let empty = NoteError::EmptyState;
+        assert_eq!(to_public_status(&empty).code, Code::FailedPrecondition);
+
+        let nf = NoteError::NotFound {
+            note_id: "n_1".into(),
+            tenant: "t_1".into(),
+        };
+        let nf_status = to_public_status(&nf);
+        assert_eq!(nf_status.code, Code::NotFound);
+        assert_eq!(nf_status.message, "nota não encontrada");
+    }
+
+    #[test]
+    fn internal_never_leaks_detail() {
+        let err = NoteError::Storage(io::Error::other("SELECT * FROM notes WHERE secret=1"));
+        let status = to_public_status(&err);
+        assert_eq!(status.code, Code::Internal);
+        assert_eq!(status.message, INTERNAL_PUBLIC_MESSAGE);
+        assert!(!status.message.contains("SELECT"));
+    }
+
+    #[test]
+    fn tonic_status_keeps_public_message_and_attaches_internal_metadata() {
+        let err = NoteError::Storage(io::Error::other("SELECT * FROM notes WHERE secret=1"));
+        let status: tonic::Status = err.into();
+        assert_eq!(status.code(), tonic::Code::Internal);
+        assert_eq!(status.message(), INTERNAL_PUBLIC_MESSAGE);
+
+        let key = MetadataKey::<Binary>::from_static(SOURCE_DETAILS_BIN);
+        let raw = status
+            .metadata()
+            .get_bin(key)
+            .expect("source details bin must be attached for log layer");
+        let text = String::from_utf8(raw.to_bytes().unwrap().to_vec()).unwrap();
+        assert!(text.contains("storage error"));
+        assert!(text.contains("SELECT * FROM notes"));
+    }
+
+    #[test]
+    fn grpc_code_numbers_match_the_spec() {
+        assert_eq!(Code::NotFound.as_i32(), 5);
+        assert_eq!(Code::PermissionDenied.as_i32(), 7);
+        assert_eq!(Code::Unauthenticated.as_i32(), 16);
+    }
+}
