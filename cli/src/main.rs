@@ -1,6 +1,8 @@
-//! CLI do Vexrs (`check`, `report`, `explain`, `doctor`).
+//! CLI do Vexrs (`check`, `report`, `explain`, `doctor`, `new`, `gen`).
 //!
 //! Lê contratos `.proto` reais via `vexrs-build` (ou modelos `--demo` / `--demo-ok`).
+
+mod scaffold;
 
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode};
@@ -15,6 +17,9 @@ const HELP: &str = "\
 vexrs (v0.0.1)
 
 USO:
+    vexrs new app <nome> [--dir <DIR>] [--force]
+    vexrs new service <nome> --surface <api|portal|admin|internal> [--dir <DIR>] [--package <PKG>] [--force]
+    vexrs gen     [--proto <DIR>...] [--out <ARQUIVO>] [--descriptor-only]
     vexrs check   [--proto <DIR>...] [--demo | --demo-ok] [--report] [--format <text|markdown|json>]
     vexrs report  [--proto <DIR>...] [--demo | --demo-ok] [--format <text|markdown|json>]
     vexrs explain <Método> [--proto <DIR>...] [--demo | --demo-ok] [--as <ATOR>] [--scope <ESCOPO>] [--outsider]
@@ -412,9 +417,212 @@ fn cmd_doctor(args: &[String]) -> ExitCode {
     }
 }
 
+fn cmd_new(args: &[String]) -> ExitCode {
+    let Some(sub) = args.first().map(String::as_str) else {
+        eprintln!("vexrs new: informe `app <nome>` ou `service <nome> --surface <...>`");
+        return ExitCode::from(2);
+    };
+    let rest = &args[1..];
+    match sub {
+        "app" => {
+            let mut name: Option<String> = None;
+            let mut dir = PathBuf::from(".");
+            let mut force = false;
+            let mut i = 0;
+            while i < rest.len() {
+                match rest[i].as_str() {
+                    "--force" => force = true,
+                    "--dir" => {
+                        i += 1;
+                        let Some(val) = rest.get(i) else {
+                            eprintln!("vexrs new app: falta caminho após --dir");
+                            return ExitCode::from(2);
+                        };
+                        dir = PathBuf::from(val);
+                    }
+                    flag if flag.starts_with('-') => {
+                        eprintln!("vexrs new app: flag desconhecida `{}`", flag);
+                        return ExitCode::from(2);
+                    }
+                    pos if name.is_none() => name = Some(pos.to_string()),
+                    extra => {
+                        eprintln!("vexrs new app: argumento inesperado `{}`", extra);
+                        return ExitCode::from(2);
+                    }
+                }
+                i += 1;
+            }
+            let Some(app_name) = name else {
+                eprintln!("vexrs new app: informe o nome do app");
+                return ExitCode::from(2);
+            };
+            match scaffold::scaffold_new_app(&app_name, &dir, force) {
+                Ok(res) => {
+                    println!(
+                        "vexrs new app: {} arquivos criados em {}",
+                        res.created_files.len(),
+                        res.root.display()
+                    );
+                    ExitCode::SUCCESS
+                }
+                Err(msg) => {
+                    eprintln!("vexrs new app: {}", msg);
+                    ExitCode::from(1)
+                }
+            }
+        }
+        "service" => {
+            let mut name: Option<String> = None;
+            let mut surface: Option<vexrs_policy::Surface> = None;
+            let mut dir = PathBuf::from(".");
+            let mut app_package = "app".to_string();
+            let mut force = false;
+            let mut i = 0;
+            while i < rest.len() {
+                match rest[i].as_str() {
+                    "--force" => force = true,
+                    "--dir" => {
+                        i += 1;
+                        let Some(val) = rest.get(i) else {
+                            eprintln!("vexrs new service: falta caminho após --dir");
+                            return ExitCode::from(2);
+                        };
+                        dir = PathBuf::from(val);
+                    }
+                    "--package" => {
+                        i += 1;
+                        let Some(val) = rest.get(i) else {
+                            eprintln!("vexrs new service: falta valor após --package");
+                            return ExitCode::from(2);
+                        };
+                        app_package = val.clone();
+                    }
+                    "--surface" => {
+                        i += 1;
+                        let Some(val) = rest.get(i) else {
+                            eprintln!("vexrs new service: falta valor após --surface");
+                            return ExitCode::from(2);
+                        };
+                        match scaffold::parse_surface(val) {
+                            Ok(s) => surface = Some(s),
+                            Err(msg) => {
+                                eprintln!("vexrs new service: {}", msg);
+                                return ExitCode::from(2);
+                            }
+                        }
+                    }
+                    flag if flag.starts_with('-') => {
+                        eprintln!("vexrs new service: flag desconhecida `{}`", flag);
+                        return ExitCode::from(2);
+                    }
+                    pos if name.is_none() => name = Some(pos.to_string()),
+                    extra => {
+                        eprintln!("vexrs new service: argumento inesperado `{}`", extra);
+                        return ExitCode::from(2);
+                    }
+                }
+                i += 1;
+            }
+            let Some(svc_name) = name else {
+                eprintln!("vexrs new service: informe o nome do serviço");
+                return ExitCode::from(2);
+            };
+            let Some(surface) = surface else {
+                eprintln!(
+                    "vexrs new service: --surface é obrigatório (api | portal | admin | internal)"
+                );
+                return ExitCode::from(2);
+            };
+            match scaffold::scaffold_new_service(&svc_name, surface, &dir, &app_package, force) {
+                Ok(res) => {
+                    println!(
+                        "vexrs new service: {} arquivos criados; preencha os TODOs em {} antes de rodar `vexrs check`.",
+                        res.created_files.len(),
+                        res.proto_file.display()
+                    );
+                    ExitCode::SUCCESS
+                }
+                Err(msg) => {
+                    eprintln!("vexrs new service: {}", msg);
+                    ExitCode::from(1)
+                }
+            }
+        }
+        other => {
+            eprintln!(
+                "vexrs new: subcomando desconhecido `{}` (use `app` ou `service`)",
+                other
+            );
+            ExitCode::from(2)
+        }
+    }
+}
+
+fn cmd_gen(args: &[String]) -> ExitCode {
+    let mut proto_dirs = match collect_proto_dirs(args) {
+        Ok(d) => d,
+        Err(msg) => {
+            eprintln!("vexrs gen: {}", msg);
+            return ExitCode::from(2);
+        }
+    };
+    let mut out_path = PathBuf::from("target/vexrs/vexrs_descriptor.bin");
+    let mut descriptor_only = false;
+    let mut i = 0;
+    while i < args.len() {
+        match args[i].as_str() {
+            "--descriptor-only" => descriptor_only = true,
+            "--proto" => {
+                i += 1;
+            }
+            "--out" => {
+                i += 1;
+                let Some(val) = args.get(i) else {
+                    eprintln!("vexrs gen: falta caminho após --out");
+                    return ExitCode::from(2);
+                };
+                out_path = PathBuf::from(val);
+            }
+            other => {
+                eprintln!("vexrs gen: flag desconhecida `{}`", other);
+                return ExitCode::from(2);
+            }
+        }
+        i += 1;
+    }
+
+    if proto_dirs.is_empty() {
+        let p = PathBuf::from("proto");
+        if p.exists() {
+            proto_dirs.push(p);
+        } else {
+            eprintln!("vexrs gen: nenhum diretório .proto encontrado (informe --proto <DIR>)");
+            return ExitCode::from(2);
+        }
+    }
+
+    let refs: Vec<&Path> = proto_dirs.iter().map(PathBuf::as_path).collect();
+    match scaffold::run_gen(&refs, &out_path, descriptor_only) {
+        Ok(methods) => {
+            println!(
+                "vexrs gen: descriptor validado ({} métodos) e gravado em {}",
+                methods,
+                out_path.display()
+            );
+            ExitCode::SUCCESS
+        }
+        Err(msg) => {
+            eprintln!("vexrs gen: {}", msg);
+            ExitCode::from(1)
+        }
+    }
+}
+
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
     match args.first().map(String::as_str) {
+        Some("new") => cmd_new(&args[1..]),
+        Some("gen") => cmd_gen(&args[1..]),
         Some("check") => cmd_check(&args[1..]),
         Some("report") => cmd_report(&args[1..]),
         Some("explain") => cmd_explain(&args[1..]),
@@ -485,5 +693,64 @@ mod tests {
         assert!(formatted.contains("vexrs doctor:"));
         assert!(formatted.contains("rustc"));
         assert!(formatted.contains("buf"));
+    }
+
+    fn temp_workspace(name: &str) -> PathBuf {
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let dir = std::env::temp_dir().join(format!("vexrs_cli_test_{}_{}", name, nanos));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    #[test]
+    fn new_app_and_new_service_fail_check_until_todos_filled() {
+        let tmp = temp_workspace("new_service");
+        let app = scaffold::scaffold_new_app("billing-app", &tmp, false).unwrap();
+        assert!(app.root.join("buf.gen.yaml").exists());
+        assert!(app.root.join("proto/vexrs/policy/v1/policy.proto").exists());
+        assert!(app.root.join("server/build.rs").exists());
+        assert!(app.root.join("web/src/transport.ts").exists());
+
+        let svc = scaffold::scaffold_new_service(
+            "invoices",
+            vexrs_policy::Surface::Api,
+            &app.root,
+            "app",
+            false,
+        )
+        .unwrap();
+        assert!(svc.proto_file.exists());
+        assert!(app
+            .root
+            .join("server/src/services/invoices/error.rs")
+            .exists());
+        assert!(app.root.join("web/src/hooks/useInvoices.ts").exists());
+
+        // Por regra da spec §14, o .proto gerado tem valores UNSPECIFIED e falha no check.
+        let proto_dir = app.root.join("proto");
+        let err = vexrs_build::check(&[proto_dir.as_path()]).unwrap_err();
+        let msg = err.to_string();
+        assert!(msg.contains("[I2]"), "esperado [I2], veio:\n{}", msg);
+
+        // Preenchendo os TODOs, `vexrs gen --descriptor-only` deve validar e gravar o binário.
+        let fixed = std::fs::read_to_string(&svc.proto_file)
+            .unwrap()
+            .replace("default_scope: SCOPE_UNSPECIFIED", "default_scope: TENANT")
+            .replace("auth: AUTH_UNSPECIFIED", "auth: REQUIRED")
+            .replace("scope: SCOPE_UNSPECIFIED", "scope: TENANT")
+            .replace("min_role: ROLE_UNSPECIFIED", "min_role: MEMBER")
+            .replace("api_key: API_KEY_UNSPECIFIED", "api_key: ALLOWED");
+        std::fs::write(&svc.proto_file, fixed).unwrap();
+
+        let desc_out = app.root.join("target/vexrs_descriptor.bin");
+        let count = scaffold::run_gen(&[proto_dir.as_path()], &desc_out, true).unwrap();
+        assert_eq!(count, 2);
+        assert!(desc_out.exists());
+
+        let _ = std::fs::remove_dir_all(&tmp);
     }
 }
