@@ -27,4 +27,4 @@ Registro de decisões arquiteturais. A tabela abaixo é copiada da §18 da [spec
 | [021](021-skills-agentes-ia.md) | Skills para agentes de IA | Fora do projeto · pacote oficial opcional | **Aceita:** `skills/` na raiz sem duplicar regras, usando `vexrs check` como árbitro (§14.1) |
 | 022 | Eventos de decisão de segurança | Sem eventos · evento por decisão via trait | Trait `SecurityEventSink`; `deny` sempre, `allow` amostrado; sem segredos (§7.12) |
 | 023 | Diagnóstico de política (`explain`) | Endpoint do servidor · só CLI e harness | Só CLI e harness; nunca endpoint (§14.2) |
-| 024 | Contexto de segurança em jobs | Copiar credenciais · `JobContext` mínimo, expirável e verificado | `JobContext`; questões de revogação e delegação em aberto (§7.13) |
+| [024](024-contexto-seguranca-jobs.md) | Contexto de segurança em jobs | Copiar credenciais · `JobContext` mínimo, expirável e verificado | **Aceita:** TTL 15 min, HMAC-SHA256 c/ `key_id`, `RevocationChecker`, delegação negada por padrão (§7.13) |

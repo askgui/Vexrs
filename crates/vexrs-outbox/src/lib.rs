@@ -9,6 +9,8 @@
 //! **Regra de segurança (`CONVENTIONS.md`):** credenciais (tokens Bearer,
 //! `x-api-key`, `x-vexrs-token`, senhas, `client_secret`) **nunca** entram na outbox.
 
+pub mod job;
+
 use std::collections::HashSet;
 use std::future::Future;
 use std::pin::Pin;
@@ -18,6 +20,11 @@ use std::time::{Duration, SystemTime};
 
 use vexrs_core::{Actor, AuthorizedState, OrganizationId, TenantId, UserId};
 use vexrs_errors::VexrsError;
+
+pub use job::{
+    JobContext, JobError, JobKeyRing, JobVerifier, RevocationChecker, SignedJobContext,
+    VerifiedJob, DEFAULT_JOB_TTL,
+};
 
 pub type BoxFuture<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
 
