@@ -24,6 +24,7 @@ tracing-subscriber = "0.3"
 vexrs-build.workspace = true
 vexrs-core.workspace = true
 vexrs-errors.workspace = true
+vexrs-outbox.workspace = true
 vexrs-server.workspace = true
 
 [build-dependencies]

@@ -21,6 +21,7 @@ use tower::ServiceBuilder;
 use tower_http::cors::{Any, CorsLayer};
 use vexrs_core::{headers, Actor, AuthorizedState, OrganizationId, Role, TenantId, UserId};
 use vexrs_errors::VexrsError;
+use vexrs_outbox::{InMemoryOutboxStore, NewOutboxEvent, OutboxError, OutboxEvent, OutboxScope};
 use vexrs_server::{
     AuthError, Authenticator, BoxFuture, ContextResolver, CredentialKind, HeaderView, Principal,
     RequestExt, RequestedContext, StripSourceDetailsLayer, Vexrs, VexrsBuilder, VexrsGateLayer,
@@ -54,6 +55,10 @@ pub enum NotesError {
         note_id: NoteId,
         tenant_id: TenantId,
     },
+
+    #[error("falha ao registrar evento de outbox: {0}")]
+    #[code(Internal)]
+    Outbox(#[from] OutboxError),
 }
 
 #[derive(Debug, Clone)]
@@ -71,9 +76,14 @@ type NotesRecordMap = HashMap<(OrganizationId, TenantId, NoteId), NoteRecord>;
 pub struct NotesStore {
     seq: Arc<AtomicU64>,
     records: Arc<Mutex<NotesRecordMap>>,
+    outbox: InMemoryOutboxStore,
 }
 
 impl NotesStore {
+    pub fn outbox_events(&self) -> Vec<OutboxEvent> {
+        self.outbox.all_events()
+    }
+
     pub fn list(&self, org: &OrganizationId, tenant: &TenantId) -> Vec<NoteRecord> {
         let map = self.records.lock().unwrap();
         let mut items: Vec<NoteRecord> = map
@@ -89,7 +99,7 @@ impl NotesStore {
         &self,
         organization: OrganizationId,
         tenant: TenantId,
-        _actor: Actor,
+        actor: Actor,
         title: String,
         body: String,
     ) -> Result<NoteRecord, NotesError> {
@@ -102,13 +112,33 @@ impl NotesStore {
             id: id.clone(),
             organization: organization.clone(),
             tenant: tenant.clone(),
-            title,
+            title: title.clone(),
             body,
         };
-        self.records
-            .lock()
-            .unwrap()
-            .insert((organization, tenant, id), rec.clone());
+        let event = NewOutboxEvent::new(
+            OutboxScope::Tenant {
+                organization: organization.clone(),
+                tenant: tenant.clone(),
+            },
+            actor,
+            "notes.created",
+            format!("note_created_{}", id),
+            format!(
+                r#"{{"note_id":"{}","tenant":"{}","title":"{}"}}"#,
+                id, tenant, title
+            ),
+        )?;
+
+        self.outbox.commit_with(
+            || -> Result<(), NotesError> {
+                self.records
+                    .lock()
+                    .unwrap()
+                    .insert((organization, tenant, id), rec.clone());
+                Ok(())
+            },
+            vec![event],
+        )?;
         Ok(rec)
     }
 

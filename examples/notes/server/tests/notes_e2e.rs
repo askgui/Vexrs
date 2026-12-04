@@ -82,7 +82,7 @@ fn post_grpc<M: prost::Message>(
 #[tokio::test]
 async fn notes_e2e_crud_and_tenant_isolation_over_real_tonic_service() {
     let store = NotesStore::default();
-    let (_, mut svc) = notes_server::build_app(store);
+    let (_, mut svc) = notes_server::build_app(store.clone());
 
     // 1. Criar nota no tenant acme/prod (como membro ana)
     let mut req_create = post_grpc(
@@ -102,6 +102,31 @@ async fn notes_e2e_crud_and_tenant_isolation_over_real_tonic_service() {
 
     let resp = svc.call(req_create).await.unwrap();
     assert_eq!(resp.status(), http::StatusCode::OK);
+
+    // Outbox transacional recebeu exatamente 1 evento notes.created para acme/prod, sem credenciais.
+    let outbox_events = store.outbox_events();
+    assert_eq!(outbox_events.len(), 1);
+    assert_eq!(outbox_events[0].topic, "notes.created");
+    assert!(!outbox_events[0].payload.contains("Bearer"));
+
+    // Tentativa inválida (título vazio) NÃO grava evento na outbox.
+    let mut bad_create = post_grpc(
+        "/app.api.notes.v1.NotesService/CreateNote",
+        "Bearer demo:ana:member",
+        "acme/prod",
+        &CreateNoteRequest {
+            data: Some(NoteInput {
+                title: "   ".into(),
+                body: "ignorado".into(),
+            }),
+        },
+    );
+    bad_create.headers_mut().insert(
+        headers::IDEMPOTENCY_KEY,
+        "idem_bad_title_1".parse().unwrap(),
+    );
+    let _ = svc.call(bad_create).await.unwrap();
+    assert_eq!(store.outbox_events().len(), 1);
 
     // 2. Listar em acme/prod mostra 1 nota
     let req_list_acme = post_grpc(
@@ -164,7 +189,7 @@ async fn notes_e2e_crud_and_tenant_isolation_over_real_tonic_service() {
 #[tokio::test]
 async fn grpc_web_browser_request_and_cors_headers_work() {
     let store = NotesStore::default();
-    let (_, mut svc) = notes_server::build_app(store);
+    let (_, mut svc) = notes_server::build_app(store.clone());
 
     let mut req = Request::new(grpc_frame(&ListNotesRequest {
         page_size: 10,

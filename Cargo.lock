@@ -434,6 +434,7 @@ dependencies = [
  "vexrs-build",
  "vexrs-core",
  "vexrs-errors",
+ "vexrs-outbox",
  "vexrs-policy",
  "vexrs-server",
  "vexrs-testing",
@@ -1060,6 +1061,16 @@ dependencies = [
  "proc-macro2",
  "quote",
  "syn 2.0.119",
+]
+
+[[package]]
+name = "vexrs-outbox"
+version = "0.0.1"
+dependencies = [
+ "thiserror",
+ "tokio",
+ "vexrs-core",
+ "vexrs-errors",
 ]
 
 [[package]]
