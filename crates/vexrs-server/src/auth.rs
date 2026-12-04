@@ -14,6 +14,12 @@ pub trait HeaderView {
     fn get(&self, name: &str) -> Option<&str>;
 }
 
+impl HeaderView for http::HeaderMap {
+    fn get(&self, name: &str) -> Option<&str> {
+        http::HeaderMap::get(self, name).and_then(|v| v.to_str().ok())
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CredentialKind {
     Bearer,
@@ -76,18 +82,25 @@ fn rank(kind: CredentialKind) -> u8 {
     }
 }
 
+/// Lista todos os autenticadores que reconhecem credencial presente nos headers.
+pub fn matching_authenticators<'a>(
+    authenticators: &'a [Box<dyn Authenticator>],
+    headers: &dyn HeaderView,
+) -> Vec<&'a dyn Authenticator> {
+    authenticators
+        .iter()
+        .filter(|a| a.matches(headers))
+        .map(AsRef::as_ref)
+        .collect()
+}
+
 /// Escolhe o autenticador da requisição. `Ok(None)` = nenhuma credencial presente.
 pub fn pick_authenticator<'a>(
     authenticators: &'a [Box<dyn Authenticator>],
     headers: &dyn HeaderView,
     mode: CredentialMode,
 ) -> Result<Option<&'a dyn Authenticator>, AuthError> {
-    let mut matched: Vec<&'a dyn Authenticator> = Vec::new();
-    for a in authenticators {
-        if a.matches(headers) {
-            matched.push(a.as_ref());
-        }
-    }
+    let mut matched = matching_authenticators(authenticators, headers);
 
     match matched.len() {
         0 => Ok(None),

@@ -12,6 +12,7 @@ use vexrs_policy::{
 };
 
 use crate::auth::{Authenticator, ContextResolver, CredentialKind, CredentialMode};
+use crate::events::{SecurityEventSink, TracingSecurityEventSink};
 
 #[derive(Debug)]
 pub enum BuildError {
@@ -39,6 +40,8 @@ pub struct Vexrs {
     authenticators: Vec<Box<dyn Authenticator>>,
     resolver: Box<dyn ContextResolver>,
     credential_mode: CredentialMode,
+    event_sink: Box<dyn SecurityEventSink>,
+    emit_allow_events: bool,
 }
 
 impl Vexrs {
@@ -61,6 +64,14 @@ impl Vexrs {
     pub fn resolver(&self) -> &dyn ContextResolver {
         self.resolver.as_ref()
     }
+
+    pub fn event_sink(&self) -> &dyn SecurityEventSink {
+        self.event_sink.as_ref()
+    }
+
+    pub fn emit_allow_events(&self) -> bool {
+        self.emit_allow_events
+    }
 }
 
 #[derive(Default)]
@@ -71,6 +82,8 @@ pub struct VexrsBuilder {
     resolver: Option<Box<dyn ContextResolver>>,
     registered_services: Vec<String>,
     credential_mode: CredentialMode,
+    event_sink: Option<Box<dyn SecurityEventSink>>,
+    emit_allow_events: bool,
 }
 
 impl VexrsBuilder {
@@ -103,6 +116,16 @@ impl VexrsBuilder {
 
     pub fn credential_mode(mut self, mode: CredentialMode) -> Self {
         self.credential_mode = mode;
+        self
+    }
+
+    pub fn event_sink(mut self, sink: impl SecurityEventSink + 'static) -> Self {
+        self.event_sink = Some(Box::new(sink));
+        self
+    }
+
+    pub fn emit_allow_events(mut self, emit: bool) -> Self {
+        self.emit_allow_events = emit;
         self
     }
 
@@ -140,6 +163,10 @@ impl VexrsBuilder {
             authenticators: self.authenticators,
             resolver,
             credential_mode: self.credential_mode,
+            event_sink: self
+                .event_sink
+                .unwrap_or_else(|| Box::new(TracingSecurityEventSink)),
+            emit_allow_events: self.emit_allow_events,
         })
     }
 }
