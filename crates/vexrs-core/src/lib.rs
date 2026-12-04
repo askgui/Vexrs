@@ -8,12 +8,14 @@
 //! - [`SecretString`]: segredo que nunca aparece em log.
 //! - [`headers`]: nomes dos headers do protocolo de fio (spec §11).
 
+pub mod common;
 pub mod headers;
 pub mod ids;
 pub mod role;
 pub mod secret;
 pub mod state;
 
+pub use common::{CivilDate, CommonTypeError, DecimalText, PageInfo, Pagination};
 pub use ids::{IdError, OrganizationId, TenantId, UserId};
 pub use role::Role;
 pub use secret::SecretString;

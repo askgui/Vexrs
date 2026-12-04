@@ -20,8 +20,8 @@ USO:
     vexrs new app <nome> [--dir <DIR>] [--force]
     vexrs new service <nome> --surface <api|portal|admin|internal> [--dir <DIR>] [--package <PKG>] [--force]
     vexrs gen     [--proto <DIR>...] [--out <ARQUIVO>] [--descriptor-only]
-    vexrs check   [--proto <DIR>...] [--demo | --demo-ok] [--report] [--format <text|markdown|json>]
-    vexrs report  [--proto <DIR>...] [--demo | --demo-ok] [--format <text|markdown|json>]
+    vexrs check   [--proto <DIR>...] [--demo | --demo-ok] [--report] [--format <text|markdown|json>] [--strict-package]
+    vexrs report  [--proto <DIR>...] [--demo | --demo-ok] [--format <text|markdown|json>] [--strict-package]
     vexrs explain <Método> [--proto <DIR>...] [--demo | --demo-ok] [--as <ATOR>] [--scope <ESCOPO>] [--outsider]
     vexrs doctor  [--strict]
     vexrs help
@@ -94,13 +94,22 @@ fn load_model(args: &[String]) -> Result<PolicyModel, String> {
     vexrs_build::load_policy_model(&refs).map_err(|e| e.to_string())
 }
 
-fn validate_check_args(args: &[String]) -> Result<(bool, ReportFormat), String> {
+fn parse_validate_options(args: &[String]) -> ValidateOptions {
+    let mut opts = ValidateOptions::default();
+    if args.iter().any(|a| a == "--strict-package") {
+        opts.check_package_surface = true;
+    }
+    opts
+}
+
+fn validate_check_args(args: &[String]) -> Result<(bool, ReportFormat, ValidateOptions), String> {
     let want_report = args.iter().any(|a| a == "--report");
     let format = parse_format_arg(args)?;
+    let opts = parse_validate_options(args);
     let mut i = 0;
     while i < args.len() {
         match args[i].as_str() {
-            "--demo" | "--demo-ok" | "--report" => {}
+            "--demo" | "--demo-ok" | "--report" | "--strict-package" => {}
             "--proto" | "--format" => {
                 i += 1;
             }
@@ -108,11 +117,11 @@ fn validate_check_args(args: &[String]) -> Result<(bool, ReportFormat), String> 
         }
         i += 1;
     }
-    Ok((want_report, format))
+    Ok((want_report, format, opts))
 }
 
 fn cmd_check(args: &[String]) -> ExitCode {
-    let (want_report, format) = match validate_check_args(args) {
+    let (want_report, format, opts) = match validate_check_args(args) {
         Ok(v) => v,
         Err(msg) => {
             eprintln!("vexrs check: {}", msg);
@@ -128,7 +137,7 @@ fn cmd_check(args: &[String]) -> ExitCode {
     };
 
     if want_report {
-        let analyzed = analyze_report(&model, &ValidateOptions::default());
+        let analyzed = analyze_report(&model, &opts);
         print!("{}", format_report(&analyzed, format));
         if analyzed.violations.is_empty() {
             ExitCode::SUCCESS
@@ -136,7 +145,7 @@ fn cmd_check(args: &[String]) -> ExitCode {
             ExitCode::from(1)
         }
     } else {
-        let violations = validate(&model, &ValidateOptions::default());
+        let violations = validate(&model, &opts);
         if violations.is_empty() {
             println!(
                 "vexrs check: {} métodos, nenhuma violação.",
@@ -158,6 +167,7 @@ fn cmd_report(args: &[String]) -> ExitCode {
             return ExitCode::from(2);
         }
     };
+    let opts = parse_validate_options(args);
     let model = match load_model(args) {
         Ok(m) => m,
         Err(msg) => {
@@ -166,9 +176,9 @@ fn cmd_report(args: &[String]) -> ExitCode {
         }
     };
     if format == ReportFormat::Text {
-        print!("{}", report::report(&model, &ValidateOptions::default()));
+        print!("{}", report::report(&model, &opts));
     } else {
-        let analyzed = analyze_report(&model, &ValidateOptions::default());
+        let analyzed = analyze_report(&model, &opts);
         print!("{}", format_report(&analyzed, format));
     }
     ExitCode::SUCCESS
@@ -665,10 +675,12 @@ mod tests {
             "--report".into(),
             "--format".into(),
             "json".into(),
+            "--strict-package".into(),
         ];
-        let (want_report, format) = validate_check_args(&args).unwrap();
+        let (want_report, format, opts) = validate_check_args(&args).unwrap();
         assert!(want_report);
         assert_eq!(format, ReportFormat::Json);
+        assert!(opts.check_package_surface);
         assert_eq!(cmd_check(&args), ExitCode::from(1));
 
         let ok_args: Vec<String> = vec![

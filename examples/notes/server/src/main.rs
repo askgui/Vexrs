@@ -4,7 +4,7 @@ use notes_server::{build_grpc_routes, grpc_web_cors_layer, vexrs_builder, NotesS
 use std::sync::Arc;
 use tonic::transport::Server;
 use tonic_web::GrpcWebLayer;
-use vexrs_server::{StripSourceDetailsLayer, VexrsGateLayer};
+use vexrs_server::{StripSourceDetailsLayer, VexrsGateLayer, VexrsTelemetryLayer};
 
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
@@ -22,6 +22,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .accept_http1(true)
         .layer(grpc_web_cors_layer())
         .layer(GrpcWebLayer::new())
+        .layer(VexrsTelemetryLayer::new())
         .layer(StripSourceDetailsLayer::new())
         .layer(VexrsGateLayer::new(vexrs))
         .add_routes(routes)

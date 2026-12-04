@@ -1,7 +1,6 @@
 //! Observabilidade, métricas por método/código e filtro de health check (`grpc.health.v1`) — spec §5 e §7.9.
 
 use std::collections::HashMap;
-use std::convert::Infallible;
 use std::future::Future;
 use std::pin::Pin;
 use std::sync::{Arc, Mutex};
@@ -137,18 +136,15 @@ pub struct VexrsTelemetryService<S, R> {
     recorder: Arc<R>,
 }
 
-impl<S, R, ReqBody> Service<Request<ReqBody>> for VexrsTelemetryService<S, R>
+impl<S, R, ReqBody, ResBody> Service<Request<ReqBody>> for VexrsTelemetryService<S, R>
 where
-    S: Service<Request<ReqBody>, Response = Response<tonic::body::Body>, Error = Infallible>
-        + Clone
-        + Send
-        + 'static,
+    S: Service<Request<ReqBody>, Response = Response<ResBody>> + Clone + Send + 'static,
     S::Future: Send + 'static,
     R: MetricsRecorder + 'static,
     ReqBody: Send + 'static,
 {
-    type Response = Response<tonic::body::Body>;
-    type Error = Infallible;
+    type Response = Response<ResBody>;
+    type Error = S::Error;
     type Future = Pin<Box<dyn Future<Output = Result<Self::Response, Self::Error>> + Send>>;
 
     fn poll_ready(&mut self, cx: &mut Context<'_>) -> Poll<Result<(), Self::Error>> {
@@ -169,15 +165,18 @@ where
             let started = Instant::now();
             let span = tracing::info_span!("vexrs.rpc", rpc_method = %path);
             let _entered = span.enter();
-            let Ok(resp) = inner.call(req).await;
-            let code = extract_grpc_code(&resp);
+            let result = inner.call(req).await;
+            let code = match &result {
+                Ok(resp) => extract_grpc_code(resp),
+                Err(_) => "internal_err".to_string(),
+            };
             recorder.record_rpc(&path, &code, started.elapsed());
-            Ok(resp)
+            result
         })
     }
 }
 
-fn extract_grpc_code(resp: &Response<tonic::body::Body>) -> String {
+fn extract_grpc_code<B>(resp: &Response<B>) -> String {
     if let Some(raw) = resp
         .headers()
         .get("grpc-status")
@@ -195,6 +194,7 @@ fn extract_grpc_code(resp: &Response<tonic::body::Body>) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::convert::Infallible;
     use std::future::Ready;
 
     #[derive(Clone)]

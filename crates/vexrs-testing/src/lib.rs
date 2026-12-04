@@ -436,6 +436,26 @@ where
         explain(self.vexrs.model(), req)
     }
 
+    pub fn tenant(&self, org: impl Into<String>, tenant: impl Into<String>) -> TenantFixture {
+        TenantFixture {
+            org: org.into(),
+            tenant: tenant.into(),
+        }
+    }
+
+    /// Executa um bloco de teste de isolamento entre dois tenants (spec §13.2).
+    pub async fn assert_isolated<'a, F, Fut>(
+        &'a self,
+        t1: TenantFixture,
+        t2: TenantFixture,
+        check: F,
+    ) where
+        F: FnOnce(&'a Self, TenantFixture, TenantFixture) -> Fut,
+        Fut: std::future::Future<Output = ()> + 'a,
+    {
+        check(self, t1, t2).await;
+    }
+
     pub fn methods(&self) -> Vec<MethodEntry> {
         let mut out = Vec::new();
         for svc in &self.vexrs.model().services {
@@ -513,6 +533,38 @@ where
                     .await;
                 r.assert_code(Code::PermissionDenied);
             }
+        }
+    }
+}
+
+/// Fixture fluente de organização + tenant para testes de isolamento (spec §13.5).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TenantFixture {
+    pub org: String,
+    pub tenant: String,
+}
+
+impl TenantFixture {
+    pub fn context(&self) -> String {
+        format!("{}/{}", self.org, self.tenant)
+    }
+
+    pub fn user(&self, role: Role) -> TestIdentity {
+        let token = match role {
+            Role::Member => "member",
+            Role::Admin => "admin",
+            Role::PlatformAdmin => "platform_admin",
+        };
+        TestIdentity::Bearer {
+            token: token.to_string(),
+            context: Some(self.context()),
+        }
+    }
+
+    pub fn api_key(&self, key: impl Into<String>) -> TestIdentity {
+        TestIdentity::ApiKey {
+            key: key.into(),
+            context: Some(self.context()),
         }
     }
 }
@@ -763,5 +815,22 @@ mod tests {
             .send()
             .await
             .assert_code(Code::Unauthenticated);
+
+        // §13.2 / §13.5: helper assert_isolated + TenantFixture
+        let t1 = app.tenant("acme", "prod");
+        let t2 = app.tenant("globex", "prod");
+        app.assert_isolated(t1, t2, |app, acme, globex| async move {
+            app.call("app.api.notes.v1.NotesService/ListNotes")
+                .with_identity(acme.user(Role::Member))
+                .send()
+                .await
+                .assert_code(Code::Ok);
+            app.call("app.api.notes.v1.NotesService/DeleteNote")
+                .with_identity(globex.user(Role::Member))
+                .send()
+                .await
+                .assert_code(Code::PermissionDenied);
+        })
+        .await;
     }
 }
