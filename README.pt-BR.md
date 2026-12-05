@@ -1,3 +1,5 @@
+![Vexrs — Verified EXposure Rules for Services](docs/RUST.ENGINEERING.png)
+
 # Vexrs
 
 **Verified EXposure Rules for Services** *(regras de exposição verificadas para serviços)*.
