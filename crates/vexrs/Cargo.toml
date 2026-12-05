@@ -1,0 +1,23 @@
+[package]
+name = "vexrs"
+description = "Umbrella crate for Vexrs, Verified EXposure Rules for Services: core boundary types, exposure-rule policy model, and non-leaking typed errors"
+documentation = "https://docs.rs/vexrs"
+readme = "README.md"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+keywords.workspace = true
+categories.workspace = true
+publish.workspace = true
+exclude = ["*.log"]
+
+[lints]
+workspace = true
+
+[dependencies]
+vexrs-core.workspace = true
+vexrs-errors.workspace = true
+vexrs-policy.workspace = true
