@@ -1,24 +1,35 @@
-# Política de Segurança
+# Security Policy
 
-## Estado atual
+## Current Status
 
-Este repositório está em **pré-lançamento (`v0.x`, `publish = false`)** executando o plano de endurecimento em [`docs/HARDENING.md`](docs/HARDENING.md).
+This repository is in **pre-release (`v0.x`, `publish = false`)**.
 
-- **Não use o módulo `JobContext` (`crates/vexrs-outbox/src/job.rs`) em produção** enquanto a tarefa H1.2 (substituição das primitivas próprias SHA-256/HMAC por `sha2`/`hmac`/`zeroize`) não estiver concluída.
-- **Não use `examples/notes/server` em produção:** seus autenticadores (`DemoBearerAuth`, `DemoApiKeyAuth`) aceitam tokens estáticos de demonstração.
+- **Do not use `JobContext` (`crates/vexrs-outbox/src/job.rs`) in production** until the custom SHA-256/HMAC primitives are replaced with audited RustCrypto crates (`sha2`, `hmac`, `zeroize`).
+- **Do not use `examples/notes/server` in production:** its demo authenticators (`DemoBearerAuth`, `DemoApiKeyAuth`) accept static demonstration tokens.
 
-## Reportando uma vulnerabilidade
+## Reporting a Vulnerability
 
-**Não abra uma issue pública** para vulnerabilidades de segurança.
+**Do not open a public GitHub issue** for security vulnerabilities.
 
-Envie um relato privado via **GitHub Security Advisories** deste repositório (`Security` -> `Report a vulnerability`) ou entre em contato diretamente com os mantenedores incluindo:
+Please submit a private report through one of the following channels:
 
-1. Descrição da falha e impacto (escalação de privilégio, vazamento entre tenants, bypass de política, vazamento de segredo).
-2. Passos mínimos de reprodução ou teste de falha.
-3. Versão/commit afetado.
+1. **GitHub Security Advisories (preferred):** `Security` -> `Report a vulnerability` on this repository (`https://github.com/askgui/Vexrs/security/advisories/new`).
+2. **Email:** <askgui.org@gmail.com> (with subject `[Vexrs Security] ...`).
 
-## Princípios de projeto verificáveis
+Include in your report:
 
-- Falha fechada por padrão: valores `UNSPECIFIED`, tipos ausentes e métodos sem política são erro de compilação/boot ou `PermissionDenied`.
-- Acesso a recurso de outro tenant retorna `NotFound`, nunca `PermissionDenied`.
-- Detalhes internos (`x-vexrs-source-details-bin`) e segredos (`SecretString`, `SecretBytes`) nunca são expostos ao cliente ou a logs.
+1. Description of the flaw and impact (privilege escalation, cross-tenant leak, policy bypass, secret exposure).
+2. Minimal reproduction steps or failing test case.
+3. Affected crate(s), version, or commit SHA.
+
+### Response Timeline
+
+- **Initial acknowledgment:** within **72 hours**
+- **Triage and severity assessment:** within **7 days**
+- **Coordinated disclosure:** we will work with you on a fix and advisory timeline before public disclosure.
+
+## Verifiable Design Principles
+
+- Fail-closed by default: `UNSPECIFIED` policy values, unresolved request types, and methods without policy fail at build/boot or return `PermissionDenied`.
+- Cross-tenant resource access returns `NotFound`, never `PermissionDenied`.
+- Internal error details (`x-vexrs-source-details-bin`) and secrets (`SecretString`, `SecretBytes`) are never exposed to clients or logs.
