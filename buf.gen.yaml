@@ -1,11 +1,15 @@
-# Geração de TypeScript (spec §10.1). Rode:
-#   buf generate --path examples/notes/proto
-# Rust é gerado por build.rs (prost/tonic-build), não por aqui. Veja docs/FIRST-TASKS.md.
+# TypeScript code generation using local protoc-gen-es / protoc-gen-connect-query plugins.
+# Run: pnpm exec buf generate examples/notes/proto
+# Rust code is generated via build.rs (vexrs-build + prost/tonic-build).
 version: v2
 plugins:
-  - remote: buf.build/bufbuild/es
+  - local: protoc-gen-es
     out: examples/notes/web/src/gen
-    opt: [target=ts]
-  - remote: buf.build/connectrpc/query-es
+    opt:
+      - target=ts
+      - import_extension=none
+  - local: protoc-gen-connect-query
     out: examples/notes/web/src/gen
-    opt: [target=ts]
+    opt:
+      - target=ts
+      - import_extension=none
