@@ -1,6 +1,6 @@
 # Protocolo de fio do Vexrs (Wire Protocol v1)
 
-Especificação normativa da camada de transporte independente de linguagem (origem: [`docs/SPEC.md` §11](../SPEC.md#11-protocolo-de-fio-wire)).
+Especificação normativa da camada de transporte independente de linguagem (origem histórica: [`docs/archive/SPEC.md` §11](../archive/SPEC.md#11-protocolo-de-fio-wire)).
 
 Qualquer cliente ou servidor que implemente as regras abaixo é interoperável com o ecossistema Vexrs.
 
