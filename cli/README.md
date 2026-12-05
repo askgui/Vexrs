@@ -1,0 +1,8 @@
+# vexrs-cli
+
+Command-line interface (`vexrs`) for [Vexrs](https://github.com/askgui/Vexrs):
+
+- `vexrs check`: verify `.proto` policy invariants offline (`--report`, `--format`, `--strict-package`, `--scan-depth`).
+- `vexrs explain <Service/Method>`: simulate policy decisions offline without starting a server.
+- `vexrs doctor`: inspect `protoc`, `buf`, Rust, and Node/pnpm tooling.
+- `vexrs new app|service` & `vexrs gen`: scaffold projects/services and compile descriptors or TypeScript bindings.
