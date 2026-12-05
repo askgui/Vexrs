@@ -1,4 +1,4 @@
-//! Suíte de segurança e conformidade C-001..C-010 (spec §13.3, §13.6).
+//! Security and protocol conformance suite (`C-001`..`C-010`).
 
 use std::collections::HashMap;
 use std::convert::Infallible;
@@ -286,7 +286,7 @@ async fn conforms_to_all_protocol_scenarios_and_security_guarantees() {
         .await
         .assert_code(Code::PermissionDenied);
 
-    // C-004 + §7.5: tenant B não vê nota de tenant A -> NotFound sem vazar detalhes internos
+    // C-004: tenant B cannot see tenant A's note -> NotFound without leaking internal details
     let r_other = app
         .call("app.api.notes.v1.NotesService/ListNotes")
         .header("authorization", "Bearer usr_b")
@@ -360,7 +360,7 @@ async fn conforms_to_all_protocol_scenarios_and_security_guarantees() {
         .await
         .assert_code(Code::PermissionDenied);
 
-    // §13.3: revogação imediata após invalidate_user no RoleCache
+    // Immediate revocation after invalidate_user on RoleCache
     app.call("app.api.notes.v1.NotesService/ListNotes")
         .header("authorization", "Bearer usr_a")
         .header(headers::CONTEXT, "org_a/ten_a")
@@ -385,7 +385,7 @@ async fn conforms_to_all_protocol_scenarios_and_security_guarantees() {
     app.security_events()
         .assert_no_secrets(&["key_secret_999", "Bearer"]);
 
-    // §13.3: atores diferentes no MESMO tenant não compartilham cache de idempotência.
+    // Different actors in the same tenant do not share idempotency cache entries.
     let before_actor_calls = router.create_calls.load(Ordering::SeqCst);
     let r_other_actor = app
         .call("app.api.notes.v1.NotesService/CreateNote")

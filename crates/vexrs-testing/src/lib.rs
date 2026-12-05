@@ -1,11 +1,11 @@
 //! # vexrs-testing
 //!
-//! Harness de testes de segurança sobre o pipeline real do `vexrs-server` (spec §13).
+//! Security test harness running requests through the real `vexrs-server` pipeline.
 //!
-//! - [`TestApp`]: executa requisições reais pelo `VexrsGateLayer` e `StripSourceDetailsLayer`.
-//! - [`TestApp::sweep_policy`]: varredura automática de todos os métodos (§13.1).
-//! - [`SecurityEventsView`]: inspeção dos eventos de decisão (§7.12).
-//! - [`TestResponse`]: asserções (`assert_code`, `assert_replayed`, `assert_rate_limited`).
+//! - [`TestApp`]: executes live requests through `VexrsGateLayer` and `StripSourceDetailsLayer`.
+//! - [`TestApp::sweep_policy`]: automated policy sweep across all registered methods.
+//! - [`SecurityEventsView`]: decision event inspection and secret-leak checks.
+//! - [`TestResponse`]: assertions (`assert_code`, `assert_replayed`, `assert_rate_limited`).
 
 use std::convert::Infallible;
 use std::future::Ready;
@@ -28,7 +28,7 @@ use vexrs_server::{
     VexrsGateService,
 };
 
-/// Papéis de organização, do menor ao maior. Base do caso "papel insuficiente" (§13.1).
+/// Organization roles from lowest to highest, used for insufficient-role sweep checks.
 pub fn org_roles() -> [Role; 2] {
     [Role::Member, Role::Admin]
 }
@@ -431,7 +431,7 @@ where
         &self.events
     }
 
-    /// Simula uma decisão offline contra a tabela de política (spec §14.2, ADR-023).
+    /// Simulates an offline policy decision against the loaded policy table.
     pub fn explain(&self, req: &ExplainRequest) -> ExplainResult {
         explain(self.vexrs.model(), req)
     }
@@ -443,7 +443,7 @@ where
         }
     }
 
-    /// Executa um bloco de teste de isolamento entre dois tenants (spec §13.2).
+    /// Runs a cross-tenant isolation check between two tenant fixtures.
     pub async fn assert_isolated<'a, F, Fut>(
         &'a self,
         t1: TenantFixture,
@@ -491,7 +491,7 @@ where
         }
     }
 
-    /// Executa a varredura automática da spec §13.1 em todos os métodos registrados.
+    /// Runs the automated policy sweep across all registered methods.
     pub async fn sweep_policy(&self) {
         for m in self.methods() {
             if m.policy.auth == Auth::Required {
@@ -537,7 +537,7 @@ where
     }
 }
 
-/// Fixture fluente de organização + tenant para testes de isolamento (spec §13.5).
+/// Fluent organization + tenant fixture for cross-tenant isolation tests.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TenantFixture {
     pub org: String,
@@ -816,7 +816,7 @@ mod tests {
             .await
             .assert_code(Code::Unauthenticated);
 
-        // §13.2 / §13.5: helper assert_isolated + TenantFixture
+        // Cross-tenant isolation helper + TenantFixture
         let t1 = app.tenant("acme", "prod");
         let t2 = app.tenant("globex", "prod");
         app.assert_isolated(t1, t2, |app, acme, globex| async move {
