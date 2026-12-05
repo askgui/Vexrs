@@ -71,8 +71,8 @@ jobs:
       - name: Verify npm package tarballs
         run: |
           mkdir -p /tmp/vexrs-pack
-          pnpm --filter @vexrs/client pack --pack-destination /tmp/vexrs-pack
-          pnpm --filter @vexrs/react pack --pack-destination /tmp/vexrs-pack
+          pnpm --dir packages/client pack --pack-destination /tmp/vexrs-pack
+          pnpm --dir packages/react pack --pack-destination /tmp/vexrs-pack
           ls -lh /tmp/vexrs-pack
 
   packaging:
