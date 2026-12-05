@@ -10,6 +10,7 @@ use vexrs_policy::{RateKey, RateLimit};
 
 use crate::auth::{BoxFuture, HeaderView};
 use crate::idempotency::actor_key;
+use crate::store_bounds::{evict_to_fit, DEFAULT_MAX_ENTRIES};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RateLimitDecision {
@@ -27,12 +28,63 @@ pub trait RateLimiter: Send + Sync {
 
 struct Window {
     started_at: Instant,
+    expires_at: Instant,
     count: u32,
+    seq: u64,
 }
 
-#[derive(Default)]
+struct RateLimiterMap {
+    map: HashMap<String, Window>,
+    next_seq: u64,
+}
+
+impl Default for RateLimiterMap {
+    fn default() -> Self {
+        Self {
+            map: HashMap::new(),
+            next_seq: 0,
+        }
+    }
+}
+
+impl RateLimiterMap {
+    fn next_seq(&mut self) -> u64 {
+        self.next_seq = self.next_seq.wrapping_add(1);
+        self.next_seq
+    }
+}
+
 pub struct InMemoryRateLimiter {
-    windows: Mutex<HashMap<String, Window>>,
+    max_entries: usize,
+    windows: Mutex<RateLimiterMap>,
+}
+
+impl Default for InMemoryRateLimiter {
+    fn default() -> Self {
+        Self {
+            max_entries: DEFAULT_MAX_ENTRIES,
+            windows: Mutex::new(RateLimiterMap::default()),
+        }
+    }
+}
+
+impl InMemoryRateLimiter {
+    pub fn with_max_entries(mut self, max_entries: usize) -> Self {
+        self.max_entries = max_entries.max(1);
+        self
+    }
+
+    pub fn len(&self) -> usize {
+        self.windows
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .map
+            .len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.len() == 0
+    }
 }
 
 impl RateLimiter for InMemoryRateLimiter {
@@ -44,16 +96,30 @@ impl RateLimiter for InMemoryRateLimiter {
         Box::pin(async move {
             let window_len = Duration::from_secs(u64::from(limit.per_seconds.max(1)));
             let now = Instant::now();
-            let mut map = self.windows.lock().unwrap_or_else(|e| e.into_inner());
+            let mut state = self.windows.lock().unwrap_or_else(|e| e.into_inner());
+            let seq = state.next_seq();
 
-            let entry = map.entry(bucket_key.to_string()).or_insert(Window {
+            if !state.map.contains_key(bucket_key) {
+                evict_to_fit(
+                    &mut state.map,
+                    self.max_entries,
+                    |w| w.expires_at > now,
+                    |w| (0, w.seq),
+                );
+            }
+
+            let entry = state.map.entry(bucket_key.to_string()).or_insert(Window {
                 started_at: now,
+                expires_at: now + window_len,
                 count: 0,
+                seq,
             });
+            entry.seq = seq;
 
             let elapsed = now.saturating_duration_since(entry.started_at);
             if elapsed >= window_len {
                 entry.started_at = now;
+                entry.expires_at = now + window_len;
                 entry.count = 1;
                 return RateLimitDecision::Allowed;
             }
@@ -174,11 +240,21 @@ mod tests {
                 RateLimitDecision::Allowed
             );
         }
-        let len = limiter
-            .windows
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .len();
-        assert!(len <= 10_000, "expected bounded windows, got {len}");
+        assert!(
+            limiter.len() <= DEFAULT_MAX_ENTRIES,
+            "expected bounded windows, got {}",
+            limiter.len()
+        );
+
+        let small = InMemoryRateLimiter::default().with_max_entries(2);
+        for i in 0..3u32 {
+            assert_eq!(
+                small
+                    .check_and_record(&format!("m::ip:10.0.0.{i}"), &limit)
+                    .await,
+                RateLimitDecision::Allowed
+            );
+        }
+        assert_eq!(small.len(), 2);
     }
 }

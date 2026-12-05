@@ -8,6 +8,7 @@ use bytes::Bytes;
 use vexrs_core::{Actor, AuthorizedState};
 
 use crate::auth::BoxFuture;
+use crate::store_bounds::{evict_to_fit, DEFAULT_MAX_ENTRIES};
 
 pub const MIN_KEY_LEN: usize = 8;
 pub const MAX_KEY_LEN: usize = 64;
@@ -95,7 +96,7 @@ pub trait IdempotencyStore: Send + Sync {
     fn release<'a>(&'a self, key: &'a IdempotencyKey) -> BoxFuture<'a, ()>;
 }
 
-enum Entry {
+enum EntryState {
     InFlight,
     Completed {
         response: CachedResponse,
@@ -103,17 +104,56 @@ enum Entry {
     },
 }
 
+struct Entry {
+    state: EntryState,
+    seq: u64,
+}
+
+struct IdempotencyMap {
+    map: HashMap<IdempotencyKey, Entry>,
+    next_seq: u64,
+}
+
+impl IdempotencyMap {
+    fn next_seq(&mut self) -> u64 {
+        self.next_seq = self.next_seq.wrapping_add(1);
+        self.next_seq
+    }
+}
+
 pub struct InMemoryIdempotencyStore {
     ttl: Duration,
-    entries: Mutex<HashMap<IdempotencyKey, Entry>>,
+    max_entries: usize,
+    entries: Mutex<IdempotencyMap>,
 }
 
 impl InMemoryIdempotencyStore {
     pub fn new(ttl: Duration) -> Self {
         Self {
             ttl,
-            entries: Mutex::new(HashMap::new()),
+            max_entries: DEFAULT_MAX_ENTRIES,
+            entries: Mutex::new(IdempotencyMap {
+                map: HashMap::new(),
+                next_seq: 0,
+            }),
         }
+    }
+
+    pub fn with_max_entries(mut self, max_entries: usize) -> Self {
+        self.max_entries = max_entries.max(1);
+        self
+    }
+
+    pub fn len(&self) -> usize {
+        self.entries
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .map
+            .len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.len() == 0
     }
 }
 
@@ -127,18 +167,44 @@ impl IdempotencyStore for InMemoryIdempotencyStore {
     fn acquire<'a>(&'a self, key: &'a IdempotencyKey) -> BoxFuture<'a, IdempotencyLookup> {
         Box::pin(async move {
             let now = Instant::now();
-            let mut map = self.entries.lock().unwrap_or_else(|e| e.into_inner());
-            if let Some(entry) = map.get(key) {
-                match entry {
-                    Entry::InFlight => return IdempotencyLookup::InFlight,
-                    Entry::Completed {
+            let mut state = self.entries.lock().unwrap_or_else(|e| e.into_inner());
+            let next_seq = state.next_seq();
+            if let Some(entry) = state.map.get_mut(key) {
+                match &entry.state {
+                    EntryState::InFlight => return IdempotencyLookup::InFlight,
+                    EntryState::Completed {
                         response,
                         expires_at,
-                    } if *expires_at > now => return IdempotencyLookup::Hit(response.clone()),
-                    Entry::Completed { .. } => {}
+                    } if *expires_at > now => {
+                        let resp = response.clone();
+                        entry.seq = next_seq;
+                        return IdempotencyLookup::Hit(resp);
+                    }
+                    EntryState::Completed { .. } => {
+                        state.map.remove(key);
+                    }
                 }
             }
-            map.insert(key.clone(), Entry::InFlight);
+            evict_to_fit(
+                &mut state.map,
+                self.max_entries,
+                |e| match &e.state {
+                    EntryState::InFlight => true,
+                    EntryState::Completed { expires_at, .. } => *expires_at > now,
+                },
+                |e| match &e.state {
+                    // Evict completed entries before active in-flight entries.
+                    EntryState::Completed { .. } => (0, e.seq),
+                    EntryState::InFlight => (1, e.seq),
+                },
+            );
+            state.map.insert(
+                key.clone(),
+                Entry {
+                    state: EntryState::InFlight,
+                    seq: next_seq,
+                },
+            );
             IdempotencyLookup::Acquired
         })
     }
@@ -149,12 +215,31 @@ impl IdempotencyStore for InMemoryIdempotencyStore {
         response: CachedResponse,
     ) -> BoxFuture<'a, ()> {
         Box::pin(async move {
-            let mut map = self.entries.lock().unwrap_or_else(|e| e.into_inner());
-            map.insert(
+            let now = Instant::now();
+            let mut state = self.entries.lock().unwrap_or_else(|e| e.into_inner());
+            let next_seq = state.next_seq();
+            if !state.map.contains_key(key) {
+                evict_to_fit(
+                    &mut state.map,
+                    self.max_entries,
+                    |e| match &e.state {
+                        EntryState::InFlight => true,
+                        EntryState::Completed { expires_at, .. } => *expires_at > now,
+                    },
+                    |e| match &e.state {
+                        EntryState::Completed { .. } => (0, e.seq),
+                        EntryState::InFlight => (1, e.seq),
+                    },
+                );
+            }
+            state.map.insert(
                 key.clone(),
-                Entry::Completed {
-                    response,
-                    expires_at: Instant::now() + self.ttl,
+                Entry {
+                    state: EntryState::Completed {
+                        response,
+                        expires_at: now + self.ttl,
+                    },
+                    seq: next_seq,
                 },
             );
         })
@@ -162,9 +247,12 @@ impl IdempotencyStore for InMemoryIdempotencyStore {
 
     fn release<'a>(&'a self, key: &'a IdempotencyKey) -> BoxFuture<'a, ()> {
         Box::pin(async move {
-            let mut map = self.entries.lock().unwrap_or_else(|e| e.into_inner());
-            if matches!(map.get(key), Some(Entry::InFlight)) {
-                map.remove(key);
+            let mut state = self.entries.lock().unwrap_or_else(|e| e.into_inner());
+            if matches!(
+                state.map.get(key).map(|e| &e.state),
+                Some(EntryState::InFlight)
+            ) {
+                state.map.remove(key);
             }
         })
     }
@@ -258,7 +346,18 @@ mod tests {
             assert_eq!(store.acquire(&key).await, IdempotencyLookup::Acquired);
             store.complete(&key, resp.clone()).await;
         }
-        let len = store.entries.lock().unwrap_or_else(|e| e.into_inner()).len();
-        assert!(len <= 10_000, "expected bounded entries, got {len}");
+        assert!(
+            store.len() <= DEFAULT_MAX_ENTRIES,
+            "expected bounded entries, got {}",
+            store.len()
+        );
+
+        let small = InMemoryIdempotencyStore::default().with_max_entries(2);
+        for i in 0..3u32 {
+            let key = IdempotencyKey::from_state("m", &format!("small_{i:08}"), None);
+            assert_eq!(small.acquire(&key).await, IdempotencyLookup::Acquired);
+            small.complete(&key, resp.clone()).await;
+        }
+        assert_eq!(small.len(), 2);
     }
 }

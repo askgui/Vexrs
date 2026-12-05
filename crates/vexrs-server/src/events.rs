@@ -10,6 +10,8 @@ use std::time::{Duration, Instant};
 use vexrs_core::{Actor, AuthorizedState};
 use vexrs_policy::{MinRole, Scope, Surface};
 
+use crate::store_bounds::{evict_to_fit, DEFAULT_MAX_ENTRIES};
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Decision {
     Allow,
@@ -139,6 +141,19 @@ struct DenyBurstKey {
 struct BurstBucket {
     window_start: Instant,
     emitted: usize,
+    seq: u64,
+}
+
+struct BurstMap {
+    map: HashMap<DenyBurstKey, BurstBucket>,
+    next_seq: u64,
+}
+
+impl BurstMap {
+    fn next_seq(&mut self) -> u64 {
+        self.next_seq = self.next_seq.wrapping_add(1);
+        self.next_seq
+    }
 }
 
 /// Wrapper that samples identical `Deny` bursts to avoid log flooding under attack.
@@ -146,7 +161,8 @@ pub struct SamplingSecurityEventSink {
     inner: Arc<dyn SecurityEventSink>,
     burst_limit: usize,
     window: Duration,
-    buckets: Mutex<HashMap<DenyBurstKey, BurstBucket>>,
+    max_buckets: usize,
+    buckets: Mutex<BurstMap>,
 }
 
 impl SamplingSecurityEventSink {
@@ -155,7 +171,11 @@ impl SamplingSecurityEventSink {
             inner,
             burst_limit: burst_limit.max(1),
             window,
-            buckets: Mutex::new(HashMap::new()),
+            max_buckets: DEFAULT_MAX_ENTRIES,
+            buckets: Mutex::new(BurstMap {
+                map: HashMap::new(),
+                next_seq: 0,
+            }),
         }
     }
 
@@ -168,11 +188,22 @@ impl SamplingSecurityEventSink {
             reason_code: event.reason_code,
             actor_id: event.actor_id.clone(),
         };
-        let mut guard = self.buckets.lock().unwrap_or_else(|e| e.into_inner());
-        let entry = guard.entry(key).or_insert_with(|| BurstBucket {
+        let mut state = self.buckets.lock().unwrap_or_else(|e| e.into_inner());
+        let seq = state.next_seq();
+        if !state.map.contains_key(&key) {
+            evict_to_fit(
+                &mut state.map,
+                self.max_buckets,
+                |b| now.duration_since(b.window_start) < self.window,
+                |b| (0, b.seq),
+            );
+        }
+        let entry = state.map.entry(key).or_insert_with(|| BurstBucket {
             window_start: now,
             emitted: 0,
+            seq,
         });
+        entry.seq = seq;
         if now.duration_since(entry.window_start) >= self.window {
             entry.window_start = now;
             entry.emitted = 0;

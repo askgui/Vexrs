@@ -11,6 +11,7 @@ use vexrs_core::AuthorizedState;
 
 use crate::auth::{AuthError, BoxFuture, ContextResolver, CredentialKind, Principal};
 use crate::context::RequestedContext;
+use crate::store_bounds::{evict_to_fit, DEFAULT_MAX_ENTRIES};
 
 pub const DEFAULT_ROLE_CACHE_TTL: Duration = Duration::from_secs(60);
 
@@ -48,19 +49,63 @@ pub trait RoleCache: Send + Sync {
 struct CachedEntry {
     state: AuthorizedState,
     expires_at: Instant,
+    seq: u64,
 }
 
-#[derive(Default)]
+struct RoleCacheMap {
+    map: HashMap<RoleCacheKey, CachedEntry>,
+    next_seq: u64,
+}
+
+impl Default for RoleCacheMap {
+    fn default() -> Self {
+        Self {
+            map: HashMap::new(),
+            next_seq: 0,
+        }
+    }
+}
+
+impl RoleCacheMap {
+    fn next_seq(&mut self) -> u64 {
+        self.next_seq = self.next_seq.wrapping_add(1);
+        self.next_seq
+    }
+}
+
 pub struct InMemoryRoleCache {
-    entries: Mutex<HashMap<RoleCacheKey, CachedEntry>>,
+    max_entries: usize,
+    entries: Mutex<RoleCacheMap>,
+}
+
+impl Default for InMemoryRoleCache {
+    fn default() -> Self {
+        Self {
+            max_entries: DEFAULT_MAX_ENTRIES,
+            entries: Mutex::new(RoleCacheMap::default()),
+        }
+    }
 }
 
 impl InMemoryRoleCache {
-    fn lock_entries(&self) -> std::sync::MutexGuard<'_, HashMap<RoleCacheKey, CachedEntry>> {
+    pub fn with_max_entries(mut self, max_entries: usize) -> Self {
+        self.max_entries = max_entries.max(1);
+        self
+    }
+
+    pub fn len(&self) -> usize {
+        self.lock_entries().map.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.len() == 0
+    }
+
+    fn lock_entries(&self) -> std::sync::MutexGuard<'_, RoleCacheMap> {
         self.entries.lock().unwrap_or_else(|e| {
             // Clear potentially half-updated cache entries when recovering from a panic.
             let mut guard = e.into_inner();
-            guard.clear();
+            guard.map.clear();
             guard
         })
     }
@@ -69,41 +114,57 @@ impl InMemoryRoleCache {
 impl RoleCache for InMemoryRoleCache {
     fn get(&self, key: &RoleCacheKey) -> Option<AuthorizedState> {
         let now = Instant::now();
-        let mut map = self.lock_entries();
-        match map.get(key) {
-            Some(entry) if entry.expires_at > now => Some(entry.state.clone()),
+        let mut state = self.lock_entries();
+        let seq = state.next_seq();
+        match state.map.get_mut(key) {
+            Some(entry) if entry.expires_at > now => {
+                let res = entry.state.clone();
+                entry.seq = seq;
+                Some(res)
+            }
             Some(_) => {
-                map.remove(key);
+                state.map.remove(key);
                 None
             }
             None => None,
         }
     }
 
-    fn put(&self, key: RoleCacheKey, state: AuthorizedState, ttl: Duration) {
+    fn put(&self, key: RoleCacheKey, state_val: AuthorizedState, ttl: Duration) {
         if ttl.is_zero() {
             return;
         }
-        let mut map = self.lock_entries();
-        map.insert(
+        let now = Instant::now();
+        let mut state = self.lock_entries();
+        let seq = state.next_seq();
+        if !state.map.contains_key(&key) {
+            evict_to_fit(
+                &mut state.map,
+                self.max_entries,
+                |e| e.expires_at > now,
+                |e| (0, e.seq),
+            );
+        }
+        state.map.insert(
             key,
             CachedEntry {
-                state,
-                expires_at: Instant::now() + ttl,
+                state: state_val,
+                expires_at: now + ttl,
+                seq,
             },
         );
     }
 
     fn invalidate_user(&self, user_id: &str) {
-        let mut map = self.lock_entries();
-        map.retain(|k, v| {
+        let mut state = self.lock_entries();
+        state.map.retain(|k, v| {
             k.subject != user_id && v.state.actor_user().ok().map(|u| u.as_str()) != Some(user_id)
         });
     }
 
     fn invalidate_org(&self, org_id: &str) {
-        let mut map = self.lock_entries();
-        map.retain(|k, _| k.organization != org_id);
+        let mut state = self.lock_entries();
+        state.map.retain(|k, _| k.organization != org_id);
     }
 }
 
@@ -313,7 +374,22 @@ mod tests {
             };
             cache.put(key, state.clone(), Duration::from_secs(60));
         }
-        let len = cache.entries.lock().unwrap_or_else(|e| e.into_inner()).len();
-        assert!(len <= 10_000, "expected bounded cache entries, got {len}");
+        assert!(
+            cache.len() <= DEFAULT_MAX_ENTRIES,
+            "expected bounded cache entries, got {}",
+            cache.len()
+        );
+
+        let small = InMemoryRoleCache::default().with_max_entries(2);
+        for i in 0..3u32 {
+            let key = RoleCacheKey {
+                kind: "bearer",
+                subject: format!("small_{i}"),
+                organization: "org_1".into(),
+                tenant: None,
+            };
+            small.put(key, state.clone(), Duration::from_secs(60));
+        }
+        assert_eq!(small.len(), 2);
     }
 }

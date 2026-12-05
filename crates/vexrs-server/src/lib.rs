@@ -23,6 +23,7 @@ pub mod idempotency;
 pub mod rate_limit;
 pub mod request;
 pub mod role_cache;
+mod store_bounds;
 pub mod telemetry;
 
 #[cfg(test)]
