@@ -1,0 +1,91 @@
+# Vexrs Architecture
+
+> **Rust + TypeScript framework for the front-end / back-end RPC boundary.** Single `.proto` contract, access policy declared next to each method, server-resolved identity, and compile/boot checks that refuse to start when the policy is incomplete.
+
+**Stage:** Pre-`v1.0` (`v0.x`, `publish = false`). The core Rust crates, TypeScript packages, CLI, and offline conformance suite are implemented and tested offline. Real Postgres (`sqlx`), audited RustCrypto primitives for `JobContext`, MSRV measurement, and live browser testing with `buf` are tracked on the [Roadmap](../roadmap.md).
+
+## Documentation Map
+
+- [Core Concepts & Design Principles](concepts.md) — Contract, Surface, Scope, Actor, `AuthorizedState`, three security pillars, and related work.
+- [Contract, Policy & Boot Verification](policy-reference.md) — `.proto` option definitions, resolution rules, `target` exceptions, and invariants I1–I13.
+- [Rust Server](server.md) — Builder, authenticators, `RequestExt`, thin handlers, `VexrsError`, typed IDs, idempotency, rate limit, telemetry, outbox, persistence isolation, decision events, and `JobContext`.
+- [TypeScript Client, Interop & CLI](client.md) — `@vexrs/client`, `@vexrs/react`, gRPC-Web transport, `buf` codegen, CLI commands, and AI agent skills.
+- [Wire Protocol, Security Model & Testing](security-model.md) — Threats & mitigations, guarantees/limits, `TestApp`, `sweep_policy`, conformance suite (`C-001`..`C-010`), benchmarks, and FAQ.
+- [Normative Specs](../spec/wire-protocol.md) — [`wire-protocol.md`](../spec/wire-protocol.md), [`jobcontext.md`](../spec/jobcontext.md), [`rls.md`](../spec/rls.md).
+- [Architectural Decision Records](../adr/README.md) — ADRs `001`–`029`.
+
+## Layer Stack
+
+```text
+┌──────────────────────────────────────────────────────────────────────┐
+│ CLIENT    React + @vexrs/client + @vexrs/react                       │
+│   transport (Connect / gRPC-Web) · interceptors · typed hooks        │
+└────────────────────────────┬─────────────────────────────────────────┘
+                             │  .proto contract (+ policy)
+                             │  Authorization | x-api-key | x-vexrs-token
+                             │  x-vexrs-context: <org>/<tenant>
+┌────────────────────────────▼─────────────────────────────────────────┐
+│ GATE      vexrs-server (tower layer pipeline)                        │
+│   CORS → gRPC-Web → metrics → AUTH → POLICY → rate limit             │
+│   → idempotency → error logger → tracing                             │
+│   Output: AuthorizedState                                            │
+└────────────────────────────┬─────────────────────────────────────────┘
+│ SERVICE   thin handler (app code)                                    │
+│   RequestExt: tenant() · tenant_scope() · organization() · actor()   │
+└────────────────────────────┬─────────────────────────────────────────┘
+│ DOMAIN / STORE   rules, transactions, outbox (app code)              │
+└────────────────────────────┬─────────────────────────────────────────┘
+│ DATABASE                                                             │
+└──────────────────────────────────────────────────────────────────────┘
+```
+
+Vexrs owns the client transport/hooks, the gate pipeline, and the `RequestExt` boundary. The application owns handlers, domain logic, and the database.
+
+## Request Lifecycle
+
+Example: a JWT-authenticated user calls `NotesService/DeleteNote`.
+
+| # | Stage | What happens | Failure |
+|---|---|---|---|
+| 1 | **Client** | `useMutation` fires; interceptor attaches `Authorization` and `x-vexrs-context` | — |
+| 2 | **CORS / gRPC-Web** | Adapts browser protocol and enforces allowed origins | `403` / CORS error |
+| 3 | **Metrics** | Starts per-method count and latency tracking | — |
+| 4 | **Authentication** | Selects authenticator by present header and validates credential | `Unauthenticated` |
+| 5 | **Context** | Resolves `<org>/<tenant>`, checks membership, loads role | `PermissionDenied` |
+| 6 | **Policy** | Checks method table: existence, credential type, role, scope compatibility | `PermissionDenied` |
+| 7 | **Rate limit** | Applies declared limit (by IP, actor, or tenant) | `ResourceExhausted` |
+| 8 | **Idempotency** | If `idempotency-key` is present, replays cached result or rejects in-flight duplicate | cached / `Aborted` |
+| 9 | **Handler** | Extracts scope/actor from `AuthorizedState`; validates input; calls domain | domain error |
+| 10 | **Domain** | Transaction mutates data and optionally records outbox event | domain error |
+| 11 | **Error** | `VexrsError` maps `#[code]` to `Status`; internal details are logged and stripped | clean `Status` |
+| 12 | **Client** | Receives typed response or handles `Unauthenticated` in `errorInterceptor` | — |
+
+## Crates and Packages
+
+| Package | Responsibility |
+|---|---|
+| `vexrs-core` | `AuthorizedState`, `Actor`, `Role`, `TenantScope`, `SecretString`, `typed_id!`, wire header constants, common types |
+| `vexrs-policy` | Policy model, raw `FileDescriptorSet` decoder, invariants I1–I9 & I11–I13, `scan_depth`, report, offline `explain` |
+| `vexrs-errors` + `vexrs-errors-derive` | `Code`, `#[derive(VexrsError)]` (`#[code]`, `#[public]`), internal detail stripping |
+| `vexrs-build` | `build.rs` helper: compiles `.proto` via `protoc` preserving options (`50100..=50102`) and runs static invariants |
+| `vexrs-server` | `Vexrs::builder()`, `RequestExt`, authenticators, `RoleCache`, `IdempotencyStore`, `RateLimiter`, telemetry, `SecurityEventSink` |
+| `vexrs-testing` | `TestApp`, `TenantFixture`, `sweep_policy`, `assert_isolated`, `SecurityEventsView`, `TestApp::explain` |
+| `vexrs-outbox` | Opt-in transactional outbox, credential blocking, `OutboxWorker`, and experimental signed `JobContext` |
+| `vexrs-store` | Opt-in `TenantScope` persistence helpers, `InMemoryScopedTable`, `PostgresRls` (`SET LOCAL` + DDL helpers) |
+| `vexrs` (`cli`) | `check`, `report`, `explain`, `doctor`, `new app\|service`, `gen` |
+| `@vexrs/client` | gRPC-Web transport, `contextInterceptor`, `errorInterceptor`, `retryInterceptor`, `idempotencyInterceptor`, `redactingLogger` |
+| `@vexrs/react` | `VexrsProvider`, `useQuery` (mandatory input when fields exist), `useMutation` |
+
+## Glossary
+
+| Term | Definition |
+|---|---|
+| **Contract** | `.proto` files defining services, messages, and access policy |
+| **Descriptor set** | Compiled binary representation of `.proto` files including custom options |
+| **Surface** | Service grouping sharing caller kind and authentication (`API`, `PORTAL`, `ADMIN`, `INTERNAL`) |
+| **Scope** | Data slice operated on (`TENANT`, `ORGANIZATION`, `USER`, `RESOURCE`, `NONE`) |
+| **Actor** | Authenticated caller identity (`User`, `ApiKey`, `ResourceHolder`, `Service`) |
+| **AuthorizedState** | Server-verified authentication and context output attached to each request |
+| **Invariant** | Automatically verified policy rule enforced at build/boot/test time |
+| **Decision event** | Structured security audit event (`allow`/`deny`) with internal `reason_code` and no secrets |
+| **Conformance suite** | Declarative protocol scenarios (`C-001`..`C-010`) executed against the pipeline |
