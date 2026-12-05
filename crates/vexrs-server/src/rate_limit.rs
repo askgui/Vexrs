@@ -44,7 +44,7 @@ impl RateLimiter for InMemoryRateLimiter {
         Box::pin(async move {
             let window_len = Duration::from_secs(u64::from(limit.per_seconds.max(1)));
             let now = Instant::now();
-            let mut map = self.windows.lock().unwrap();
+            let mut map = self.windows.lock().unwrap_or_else(|e| e.into_inner());
 
             let entry = map.entry(bucket_key.to_string()).or_insert(Window {
                 started_at: now,

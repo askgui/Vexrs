@@ -168,7 +168,7 @@ impl SamplingSecurityEventSink {
             reason_code: event.reason_code,
             actor_id: event.actor_id.clone(),
         };
-        let mut guard = self.buckets.lock().unwrap();
+        let mut guard = self.buckets.lock().unwrap_or_else(|e| e.into_inner());
         let entry = guard.entry(key).or_insert_with(|| BurstBucket {
             window_start: now,
             emitted: 0,

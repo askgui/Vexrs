@@ -55,10 +55,21 @@ pub struct InMemoryRoleCache {
     entries: Mutex<HashMap<RoleCacheKey, CachedEntry>>,
 }
 
+impl InMemoryRoleCache {
+    fn lock_entries(&self) -> std::sync::MutexGuard<'_, HashMap<RoleCacheKey, CachedEntry>> {
+        self.entries.lock().unwrap_or_else(|e| {
+            // Clear potentially half-updated cache entries when recovering from a panic.
+            let mut guard = e.into_inner();
+            guard.clear();
+            guard
+        })
+    }
+}
+
 impl RoleCache for InMemoryRoleCache {
     fn get(&self, key: &RoleCacheKey) -> Option<AuthorizedState> {
         let now = Instant::now();
-        let mut map = self.entries.lock().unwrap();
+        let mut map = self.lock_entries();
         match map.get(key) {
             Some(entry) if entry.expires_at > now => Some(entry.state.clone()),
             Some(_) => {
@@ -73,7 +84,7 @@ impl RoleCache for InMemoryRoleCache {
         if ttl.is_zero() {
             return;
         }
-        let mut map = self.entries.lock().unwrap();
+        let mut map = self.lock_entries();
         map.insert(
             key,
             CachedEntry {
@@ -84,14 +95,14 @@ impl RoleCache for InMemoryRoleCache {
     }
 
     fn invalidate_user(&self, user_id: &str) {
-        let mut map = self.entries.lock().unwrap();
+        let mut map = self.lock_entries();
         map.retain(|k, v| {
             k.subject != user_id && v.state.actor_user().ok().map(|u| u.as_str()) != Some(user_id)
         });
     }
 
     fn invalidate_org(&self, org_id: &str) {
-        let mut map = self.entries.lock().unwrap();
+        let mut map = self.lock_entries();
         map.retain(|k, _| k.organization != org_id);
     }
 }

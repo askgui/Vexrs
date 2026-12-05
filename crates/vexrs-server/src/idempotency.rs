@@ -127,7 +127,7 @@ impl IdempotencyStore for InMemoryIdempotencyStore {
     fn acquire<'a>(&'a self, key: &'a IdempotencyKey) -> BoxFuture<'a, IdempotencyLookup> {
         Box::pin(async move {
             let now = Instant::now();
-            let mut map = self.entries.lock().unwrap();
+            let mut map = self.entries.lock().unwrap_or_else(|e| e.into_inner());
             if let Some(entry) = map.get(key) {
                 match entry {
                     Entry::InFlight => return IdempotencyLookup::InFlight,
@@ -149,7 +149,7 @@ impl IdempotencyStore for InMemoryIdempotencyStore {
         response: CachedResponse,
     ) -> BoxFuture<'a, ()> {
         Box::pin(async move {
-            let mut map = self.entries.lock().unwrap();
+            let mut map = self.entries.lock().unwrap_or_else(|e| e.into_inner());
             map.insert(
                 key.clone(),
                 Entry::Completed {
@@ -162,7 +162,7 @@ impl IdempotencyStore for InMemoryIdempotencyStore {
 
     fn release<'a>(&'a self, key: &'a IdempotencyKey) -> BoxFuture<'a, ()> {
         Box::pin(async move {
-            let mut map = self.entries.lock().unwrap();
+            let mut map = self.entries.lock().unwrap_or_else(|e| e.into_inner());
             if matches!(map.get(key), Some(Entry::InFlight)) {
                 map.remove(key);
             }

@@ -60,13 +60,16 @@ impl InMemoryMetrics {
     }
 
     pub fn snapshot(&self) -> HashMap<MetricKey, MethodMetricSnapshot> {
-        self.entries.lock().unwrap().clone()
+        self.entries
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone()
     }
 
     pub fn count(&self, method: &str, grpc_code: &str) -> u64 {
         self.entries
             .lock()
-            .unwrap()
+            .unwrap_or_else(|e| e.into_inner())
             .get(&MetricKey {
                 method: method.to_string(),
                 grpc_code: grpc_code.to_string(),
@@ -76,13 +79,18 @@ impl InMemoryMetrics {
     }
 
     pub fn total_count(&self) -> u64 {
-        self.entries.lock().unwrap().values().map(|s| s.count).sum()
+        self.entries
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .values()
+            .map(|s| s.count)
+            .sum()
     }
 }
 
 impl MetricsRecorder for InMemoryMetrics {
     fn record_rpc(&self, method: &str, grpc_code: &str, latency: Duration) {
-        let mut guard = self.entries.lock().unwrap();
+        let mut guard = self.entries.lock().unwrap_or_else(|e| e.into_inner());
         let entry = guard
             .entry(MetricKey {
                 method: method.to_string(),
