@@ -43,7 +43,7 @@ jobs:
       - run: cargo test --doc --workspace --locked
       - uses: lycheeverse/lychee-action@v2
         with:
-          args: --no-progress --offline "README.md" "README.en.md" "CONVENTIONS.md" "CONTRIBUTING.md" "SECURITY.md" "CHANGELOG.md" "docs/**/*.md"
+          args: --no-progress --offline "README.md" "README.pt-BR.md" "CONVENTIONS.md" "CONTRIBUTING.md" "CODE_OF_CONDUCT.md" "GOVERNANCE.md" "SECURITY.md" "CHANGELOG.md" "docs/**/*.md" "skills/**/*.md"
 
   deny:
     runs-on: ubuntu-latest

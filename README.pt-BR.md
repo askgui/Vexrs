@@ -1,0 +1,38 @@
+# Vexrs
+
+> **Framework Rust + TypeScript para a fronteira RPC entre front-end e back-end.** Contrato único (`.proto`), política de acesso declarada ao lado de cada método, identidade resolvida no servidor e verificação em build/boot que **recusa iniciar** quando a política está incompleta.
+
+> **Status:** Pré-`v1.0` (`v0.x`, `publish = false`). O núcleo Rust, pacotes TypeScript, CLI e suíte de conformidade offline estão implementados; os portões externos (RustCrypto no `JobContext`, medição de MSRV, Postgres real e teste e2e em navegador) estão em [`docs/roadmap.md`](docs/roadmap.md).
+> **Licença:** `MIT OR Apache-2.0` + DCO 1.1 (`Signed-off-by`; veja [`CONTRIBUTING.md`](CONTRIBUTING.md)).
+
+[English version](README.md) · [Quickstart (< 15 min)](docs/QUICKSTART.md) · [Arquitetura](docs/architecture/README.md) · [Especificações](docs/spec/wire-protocol.md) · [ADRs](docs/adr/README.md) · [Roadmap](docs/roadmap.md) · [Convenções](CONVENTIONS.md) · [Segurança](SECURITY.md) · [Changelog](CHANGELOG.md)
+
+## Pré-requisitos (`protoc >= 3.15`)
+
+- **Linux (Debian/Ubuntu):** `sudo apt-get install -y protobuf-compiler`
+- **macOS (Homebrew):** `brew install protobuf`
+- **Windows (winget):** `winget install Google.Protobuf` (ou defina `PROTOC=C:\caminho\para\protoc.exe`)
+
+Veja o passo a passo completo em [`docs/QUICKSTART.md`](docs/QUICKSTART.md).
+
+## Verificação local
+
+```bash
+cargo fmt --all -- --check
+cargo clippy --workspace --all-targets --locked -- -D warnings
+cargo test --workspace --locked --offline
+cargo run -q -p vexrs-cli --locked -- check --report
+pnpm install --frozen-lockfile && pnpm -r typecheck && pnpm -r test && pnpm -r build
+buf lint   # quando `buf` estiver no PATH
+```
+
+## Estrutura do workspace
+
+- `crates/vexrs-core`, `vexrs-policy`, `vexrs-errors` (+ `-derive`), `vexrs-build`: tipos do contrato, decoder de política, invariantes I1–I13 e erros tipados sem vazamento.
+- `crates/vexrs-server`, `vexrs-testing`: pipeline do gate (`Vexrs::builder()`, `RequestExt`, autenticadores, `RoleCache`, idempotência, rate limit, `SecurityEventSink`) e `TestApp` (`sweep_policy`, `assert_isolated`).
+- `crates/vexrs-outbox`, `vexrs-store`: outbox transacional opt-in (+ `JobContext` experimental) e helpers `TenantScope` / Postgres RLS.
+- `cli/` (`vexrs`): `check`, `report`, `explain`, `doctor`, `new app|service`, `gen`.
+- `packages/{client,react}`: `@vexrs/client` (gRPC-Web e interceptors) e `@vexrs/react` (`VexrsProvider`, `useQuery`, `useMutation`).
+- `examples/notes/server`, `skills/`, `tests/{conformance,security}/`: servidor de prova, skills para agentes e suíte de conformidade (`C-001`..`C-010`).
+
+Consulte o [`CHANGELOG.md`](CHANGELOG.md) para o histórico do que já existe e [`docs/roadmap.md`](docs/roadmap.md) para as pendências pré-`v1.0`.
