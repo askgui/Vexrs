@@ -1,5 +1,7 @@
 # vexrs-outbox
 
-Opt-in transactional outbox and experimental `JobContext` propagation for [Vexrs](https://github.com/askgui/Vexrs).
+Opt-in transactional outbox and signed `JobContext` propagation for [Vexrs](https://github.com/askgui/Vexrs).
 
-> **Security notice:** `JobContext` (`src/job.rs`) currently uses a pure-Rust SHA-256/HMAC implementation pending replacement with audited RustCrypto crates (`sha2`, `hmac`, `zeroize`). **Do not use `JobContext` in production until that migration is complete.**
+- `OutboxStore` / `InMemoryOutboxStore` with atomic `commit_with` and credential payload rejection (`ensure_no_credentials`).
+- `OutboxWorker` with retry/backoff and dead-letter handling.
+- `JobContext` v2 signed with RustCrypto (`hmac`, `sha2`, `zeroize`), 128-bit `job_id` replay protection (`ReplayGuard`), key rotation (`JobKeyRing`), and actor revocation (`RevocationChecker`).

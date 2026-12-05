@@ -1,6 +1,6 @@
 [package]
 name = "vexrs-outbox"
-description = "Opt-in transactional outbox and experimental signed JobContext propagation for Vexrs"
+description = "Opt-in transactional outbox and HMAC-SHA256 signed JobContext propagation for Vexrs"
 documentation = "https://docs.rs/vexrs-outbox"
 readme = "README.md"
 version.workspace = true
@@ -19,9 +19,12 @@ workspace = true
 
 [dependencies]
 getrandom = "0.4"
+hmac = "0.12"
+sha2 = "0.10"
 thiserror = "2"
 vexrs-core.workspace = true
 vexrs-errors.workspace = true
+zeroize = "1.8"
 
 [dev-dependencies]
 tokio = { version = "1", features = ["macros", "rt"] }

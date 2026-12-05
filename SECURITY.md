@@ -4,7 +4,6 @@
 
 This repository is in **pre-release (`v0.x`, `publish = false`)**.
 
-- **Do not use `JobContext` (`crates/vexrs-outbox/src/job.rs`) in production** until the custom SHA-256/HMAC primitives are replaced with audited RustCrypto crates (`sha2`, `hmac`, `zeroize`).
 - **Do not use `examples/notes/server` in production:** its demo authenticators (`DemoBearerAuth`, `DemoApiKeyAuth`) accept static demonstration tokens.
 
 ## Reporting a Vulnerability

@@ -1,6 +1,6 @@
 # Especificação e Modelo de Ameaça do `JobContext` (v2)
 
-> **Status:** implementado em `crates/vexrs-outbox/src/job.rs` (`v2`, `ReplayGuard`, limites de envelope/TTL/clock skew, revogação por ator). A troca da implementação própria de SHA-256/HMAC por RustCrypto (`sha2`/`hmac`/`zeroize`, H1.2) segue pendente de `crates.io`; portanto o `JobContext` permanece marcado como **experimental** até H1.2 fechar.
+> **Status:** implementado em `crates/vexrs-outbox/src/job.rs` (`v2`, `ReplayGuard`, limites de envelope/TTL/clock skew, revogação por ator) usando primitivas RustCrypto (`sha2`, `hmac`, `zeroize`) para assinatura HMAC-SHA256, verificação em tempo constante e zeragem de chaves.
 
 Veja também [ADR-024](../adr/024-contexto-seguranca-jobs.md) e [ADR-025](../adr/025-protecao-replay-jobcontext.md).
 
