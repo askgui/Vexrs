@@ -3,7 +3,7 @@
 //! Compila `.proto` via `protoc` preservando os bytes brutos do `FileDescriptorSet`,
 //! lê as extensões `(vexrs.policy.v1.service/method/field)` diretamente dos bytes
 //! (sem passar por `prost_types`, que descarta extensões desconhecidas) e valida
-//! todas as invariantes estáticas com [`vexrs_policy::validate`].
+//! todas as invariantes estáticas com [`vexrs_policy::validate()`].
 //!
 //! API alvo em `build.rs`:
 //! ```ignore
@@ -16,7 +16,7 @@
 //! }
 //! ```
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::fmt;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -56,6 +56,15 @@ pub enum BuildCheckError {
         method: String,
         type_name: String,
     },
+    /// Serviço declarado em arquivo `.proto` sem diretiva `package` (ADR-026).
+    MissingPackage {
+        service: String,
+    },
+    /// Arquivo `.proto` com sintaxe não suportada (ex.: `proto2`, ADR-026).
+    UnsupportedSyntax {
+        file: String,
+        syntax: String,
+    },
     Violations(Vec<Violation>),
 }
 
@@ -82,6 +91,16 @@ impl fmt::Display for BuildCheckError {
                 f,
                 "tipo de requisição `{}` do método `{}` não encontrado no descriptor (compile com --include_imports)",
                 type_name, method
+            ),
+            BuildCheckError::MissingPackage { service } => write!(
+                f,
+                "serviço `{}` sem diretiva `package` (ADR-026 exige pacote versionado `<app>.<superfície>.<feature>.vN`)",
+                service
+            ),
+            BuildCheckError::UnsupportedSyntax { file, syntax } => write!(
+                f,
+                "arquivo `{}` usa sintaxe `{}` não suportada; use `syntax = \"proto3\"` (ADR-026)",
+                file, syntax
             ),
             BuildCheckError::Violations(vs) => write!(f, "{}", format_violations(vs)),
         }
@@ -304,10 +323,26 @@ pub fn policy_model_from_descriptor_bytes(bytes: &[u8]) -> Result<PolicyModel, B
         }
     }
 
-    let mut message_fields: HashMap<String, Vec<FieldInfo>> = HashMap::new();
+    let mut raw_messages: HashMap<String, Vec<RawField>> = HashMap::new();
     for file in &files {
+        if file.package != "google.protobuf" && file.syntax != "proto3" {
+            let reported = if file.syntax.is_empty() {
+                "proto2".to_string()
+            } else {
+                file.syntax.clone()
+            };
+            return Err(BuildCheckError::UnsupportedSyntax {
+                file: file.name.clone(),
+                syntax: reported,
+            });
+        }
+        if !file.services.is_empty() && file.package.trim().is_empty() {
+            return Err(BuildCheckError::MissingPackage {
+                service: file.services[0].name.clone(),
+            });
+        }
         for (full_name, fields) in &file.messages {
-            message_fields.insert(full_name.clone(), fields.clone());
+            raw_messages.insert(full_name.clone(), fields.clone());
         }
     }
 
@@ -330,16 +365,21 @@ pub fn policy_model_from_descriptor_bytes(bytes: &[u8]) -> Result<PolicyModel, B
                 } else {
                     format!("{}.{}/{}", file.package, svc.name, m.name)
                 };
-                let request_fields = message_fields.get(lookup_key).cloned().ok_or_else(|| {
+                let raw_req_fields = raw_messages.get(lookup_key).ok_or_else(|| {
                     BuildCheckError::UnresolvedRequestType {
                         method: full_method,
                         type_name: m.input_type.clone(),
                     }
                 })?;
+                let mut visited = HashSet::new();
+                visited.insert(lookup_key.to_string());
+                let request_fields = resolve_fields(raw_req_fields, &raw_messages, &mut visited, 1);
                 methods.push(MethodInfo {
                     name: m.name,
                     policy: m.policy,
                     request_fields,
+                    client_streaming: m.client_streaming,
+                    server_streaming: m.server_streaming,
                 });
             }
             services.push(ServiceInfo {
@@ -358,10 +398,56 @@ pub fn policy_model_from_descriptor_bytes(bytes: &[u8]) -> Result<PolicyModel, B
     Ok(PolicyModel { services })
 }
 
+fn resolve_fields(
+    raw_fields: &[RawField],
+    raw_messages: &HashMap<String, Vec<RawField>>,
+    visited: &mut HashSet<String>,
+    depth: usize,
+) -> Vec<FieldInfo> {
+    raw_fields
+        .iter()
+        .map(|f| {
+            let nested_fields =
+                if f.is_message && depth < MAX_MESSAGE_NESTING_DEPTH && !f.type_name.is_empty() {
+                    let key = f.type_name.trim_start_matches('.');
+                    if visited.insert(key.to_string()) {
+                        let sub = raw_messages
+                            .get(key)
+                            .map(|sub_fields| {
+                                resolve_fields(sub_fields, raw_messages, visited, depth + 1)
+                            })
+                            .unwrap_or_default();
+                        visited.remove(key);
+                        sub
+                    } else {
+                        Vec::new()
+                    }
+                } else {
+                    Vec::new()
+                };
+            FieldInfo {
+                name: f.name.clone(),
+                policy: f.policy.clone(),
+                nested_fields,
+            }
+        })
+        .collect()
+}
+
 struct RawFile {
+    name: String,
     package: String,
-    messages: Vec<(String, Vec<FieldInfo>)>,
+    syntax: String,
+    messages: Vec<(String, Vec<RawField>)>,
     services: Vec<RawService>,
+}
+
+#[derive(Clone)]
+struct RawField {
+    name: String,
+    policy: Option<FieldPolicy>,
+    is_message: bool,
+    type_name: String,
 }
 
 struct RawService {
@@ -374,6 +460,8 @@ struct RawMethod {
     name: String,
     input_type: String,
     policy: Option<MethodPolicy>,
+    client_streaming: bool,
+    server_streaming: bool,
 }
 
 fn read_len_delimited<'a>(buf: &mut &'a [u8]) -> Result<&'a [u8], BuildCheckError> {
@@ -396,18 +484,22 @@ fn read_string(buf: &mut &[u8]) -> Result<String, BuildCheckError> {
 }
 
 fn decode_file_descriptor(mut buf: &[u8]) -> Result<RawFile, BuildCheckError> {
+    let mut file_name = String::new();
     let mut package = String::new();
+    let mut syntax = String::new();
     let mut raw_messages = Vec::new();
     let mut services = Vec::new();
 
     while buf.has_remaining() {
         let (tag, wire) = decode_key(&mut buf)?;
         match (tag, wire) {
+            (1, WireType::LengthDelimited) => file_name = read_string(&mut buf)?,
             (2, WireType::LengthDelimited) => package = read_string(&mut buf)?,
             (4, WireType::LengthDelimited) => raw_messages.push(read_len_delimited(&mut buf)?),
             (6, WireType::LengthDelimited) => {
                 services.push(decode_service(read_len_delimited(&mut buf)?)?);
             }
+            (12, WireType::LengthDelimited) => syntax = read_string(&mut buf)?,
             _ => skip(wire, tag, &mut buf)?,
         }
     }
@@ -418,7 +510,9 @@ fn decode_file_descriptor(mut buf: &[u8]) -> Result<RawFile, BuildCheckError> {
     }
 
     Ok(RawFile {
+        name: file_name,
         package,
+        syntax,
         messages,
         services,
     })
@@ -428,7 +522,7 @@ fn decode_message(
     mut buf: &[u8],
     prefix: &str,
     depth: usize,
-    out: &mut Vec<(String, Vec<FieldInfo>)>,
+    out: &mut Vec<(String, Vec<RawField>)>,
 ) -> Result<(), BuildCheckError> {
     if depth > MAX_MESSAGE_NESTING_DEPTH {
         return Err(BuildCheckError::Decode(format!(
@@ -464,14 +558,19 @@ fn decode_message(
     Ok(())
 }
 
-fn decode_field(mut buf: &[u8]) -> Result<FieldInfo, BuildCheckError> {
+fn decode_field(mut buf: &[u8]) -> Result<RawField, BuildCheckError> {
+    const TYPE_MESSAGE: u64 = 11;
     let mut name = String::new();
     let mut policy = None;
+    let mut is_message = false;
+    let mut type_name = String::new();
 
     while buf.has_remaining() {
         let (tag, wire) = decode_key(&mut buf)?;
         match (tag, wire) {
             (1, WireType::LengthDelimited) => name = read_string(&mut buf)?,
+            (5, WireType::Varint) => is_message = decode_varint(&mut buf)? == TYPE_MESSAGE,
+            (6, WireType::LengthDelimited) => type_name = read_string(&mut buf)?,
             (8, WireType::LengthDelimited) => {
                 policy = decode_field_options(read_len_delimited(&mut buf)?)?;
             }
@@ -479,7 +578,12 @@ fn decode_field(mut buf: &[u8]) -> Result<FieldInfo, BuildCheckError> {
         }
     }
 
-    Ok(FieldInfo { name, policy })
+    Ok(RawField {
+        name,
+        policy,
+        is_message,
+        type_name,
+    })
 }
 
 fn decode_field_options(mut buf: &[u8]) -> Result<Option<FieldPolicy>, BuildCheckError> {
@@ -569,6 +673,8 @@ fn decode_method(mut buf: &[u8]) -> Result<RawMethod, BuildCheckError> {
     let mut name = String::new();
     let mut input_type = String::new();
     let mut policy = None;
+    let mut client_streaming = false;
+    let mut server_streaming = false;
 
     while buf.has_remaining() {
         let (tag, wire) = decode_key(&mut buf)?;
@@ -578,6 +684,8 @@ fn decode_method(mut buf: &[u8]) -> Result<RawMethod, BuildCheckError> {
             (4, WireType::LengthDelimited) => {
                 policy = decode_method_options(read_len_delimited(&mut buf)?)?;
             }
+            (5, WireType::Varint) => client_streaming = decode_varint(&mut buf)? != 0,
+            (6, WireType::Varint) => server_streaming = decode_varint(&mut buf)? != 0,
             _ => skip(wire, tag, &mut buf)?,
         }
     }
@@ -586,6 +694,8 @@ fn decode_method(mut buf: &[u8]) -> Result<RawMethod, BuildCheckError> {
         name,
         input_type,
         policy,
+        client_streaming,
+        server_streaming,
     })
 }
 
@@ -897,10 +1007,11 @@ message FilterResponse {}
         encode_ld(1, b"GhostService", &mut service);
         encode_ld(2, &method, &mut service);
 
-        // FileDescriptorProto { package = "app.api.ghost.v1", service = [service] }
+        // FileDescriptorProto { package = "app.api.ghost.v1", service = [service], syntax = "proto3" }
         let mut file = Vec::new();
         encode_ld(2, b"app.api.ghost.v1", &mut file);
         encode_ld(6, &service, &mut file);
+        encode_ld(12, b"proto3", &mut file);
 
         // FileDescriptorSet { file = [file] }
         let mut fds = Vec::new();

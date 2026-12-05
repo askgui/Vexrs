@@ -94,23 +94,38 @@ fn load_model(args: &[String]) -> Result<PolicyModel, String> {
     vexrs_build::load_policy_model(&refs).map_err(|e| e.to_string())
 }
 
-fn parse_validate_options(args: &[String]) -> ValidateOptions {
+fn parse_validate_options(args: &[String]) -> Result<ValidateOptions, String> {
     let mut opts = ValidateOptions::default();
     if args.iter().any(|a| a == "--strict-package") {
         opts.check_package_surface = true;
     }
-    opts
+    let mut i = 0;
+    while i < args.len() {
+        if args[i] == "--scan-depth" {
+            i += 1;
+            let raw = args.get(i).ok_or("falta número após --scan-depth")?;
+            let depth: usize = raw
+                .parse()
+                .map_err(|_| format!("valor inválido para --scan-depth: `{}`", raw))?;
+            if depth == 0 {
+                return Err("--scan-depth deve ser >= 1".to_string());
+            }
+            opts.scan_depth = depth;
+        }
+        i += 1;
+    }
+    Ok(opts)
 }
 
 fn validate_check_args(args: &[String]) -> Result<(bool, ReportFormat, ValidateOptions), String> {
     let want_report = args.iter().any(|a| a == "--report");
     let format = parse_format_arg(args)?;
-    let opts = parse_validate_options(args);
+    let opts = parse_validate_options(args)?;
     let mut i = 0;
     while i < args.len() {
         match args[i].as_str() {
             "--demo" | "--demo-ok" | "--report" | "--strict-package" => {}
-            "--proto" | "--format" => {
+            "--proto" | "--format" | "--scan-depth" => {
                 i += 1;
             }
             other => return Err(format!("flag desconhecida `{}`", other)),
@@ -167,7 +182,13 @@ fn cmd_report(args: &[String]) -> ExitCode {
             return ExitCode::from(2);
         }
     };
-    let opts = parse_validate_options(args);
+    let opts = match parse_validate_options(args) {
+        Ok(o) => o,
+        Err(msg) => {
+            eprintln!("vexrs report: {}", msg);
+            return ExitCode::from(2);
+        }
+    };
     let model = match load_model(args) {
         Ok(m) => m,
         Err(msg) => {

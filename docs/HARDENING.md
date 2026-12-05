@@ -186,13 +186,13 @@ fn keyring_debug_never_prints_key_material() {
 - **Pronto quando:** o teste acima passa; `grep -rn "derive(.*Debug.*)" crates/vexrs-outbox/src/job.rs` não mostra `Debug` em tipo que guarde bytes de chave sem redação.
 
 #### H1.4: proteção contra replay (M, offline)
-- [ ] **ADR-025:** escolher entre (a) `job_id` aleatório de 128 bits dentro do contexto assinado + `ReplayGuard` no worker;
+- [x] **ADR-025:** escolher entre (a) `job_id` aleatório de 128 bits dentro do contexto assinado + `ReplayGuard` no worker;
       (b) delegar ao `id` da linha de outbox (um job só é processado uma vez porque a linha é consumida);
-      (c) aceitar replay dentro do TTL e documentar. Recomendação: **(a) ou (b)**; (c) só com justificativa escrita.
-- [ ] Se (a): `JobContext::new` ganha `job_id` (aleatório; `getrandom` já está no `Cargo.lock`), entra na canonicalização,
+      (c) aceitar replay dentro do TTL e documentar. *(Decisão: alternativa (a) registrada no ADR-025.)*
+- [x] Se (a): `JobContext::new` ganha `job_id` (aleatório; `getrandom` já está no `Cargo.lock`), entra na canonicalização,
       e o envelope passa a `v2` com 14 campos (manter leitura de `v1` rejeitando, não aceitando sem `job_id`).
-- [ ] `trait ReplayGuard { fn first_seen(&self, job_id: &str, expires_at: u64) -> bool; }` com implementação em memória
-      (testes) e ponto de extensão para Redis/Postgres.
+- [x] `trait ReplayGuard { fn first_seen(&self, job_id: &str, expires_at: u64) -> bool; }` com implementação em memória
+      (`InMemoryReplayGuard`) e ponto de extensão para Redis/Postgres.
 - **Pronto quando:** teste "mesmo envelope verificado duas vezes ⇒ segunda falha com `JobError::Replayed`".
 
 #### H1.5: limites e relógio (S, offline)
@@ -209,10 +209,10 @@ fn keyring_debug_never_prints_key_material() {
 - **Pronto quando:** teste com API key revogada rejeitada.
 
 #### H1.7: documentação do modelo de ameaça (S)
-- [ ] `docs/spec/jobcontext.md`: o que o `JobContext` garante (integridade, expiração, escopo, finalidade), o que **não**
+- [x] `docs/spec/jobcontext.md`: o que o `JobContext` garante (integridade, expiração, escopo, finalidade), o que **não**
       garante (confidencialidade: o conteúdo é só hex, não cifrado; replay sem H1.4; revogação instantânea), formato do envelope
       e política de rotação de chaves (como rodar `rotate` e quando chamar `retire_key`).
-- [ ] Remover o aviso de H1.0 **somente quando H1.1 a H1.6 estiverem concluídas**.
+- [ ] Remover o aviso de H1.0 **somente quando H1.1 a H1.6 estiverem concluídas** *(aguarda troca para RustCrypto em H1.2)*.
 
 ### 2.4 Critério de pronto da frente H1
 Todos os itens H1.0 a H1.7 marcados, e `cargo test -p vexrs-outbox` + `cargo clippy -p vexrs-outbox -- -D warnings` verdes.
@@ -299,10 +299,10 @@ Criar `crates/vexrs-build/tests/fixtures/*.proto` e `crates/vexrs-build/tests/ma
 
 #### H2.4: dependência do `protoc` (S a M)
 - [x] `resolve_protoc()` + verificação de versão: rodar `protoc --version`, extrair a versão e exigir o mínimo
-      documentado (`>= 3.15` para `proto3 optional`; registrar decisão no ADR).
+      documentado (`>= 3.15` para `proto3 optional`; decisão registrada no ADR-027).
 - [x] Mensagem de erro com instruções: instalar via gerenciador do sistema, ou definir `PROTOC`.
-- [ ] (`crates.io`) Avaliar o crate `protoc-bin-vendored` como fallback para não exigir instalação; registrar prós e contras no ADR.
-- [ ] `docs/` e `README.md`: pré-requisitos por sistema operacional (Linux, macOS, Windows).
+- [x] Avaliar `protoc-bin-vendored` como fallback: decisão registrada no **ADR-027** (manter `protoc >= 3.15` instalado, sem embutir binários).
+- [x] `docs/` e `README.md`: pré-requisitos por sistema operacional (Linux, macOS, Windows).
 - **Pronto quando:** teste do erro "protoc ausente" (com `PROTOC=/caminho/inexistente`) e do "protoc antigo demais" (com um script falso).
 
 #### H2.5: segundo caminho com `prost-reflect` e comparação (M a L, `crates.io`)
@@ -552,33 +552,31 @@ H4.1 e H4.2 offline concluídos; H4.3 a H4.5 concluídos com o navegador rodando
 - [ ] Registrar numa tabela `crate → MSRV` em `docs/msrv.md`.
 
 #### H5.2: decidir a política (S)
-- [ ] **ADR-029:** MSRV fixo ("N versões atrás da estável" **ou** "o que as dependências exigem"), e quando pode subir
-      (somente em versão menor, com nota no changelog).
+- [x] **ADR-029:** MSRV pelo mínimo medido das dependências com `--locked`, subindo apenas em versão menor com nota no `CHANGELOG.md`.
 - [ ] Ajustar `rust-version` do `Cargo.toml` para o valor **medido**. (O `cargo` impede compilar com toolchain mais antigo
       que `rust-version`, então o valor errado é um erro de usabilidade, não só de documentação.)
-- [ ] Documentar no `README.md` e no `CONTRIBUTING.md`.
+- [ ] Documentar no `README.md` e no `CONTRIBUTING.md` após medição (H5.1).
 
 #### H5.3: job de MSRV no CI (S)
 Ver §8.1. O job usa **a versão medida**, com `--locked`.
 
 #### H5.4: matriz de sistemas operacionais e canais (S a M)
-- [ ] Matriz `ubuntu-latest`, `macos-latest`, `windows-latest` para `cargo test --workspace --locked`.
-      (Quem desenvolveu o scaffold trabalhou no Windows; vale proteger caminhos e finais de linha.)
-- [ ] `stable` obrigatório; `beta` com `continue-on-error: true` para avisar cedo.
-- [ ] `.gitattributes` com `* text=auto eol=lf` para evitar `rustfmt --check` falhar por CRLF.
-- [ ] Corrigir testes que dependam de separador de caminho ou de `protoc` no `PATH` (usar `PROTOC`).
+- [x] Matriz `ubuntu-latest`, `macos-latest`, `windows-latest` para `cargo test --workspace --locked` (no `.github/workflows/ci.yml`).
+- [x] `stable` obrigatório; `beta` com `continue-on-error: true` para avisar cedo.
+- [x] `.gitattributes` com `* text=auto eol=lf` para evitar `rustfmt --check` falhar por CRLF.
+- [x] Corrigir testes que dependam de separador de caminho ou de `protoc` no `PATH` (usar `PROTOC`).
 
 #### H5.5: higiene de dependências (S a M, `crates.io`)
-- [ ] `cargo-deny` com `deny.toml`: `advisories` (vulnerabilidades), `licenses` (permitir `MIT`, `Apache-2.0`, `BSD-*`, `ISC`, `Unicode-*`;
+- [x] `cargo-deny` com `deny.toml`: `advisories` (vulnerabilidades), `licenses` (permitir `MIT`, `Apache-2.0`, `BSD-*`, `ISC`, `Unicode-*`;
       recusar o resto até decidir), `bans` (duplicatas problemáticas), `sources` (só `crates.io`).
-- [ ] `cargo audit` ou o próprio `cargo deny check advisories` no CI.
-- [ ] Dependabot (ou Renovate) para Cargo, npm e GitHub Actions.
-- [ ] `--locked` em todos os comandos do CI e `pnpm install --frozen-lockfile` (este já existe).
+- [x] `cargo audit` ou o próprio `cargo deny` no `.github/workflows/ci.yml`.
+- [x] Dependabot (`.github/dependabot.yml`) para Cargo, npm e GitHub Actions.
+- [x] `--locked` em todos os comandos do CI e `pnpm install --frozen-lockfile`.
 
 #### H5.6: qualidade de documentação (S)
-- [ ] `RUSTDOCFLAGS="-D warnings" cargo doc --workspace --no-deps` no CI.
-- [ ] `cargo test --doc --workspace` (já há `compile_fail`; garantir que rodam).
-- [ ] Verificador de links Markdown (por exemplo `lychee`) para `README`, `docs/` e ADRs.
+- [x] `RUSTDOCFLAGS="-D warnings" cargo doc --workspace --no-deps --locked` no CI.
+- [x] `cargo test --doc --workspace --locked` no CI.
+- [x] Verificador de links Markdown (`lycheeverse/lychee-action`) no CI para `README*` e `docs/`.
 
 ### 6.3 Critério de pronto da frente H5
 MSRV medido, documentado e testado em CI; matriz de SO verde; `cargo deny` no CI.
@@ -600,9 +598,9 @@ Encontrados na leitura. Cada um aponta para a tarefa que o resolve.
 
 ### H6 (opcional, S): reduzir o custo de adoção
 O avaliador externo apontou custo de adoção como risco. Antes de qualquer divulgação:
-- [ ] `docs/QUICKSTART.md` de **uma página**: pré-requisitos, `vexrs new app`, preencher a política, `vexrs check`, subir, chamar.
-      Meta: um desenvolvedor novo chega ao primeiro serviço rodando em **menos de 15 minutos** (meça com uma pessoa de fora).
-- [ ] Garantir que o `README.md` aponte para o Quickstart **antes** do Whitepaper.
+- [x] `docs/QUICKSTART.md` de **uma página**: pré-requisitos, `vexrs new app`, preencher a política, `vexrs check`, subir, chamar.
+      *(Falta apenas cronometrar o fluxo com alguém de fora do time.)*
+- [x] Garantir que o `README.md` aponte para o Quickstart **antes** do Whitepaper.
 - [ ] Gerar tabelas de status (`O que existe`) a partir de uma única fonte, ou aceitar que só o `README.md` é normativo para status
       e o resto aponta para ele.
 
@@ -750,35 +748,35 @@ Não publicar nada em `crates.io` ou `npm` antes de:
 | E1 / H2.1 falha aberta em I7 | | ☑ | | `UnresolvedRequestType` + teste fechado |
 | H1.1 vetores e propriedades | | ☑ | | FIPS 180-4, RFC 4231 (1..7), bit-flip, canonicalização, rotação |
 | H1.3 `SecretBytes` / sem `Debug` | | ☑ | | `Debug` redigido + `Drop` zera (falta `zeroize` em H1.2) |
-| H2.2 matriz de fixtures | | 🚧 | | 14 fixtures `.proto` + `matrix.rs` verdes; falta ADR-026 |
+| H2.2 matriz de fixtures | | ☑ | | 15 fixtures `.proto` + `matrix.rs` verdes + ADR-026 (I13, `scan_depth`, rejeitar sem `package` e `proto2`) |
 | H2.3 entrada hostil / fuzz | | ☑ | | Prefixos/mutações + P4 `u64` + P5 limite 32 (fuzz nightly opcional) |
-| H5.1 medir MSRV | | ☐ | | |
+| H5.1 medir MSRV | | ☐ | | Aguarda toolchain `1.75.0` e `crates.io` (`docs/msrv.md` criado) |
 | H1.2 troca para RustCrypto | | ☐ | | precisa de `crates.io` |
-| H1.4 replay | | ☐ | | ADR-025 |
+| H1.4 replay | | ☑ | | ADR-025 + envelope `v2` (14 campos) + `job_id` 128-bit + `ReplayGuard` |
 | H1.5 limites e relógio | | ☑ | | `MAX_ENVELOPE_LEN`, `max_ttl`, `clock_skew`, chave >= 32 bytes |
 | H1.6 revogação geral | | ☑ | | `is_actor_revoked` para `User`/`ApiKey`/`ResourceHolder` |
-| H1.7 doc de ameaça | | ☐ | | |
-| H2.4 `protoc` (versão/erro) | | 🚧 | | `check_protoc_version` (`>= 3.15`) + testes; falta doc SO / vendored |
-| H2.5 `prost-reflect` diferencial | | ☐ | | opcional |
-| H3.1 ADR driver | | ☐ | | ADR-028 |
+| H1.7 doc de ameaça | | 🚧 | | `docs/spec/jobcontext.md` criado; aviso H1.0 permanece até H1.2 |
+| H2.4 `protoc` (versão/erro) | | ☑ | | `check_protoc_version` (`>= 3.15`), ADR-027 e pré-requisitos por SO no `README`/`QUICKSTART` |
+| H2.5 `prost-reflect` diferencial | | ☐ | | opcional (`crates.io`) |
+| H3.1 ADR driver | | ☑ | | ADR-028 (`vexrs-store-postgres` com `sqlx`) |
 | H3.2 Postgres dev/CI | | ☐ | | |
 | H3.3 adaptador `set_config` | | ☐ | | |
 | H3.4 esquema e política | | ☐ | | |
 | H3.5 papel seguro + `verify_role_is_safe` | | ☐ | | |
 | H3.6 suíte adversarial | | ☐ | | |
 | H3.7 exemplo sobre Postgres | | ☐ | | |
-| H3.8 doc RLS | | ☐ | | |
+| H3.8 doc RLS | | ☑ | | `docs/spec/rls.md` criado |
 | H4.1 TCP real | | ☑ | | HTTP/2 gRPC + HTTP/1.1 gRPC-Web + OPTIONS + negativos por fio |
 | H4.2 CORS por allowlist | | ☑ | | `VEXRS_ALLOWED_ORIGINS` (padrão vazio = negar por padrão) |
 | H4.3 app web | | ☐ | | requer `buf` |
 | H4.4 Playwright | | ☐ | | |
 | H4.5 CI e2e | | ☐ | | |
-| H5.2 política de MSRV | | ☐ | | ADR-029 |
-| H5.3 job MSRV | | ☐ | | |
-| H5.4 matriz de SO | | ☐ | | |
-| H5.5 `cargo-deny`/Dependabot | | ☐ | | |
-| H5.6 `cargo doc` e links | | ☐ | | |
-| H6 Quickstart | | ☐ | | opcional |
+| H5.2 política de MSRV | | 🚧 | | ADR-029 aceito; `rust-version` aguarda medição H5.1 |
+| H5.3 job MSRV | | ☐ | | aguarda H5.1 |
+| H5.4 matriz de SO | | ☑ | | `.gitattributes` + matriz `ubuntu`/`macos`/`windows` + `beta` no `ci.yml` |
+| H5.5 `cargo-deny`/Dependabot | | ☑ | | `deny.toml` + `.github/dependabot.yml` + `--locked` no `ci.yml` |
+| H5.6 `cargo doc` e links | | ☑ | | `cargo doc -D warnings`, `--doc` e `lychee` no `ci.yml` |
+| H6 Quickstart | | 🚧 | | `docs/QUICKSTART.md` criado e linkado no `README`; falta medição externa |
 
 ---
 

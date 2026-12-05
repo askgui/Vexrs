@@ -39,23 +39,25 @@ fn valid_notes_methods() -> Vec<MethodInfo> {
         MethodInfo {
             name: "ListNotes".to_string(),
             policy: Some(list),
-            request_fields: vec![],
+            ..MethodInfo::default()
         },
         MethodInfo {
             name: "CreateNote".to_string(),
             policy: Some(create),
             request_fields: vec![FieldInfo {
                 name: "data".to_string(),
-                policy: None,
+                ..FieldInfo::default()
             }],
+            ..MethodInfo::default()
         },
         MethodInfo {
             name: "DeleteNote".to_string(),
             policy: Some(delete),
             request_fields: vec![FieldInfo {
                 name: "note_id".to_string(),
-                policy: None,
+                ..FieldInfo::default()
             }],
+            ..MethodInfo::default()
         },
     ]
 }
@@ -81,7 +83,7 @@ fn status_service() -> ServiceInfo {
                 read_only: true,
                 ..MethodPolicy::default()
             }),
-            request_fields: vec![],
+            ..MethodInfo::default()
         }],
     }
 }
@@ -99,7 +101,7 @@ pub fn broken_model() -> PolicyModel {
     methods.push(MethodInfo {
         name: "ArchiveNote".to_string(),
         policy: None,
-        request_fields: vec![],
+        ..MethodInfo::default()
     });
     methods.push(MethodInfo {
         name: "RestoreNote".to_string(),
@@ -110,8 +112,9 @@ pub fn broken_model() -> PolicyModel {
         }),
         request_fields: vec![FieldInfo {
             name: "tenant_id".to_string(),
-            policy: None,
+            ..FieldInfo::default()
         }],
+        ..MethodInfo::default()
     });
     PolicyModel {
         services: vec![notes_service(methods), status_service()],

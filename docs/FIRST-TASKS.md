@@ -7,7 +7,7 @@ Roteiro original da construção do Vexrs atualizado com o que **já foi conclu�
 ```bash
 cargo fmt --all -- --check
 cargo clippy --workspace --all-targets --offline -- -D warnings
-cargo test --workspace --offline                # 115 testes + 6 doctests passando
+cargo test --workspace --locked --offline      # todos os testes Rust + doctests passando
 cargo run -q -p vexrs-cli -- check --demo-ok    # exit 0
 cargo run -q -p vexrs-cli -- check --demo       # exit 1, lista as violações
 cargo run -q -p vexrs-cli -- report --demo      # matriz de política
@@ -18,7 +18,7 @@ pnpm -r typecheck && pnpm -r test && pnpm -r build
 - [ ] `buf lint` nos contratos `.proto` *(aguarda binário `buf` instalado no `PATH`; já validado sintaticamente via `protoc`)*.
 
 ## Dia 1: convenções e ADRs — ✅ Concluído
-- [x] `CONVENTIONS.md` revisado e ADRs principais decididos e documentados em [`docs/adr/`](adr/README.md) (`001`, `002`, `004`–`011`, `014`–`024`).
+- [x] `CONVENTIONS.md` revisado e ADRs decididos e documentados em [`docs/adr/`](adr/README.md) (`001`–`029`).
 
 ## Dia 2: `vexrs-core` + `RequestExt` — ✅ Concluído
 - [x] `tonic` integrado em `vexrs-server` com `VexrsGateLayer` e `RequestExt` para `tonic::Request<T>` (`authorized_state()`, `tenant()`, `tenant_scope()`, `organization()`, `actor()`, `actor_user()`, `role()`, `resource()`, `require_role()`).
@@ -45,7 +45,7 @@ Em `crates/vexrs-build` (no workspace):
 
 ## Dia 5: cliente TypeScript e browser — 🚧 Parcial
 - [x] `@vexrs/client` e `@vexrs/react` implementados e testados offline (`16` testes Vitest + `typecheck` + `build`).
-- [x] `examples/notes/server` com `tonic-web` (HTTP/1.1 + gRPC-Web) e testes de CORS.
+- [x] `examples/notes/server` com `tonic-web` (HTTP/1.1 + gRPC-Web), CORS configurável (`VEXRS_ALLOWED_ORIGINS`) e testes L1 por TCP real.
 - [ ] Instalar `buf` no `PATH`, rodar `buf lint` + `buf generate --path examples/notes/proto`, criar `examples/notes/web` (Vite + React) e validar chamada real de navegador (ADR-014).
 
 ## Dia 6: exemplo ponta a ponta com Postgres — 🚧 Parcial

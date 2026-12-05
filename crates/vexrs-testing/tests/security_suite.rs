@@ -210,6 +210,7 @@ fn full_model() -> PolicyModel {
                 read_only: false,
             }),
             request_fields: vec![],
+            ..MethodInfo::default()
         }],
     });
     model

@@ -368,7 +368,10 @@ fn build_replayed_response(cached: CachedResponse) -> Response<tonic::body::Body
         data: Some(cached.body),
         trailers,
     });
-    builder.body(body).unwrap()
+    builder.body(body).unwrap_or_else(|_| {
+        Status::internal("erro interno ao reconstruir resposta idempotente")
+            .into_http::<tonic::body::Body>()
+    })
 }
 
 fn parse_grpc_path(path: &str) -> Option<(&str, &str)> {
@@ -986,6 +989,7 @@ mod tests {
                     read_only: false,
                 }),
                 request_fields: vec![],
+                ..MethodInfo::default()
             }],
         });
         model

@@ -1078,6 +1078,7 @@ dependencies = [
 name = "vexrs-outbox"
 version = "0.0.1"
 dependencies = [
+ "getrandom",
  "thiserror",
  "tokio",
  "vexrs-core",

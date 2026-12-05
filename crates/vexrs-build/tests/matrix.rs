@@ -1,10 +1,10 @@
 use std::path::PathBuf;
 
 use vexrs_build::{
-    check, compile_descriptor_bytes, load_policy_model, policy_model_from_descriptor_bytes,
-    BuildCheckError,
+    check, check_with_options, compile_descriptor_bytes, load_policy_model,
+    policy_model_from_descriptor_bytes, BuildCheckError,
 };
-use vexrs_policy::{Auth, Invariant, MinRole, Surface};
+use vexrs_policy::{Auth, Invariant, MinRole, Surface, ValidateOptions};
 
 fn repo_root() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR"))
@@ -113,16 +113,50 @@ fn matrix_two_files_in_same_package_expose_both_services() {
 }
 
 #[test]
-fn matrix_service_without_package_has_no_leading_dot() {
-    let model = check_fixture("no_package").expect("no_package deve decodificar sem erro de tipo");
-    assert_eq!(model.services[0].package, "");
-    assert_eq!(model.services[0].full_name(), "NoPackageService");
+fn matrix_service_without_package_is_rejected() {
+    let err = check_fixture("no_package").unwrap_err();
+    assert!(
+        matches!(err, BuildCheckError::MissingPackage { ref service } if service == "NoPackageService"),
+        "esperado MissingPackage, obtido: {:?}",
+        err
+    );
 }
 
 #[test]
-fn matrix_streaming_methods_decode() {
-    let model = check_fixture("streaming").expect("streaming deve decodificar até ADR-026/I13");
-    assert_eq!(model.services[0].methods.len(), 3);
+fn matrix_streaming_methods_decode_and_idempotent_streaming_fails_i13() {
+    let mut model = check_fixture("streaming").expect("streaming sem idempotent deve passar");
+    let methods = &model.services[0].methods;
+    assert_eq!(methods.len(), 3);
+    assert!(methods[0].client_streaming && !methods[0].server_streaming);
+    assert!(!methods[1].client_streaming && methods[1].server_streaming);
+    assert!(methods[2].client_streaming && methods[2].server_streaming);
+
+    // Ativar idempotent=true num método streaming dispara I13 (ADR-026).
+    model.services[0].methods[0]
+        .policy
+        .as_mut()
+        .unwrap()
+        .idempotent = true;
+    let vs = vexrs_policy::validate(&model, &ValidateOptions::default());
+    assert!(vs.iter().any(|v| v.invariant == Invariant::I13));
+}
+
+#[test]
+fn matrix_nested_submessage_i7_respects_scan_depth() {
+    // scan_depth = 1 (padrão): passa; scan_depth = 2: detecta `data.tenant_id` (I7).
+    assert!(check_fixture("nested_submsg").is_ok());
+    let root = repo_root();
+    let proto = root.join("proto");
+    let fx = fixture_dir("nested_submsg");
+    let opts = ValidateOptions {
+        scan_depth: 2,
+        ..ValidateOptions::default()
+    };
+    let err = check_with_options(&[proto.as_path(), fx.as_path()], &opts).unwrap_err();
+    let BuildCheckError::Violations(vs) = err else {
+        panic!("esperado Violations, obtido: {:?}", err);
+    };
+    assert!(vs.iter().any(|v| v.invariant == Invariant::I7));
 }
 
 #[test]
@@ -134,9 +168,13 @@ fn matrix_repeated_merged_options_preserve_all_fields() {
 }
 
 #[test]
-fn matrix_proto2_with_options_decodes() {
-    let model = check_fixture("proto2").expect("proto2 com options decodifica");
-    assert_eq!(model.services[0].name, "LegacyService");
+fn matrix_proto2_is_rejected() {
+    let err = check_fixture("proto2").unwrap_err();
+    assert!(
+        matches!(err, BuildCheckError::UnsupportedSyntax { ref syntax, .. } if syntax == "proto2"),
+        "esperado UnsupportedSyntax(proto2), obtido: {:?}",
+        err
+    );
 }
 
 #[test]
@@ -217,6 +255,7 @@ fn matrix_unknown_enum_numeric_value_becomes_unspecified_and_fails_closed() {
     encode_ld(2, b"app.api.unk.v1", &mut file);
     encode_ld(4, &req_msg, &mut file);
     encode_ld(6, &service, &mut file);
+    encode_ld(12, b"proto3", &mut file);
 
     let mut fds = Vec::new();
     encode_ld(1, &file, &mut fds);

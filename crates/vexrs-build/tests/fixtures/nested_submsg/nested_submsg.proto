@@ -1,0 +1,25 @@
+syntax = "proto3";
+package app.api.nestedsub.v1;
+import "vexrs/policy/v1/policy.proto";
+
+service NestedSubService {
+  option (vexrs.policy.v1.service) = { surface: API default_scope: TENANT };
+
+  rpc Create(CreateSubRequest) returns (CreateSubResponse) {
+    option (vexrs.policy.v1.method) = {
+      auth: REQUIRED
+      min_role: MEMBER
+      api_key: DENIED
+    };
+  }
+}
+
+message CreateSubRequest {
+  SubPayload data = 1;
+}
+
+message SubPayload {
+  string tenant_id = 1;
+}
+
+message CreateSubResponse {}

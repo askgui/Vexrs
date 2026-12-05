@@ -22,6 +22,7 @@ pub enum Invariant {
     I10,
     I11,
     I12,
+    I13,
 }
 
 impl Invariant {
@@ -39,6 +40,7 @@ impl Invariant {
             Invariant::I10 => "I10",
             Invariant::I11 => "I11",
             Invariant::I12 => "I12",
+            Invariant::I13 => "I13",
         }
     }
 }
@@ -56,6 +58,8 @@ pub struct ValidateOptions {
     pub forbidden_field_names: Vec<String>,
     /// Liga a I4: o pacote deve seguir `<app>.<superfície>.<feature>.vN`.
     pub check_package_surface: bool,
+    /// Profundidade máxima de inspeção de I7/I12 na mensagem de requisição (ADR-026; padrão `1`).
+    pub scan_depth: usize,
 }
 
 impl Default for ValidateOptions {
@@ -72,6 +76,7 @@ impl Default for ValidateOptions {
             .map(|s| s.to_string())
             .collect(),
             check_package_surface: false,
+            scan_depth: 1,
         }
     }
 }
@@ -228,18 +233,26 @@ fn validate_method(
                 "`api_key: ALLOWED` exige `scope: TENANT`",
             ));
         }
-        // I7 e I12: campos de escopo/ator na requisição.
-        for field in &method.request_fields {
-            check_field(
-                &full,
-                field.name.as_str(),
-                field,
-                policy,
-                surface,
-                opts,
-                out,
-            );
-        }
+        // I7 e I12: campos de escopo/ator na requisição até `opts.scan_depth` (ADR-026).
+        check_fields_recursive(
+            &full,
+            "",
+            &method.request_fields,
+            policy,
+            surface,
+            opts,
+            1,
+            out,
+        );
+    }
+
+    // I13: método com streaming não pode declarar `idempotent: true` (ADR-026).
+    if (method.client_streaming || method.server_streaming) && policy.idempotent {
+        out.push(violation(
+            Invariant::I13,
+            &full,
+            "método com streaming não pode declarar `idempotent: true`",
+        ));
     }
 
     // I11: PLATFORM_ADMIN só na superfície ADMIN, e todo método ADMIN o exige.
@@ -265,20 +278,57 @@ fn validate_method(
     }
 }
 
+#[allow(clippy::too_many_arguments)]
+fn check_fields_recursive(
+    method_full: &str,
+    prefix: &str,
+    fields: &[crate::model::FieldInfo],
+    policy: &MethodPolicy,
+    surface: Surface,
+    opts: &ValidateOptions,
+    depth: usize,
+    out: &mut Vec<Violation>,
+) {
+    if depth > opts.scan_depth {
+        return;
+    }
+    for field in fields {
+        let field_path = if prefix.is_empty() {
+            field.name.clone()
+        } else {
+            format!("{}.{}", prefix, field.name)
+        };
+        check_field(method_full, &field_path, field, policy, surface, opts, out);
+        if depth < opts.scan_depth && !field.nested_fields.is_empty() {
+            check_fields_recursive(
+                method_full,
+                &field_path,
+                &field.nested_fields,
+                policy,
+                surface,
+                opts,
+                depth + 1,
+                out,
+            );
+        }
+    }
+}
+
 fn check_field(
     method_full: &str,
-    name: &str,
+    field_path: &str,
     field: &crate::model::FieldInfo,
     policy: &MethodPolicy,
     surface: Surface,
     opts: &ValidateOptions,
     out: &mut Vec<Violation>,
 ) {
+    let name = field.name.as_str();
     let forbidden = opts
         .forbidden_field_names
         .iter()
         .any(|n| n.eq_ignore_ascii_case(name));
-    let location = format!("{} (campo `{}`)", method_full, name);
+    let location = format!("{} (campo `{}`)", method_full, field_path);
     let target = field.policy.as_ref().filter(|p| p.target);
 
     match target {
@@ -365,7 +415,7 @@ mod tests {
         MethodInfo {
             name: name.to_string(),
             policy,
-            request_fields: vec![],
+            ..MethodInfo::default()
         }
     }
 
@@ -523,6 +573,7 @@ mod tests {
         m.request_fields.push(FieldInfo {
             name: name.to_string(),
             policy,
+            ..FieldInfo::default()
         });
         service_with(Surface::Api, vec![m])
     }
@@ -600,5 +651,53 @@ mod tests {
         assert!(text.contains("[I1] app.api.notes.v1.NotesService/Archive"));
         assert!(text.contains("vexrs check"));
         assert_eq!(format_violations(&[]), "");
+    }
+
+    #[test]
+    fn i13_streaming_cannot_be_idempotent() {
+        let mut p = valid_policy();
+        p.idempotent = true;
+
+        let mut client_stream = method("Upload", Some(p.clone()));
+        client_stream.client_streaming = true;
+        let svc = service_with(Surface::Api, vec![client_stream]);
+        assert_eq!(codes(&run(svc)), vec![Invariant::I13]);
+
+        let mut server_stream = method("Watch", Some(p));
+        server_stream.server_streaming = true;
+        let svc = service_with(Surface::Api, vec![server_stream]);
+        assert_eq!(codes(&run(svc)), vec![Invariant::I13]);
+
+        let mut ok_stream = method("WatchOk", Some(valid_policy()));
+        ok_stream.server_streaming = true;
+        let svc = service_with(Surface::Api, vec![ok_stream]);
+        assert!(run(svc).is_empty());
+    }
+
+    #[test]
+    fn i7_nested_fields_respect_scan_depth() {
+        let mut m = method("Create", Some(valid_policy()));
+        m.request_fields.push(FieldInfo {
+            name: "data".to_string(),
+            policy: None,
+            nested_fields: vec![FieldInfo {
+                name: "tenant_id".to_string(),
+                policy: None,
+                nested_fields: vec![],
+            }],
+        });
+        let svc = service_with(Surface::Api, vec![m]);
+
+        // Padrão scan_depth = 1 olha apenas o nível superior.
+        assert!(run(svc.clone()).is_empty());
+
+        // scan_depth = 2 detecta `data.tenant_id` (E4 / ADR-026).
+        let opts = ValidateOptions {
+            scan_depth: 2,
+            ..ValidateOptions::default()
+        };
+        let vs = validate(&model(svc), &opts);
+        assert_eq!(codes(&vs), vec![Invariant::I7]);
+        assert!(vs[0].target.contains("data.tenant_id"));
     }
 }

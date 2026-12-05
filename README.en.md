@@ -7,15 +7,23 @@
 > **Status:** Rust + TypeScript core (`v0.0`–`v0.8`) implemented and tested offline; pre-`v1.0` (**not published to `crates.io`/`npm` yet**).
 > **License:** `MIT OR Apache-2.0` + DCO 1.1 (`Signed-off-by`, see [ADR-008](docs/adr/008-licenca-e-dco.md), [LICENSE-MIT](LICENSE-MIT), [LICENSE-APACHE](LICENSE-APACHE), and [CONTRIBUTING.md](CONTRIBUTING.md)). `publish = false` until `v1.0`.
 
-[Versão em Português](README.md) · Documentation: [`docs/Whitepaper.en.md`](docs/Whitepaper.en.md) (current architecture) · [`docs/Whitepaper.md`](docs/Whitepaper.md) (PT-BR) · [`CONVENTIONS.md`](CONVENTIONS.md) · [`docs/HARDENING.md`](docs/HARDENING.md) (pre-v1.0 hardening) ·
-[`docs/spec/wire-protocol.md`](docs/spec/wire-protocol.md) · [`docs/adr/`](docs/adr/README.md) · [`skills/`](skills/README.md)
+[Versão em Português](README.md) · Documentation: [`docs/QUICKSTART.md`](docs/QUICKSTART.md) (< 15 min) · [`docs/Whitepaper.en.md`](docs/Whitepaper.en.md) (current architecture) · [`docs/Whitepaper.md`](docs/Whitepaper.md) (PT-BR) · [`CONVENTIONS.md`](CONVENTIONS.md) · [`docs/HARDENING.md`](docs/HARDENING.md) (pre-v1.0 hardening) ·
+[`docs/spec/wire-protocol.md`](docs/spec/wire-protocol.md) · [`docs/spec/jobcontext.md`](docs/spec/jobcontext.md) · [`docs/spec/rls.md`](docs/spec/rls.md) · [`docs/msrv.md`](docs/msrv.md) · [`docs/adr/`](docs/adr/README.md) · [`skills/`](skills/README.md) · [`SECURITY.md`](SECURITY.md) · [`CHANGELOG.md`](CHANGELOG.md)
+
+## Prerequisites (`protoc >= 3.15`)
+
+- **Linux (Debian/Ubuntu):** `sudo apt-get install -y protobuf-compiler`
+- **macOS (Homebrew):** `brew install protobuf`
+- **Windows (winget):** `winget install Google.Protobuf` (or set `PROTOC=C:\path\to\protoc.exe`)
+
+See [`docs/QUICKSTART.md`](docs/QUICKSTART.md) for the full 15-minute walkthrough.
 
 ## Quick start (offline verification)
 
 ```bash
 cargo fmt --all -- --check
-cargo clippy --workspace --all-targets --offline -- -D warnings
-cargo test --workspace --offline
+cargo clippy --workspace --all-targets --locked -- -D warnings
+cargo test --workspace --locked --offline
 cargo bench -p vexrs-server --offline
 cargo run -q -p vexrs-cli -- check --report
 cargo run -q -p vexrs-cli -- doctor
@@ -28,12 +36,12 @@ buf lint   # when `buf` is available in PATH
 | Component | Status |
 |---|---|
 | `vexrs-core`: `Role`, `Actor`, `AuthorizedState`, `TenantScope`, `typed_id!`, `SecretString`, headers, common types | implemented & tested |
-| `vexrs-policy`: policy model, **invariants I1–I9, I11, I12**, report (`text`/`markdown`/`json`, warnings, `target` exceptions), offline `explain` | implemented & tested |
+| `vexrs-policy`: policy model, **invariants I1–I9, I11–I13**, `scan_depth` (nested I7), report (`text`/`markdown`/`json`, warnings, `target` exceptions), offline `explain` | implemented & tested |
 | `vexrs-errors` + `vexrs-errors-derive`: `Code`, `#[derive(VexrsError)]` (`#[code]`, `#[public]`), `compile_fail` doctests | implemented & tested |
-| `vexrs-build`: compiles `.proto` via `protoc` (`>= 3.15`) preserving extensions `50100..=50102`, fail-closed on missing `input_type` (`UnresolvedRequestType`), depth/length guards + 14-fixture matrix and hostile-input tests | implemented & tested |
+| `vexrs-build`: compiles `proto3` contracts (`package` mandatory) via `protoc` (`>= 3.15`) preserving extensions `50100..=50102`, streaming (I13), nested subfields (`scan_depth`), fail-closed on missing `input_type` (`UnresolvedRequestType`), depth/length guards + fixture matrix and hostile-input tests | implemented & tested |
 | `vexrs-server`: `Vexrs::builder()` (I1 + I10), `VexrsGateLayer`, `RequestExt`, `StripSourceDetailsLayer`, `VexrsTelemetryLayer` (skips `grpc.health.v1`), `SecurityEventSink` w/ sampling, `JwtBearer`/`ApiKeyAuthenticator`/`ScopedTokenAuthenticator`, `IdempotencyStore`, `RateLimiter`, `RoleCache`, `x-vexrs-version`, `gate_bench` | implemented & tested |
 | `vexrs-testing`: `TestApp`, `sweep_policy`, `assert_isolated`, conformance scenarios `C-001`..`C-010`, and security suite (§13.3) | implemented & tested |
-| `vexrs-outbox`: opt-in transactional outbox, payload credential rejection, `OutboxWorker`, and signed `JobContext` (`SecretBytes`, `MAX_ENVELOPE_LEN`, `max_ttl`, `clock_skew`, `>= 32B` keys, per-actor revocation, FIPS 180-4 + RFC 4231 vectors) | implemented (`JobContext` **experimental** until H1.2/H1.4, see [`docs/HARDENING.md`](docs/HARDENING.md) H1) |
+| `vexrs-outbox`: opt-in transactional outbox, payload credential rejection, `OutboxWorker`, and signed `JobContext` v2 (128-bit `job_id` + `ReplayGuard`, `SecretBytes`, `MAX_ENVELOPE_LEN`, `max_ttl`, `clock_skew`, `>= 32B` keys, per-actor revocation, FIPS 180-4 + RFC 4231 vectors) | implemented (`JobContext` **experimental** until H1.2 RustCrypto, see [`docs/HARDENING.md`](docs/HARDENING.md) H1 and [`docs/spec/jobcontext.md`](docs/spec/jobcontext.md)) |
 | `vexrs-store`: opt-in `TenantScope`, `ScopedRecord<T>`, `InMemoryScopedTable`, `PostgresRls` (`SET LOCAL` + DDL helpers), `InMemoryRlsAdapter` | implemented & tested |
 | `vexrs` (CLI): `check` (`--report`, `--format`, `--strict-package`), `report`, `explain`, `doctor`, `new app|service`, `gen` | implemented & tested |
 | `@vexrs/client` & `@vexrs/react`: gRPC-Web transport, interceptors (`context`, `error`, `idempotency`, `retry`, `redactingLogger`), `common.ts`, `VexrsProvider`, `useQuery` (mandatory `input` when fields exist), `useMutation` | implemented & tested |
@@ -56,12 +64,14 @@ vexrs/
 ├─ LICENSE-MIT / LICENSE-APACHE # official dual-license texts
 ├─ README.md / README.en.md    # PT-BR and English entry points
 ├─ docs/
+│  ├─ QUICKSTART.md              # 15-min walkthrough (prerequisites, new app, check, call)
 │  ├─ Whitepaper.md / .en.md   # architecture & current status (v0.0–v0.8 offline)
 │  ├─ SPEC.md                  # original historical v0.4-draft design spec
 │  ├─ FIRST-TASKS.md           # build roadmap (Days 0–7) & remaining gaps
 │  ├─ HARDENING.md             # pre-v1.0 hardening plan (H1–H5)
-│  ├─ spec/wire-protocol.md    # wire protocol v1 (§11)
-│  └─ adr/                     # architectural decision records (ADRs 001–024)
+│  ├─ msrv.md                  # MSRV policy & crate table (ADR-029)
+│  ├─ spec/                    # wire-protocol.md, jobcontext.md, rls.md
+│  └─ adr/                     # architectural decision records (ADRs 001–029)
 ├─ proto/vexrs/{policy,common}/v1
 ├─ crates/
 │  ├─ vexrs-core/

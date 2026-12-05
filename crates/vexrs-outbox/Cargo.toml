@@ -11,6 +11,7 @@ publish.workspace = true
 workspace = true
 
 [dependencies]
+getrandom = "0.4"
 thiserror = "2"
 vexrs-core.workspace = true
 vexrs-errors.workspace = true

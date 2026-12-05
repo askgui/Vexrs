@@ -15,6 +15,7 @@ use std::collections::HashMap;
 use std::fmt;
 use std::fmt::Write as _;
 use std::sync::atomic::{compiler_fence, Ordering};
+use std::sync::Mutex;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use vexrs_core::{Actor, AuthorizedState, OrganizationId, Role, TenantId, TenantScope, UserId};
@@ -72,6 +73,52 @@ pub enum JobError {
     #[code(FailedPrecondition)]
     #[public("escopo de tenant indisponível")]
     ScopeUnavailable,
+
+    #[error("JobContext `{0}` já consumido (replay detectado)")]
+    #[code(FailedPrecondition)]
+    #[public("contexto de job já utilizado")]
+    Replayed(String),
+}
+
+/// Guarda contra replay de `JobContext` por `job_id` (ADR-025).
+pub trait ReplayGuard: Send + Sync {
+    /// Retorna `true` na primeira vez em que `job_id` é visto; `false` se já foi consumido.
+    fn first_seen(&self, job_id: &str, expires_at_secs: u64) -> bool;
+}
+
+/// Implementação em memória de [`ReplayGuard`] para testes e workers de processo único.
+#[derive(Debug, Default)]
+pub struct InMemoryReplayGuard {
+    seen: Mutex<HashMap<String, u64>>,
+}
+
+impl InMemoryReplayGuard {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Remove entradas já expiradas em relação a `now` e retorna quantas foram descartadas.
+    pub fn prune_expired(&self, now: SystemTime) -> usize {
+        let now_secs = now
+            .duration_since(UNIX_EPOCH)
+            .map(|d| d.as_secs())
+            .unwrap_or(0);
+        let mut guard = self.seen.lock().unwrap_or_else(|e| e.into_inner());
+        let before = guard.len();
+        guard.retain(|_, exp| *exp > now_secs);
+        before.saturating_sub(guard.len())
+    }
+}
+
+impl ReplayGuard for InMemoryReplayGuard {
+    fn first_seen(&self, job_id: &str, expires_at_secs: u64) -> bool {
+        let mut guard = self.seen.lock().unwrap_or_else(|e| e.into_inner());
+        if guard.contains_key(job_id) {
+            return false;
+        }
+        guard.insert(job_id.to_string(), expires_at_secs);
+        true
+    }
 }
 
 /// Verificador de revogação de ator após enfileiramento (ADR-024).
@@ -90,6 +137,7 @@ pub trait RevocationChecker: Send + Sync {
 /// Contexto mínimo de segurança propagado para workers (spec §7.13).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct JobContext {
+    job_id: String,
     scope: OutboxScope,
     on_behalf_of: Actor,
     correlation_id: String,
@@ -146,8 +194,10 @@ impl JobContext {
 
         let issued_at_secs = to_unix_secs(now)?;
         let expires_at_secs = issued_at_secs.saturating_add(ttl.as_secs().max(1));
+        let job_id = generate_job_id()?;
 
         Ok(Self {
+            job_id,
             scope,
             on_behalf_of,
             correlation_id,
@@ -156,6 +206,10 @@ impl JobContext {
             expires_at_secs,
             depth: 0,
         })
+    }
+
+    pub fn job_id(&self) -> &str {
+        &self.job_id
     }
 
     pub fn scope(&self) -> &OutboxScope {
@@ -200,10 +254,10 @@ pub struct SignedJobContext {
 }
 
 impl SignedJobContext {
-    /// Serialização ASCII determinística e livre de credenciais para filas ou payloads de outbox.
+    /// Serialização ASCII determinística e livre de credenciais para filas ou payloads de outbox (envelope v2).
     pub fn encode(&self) -> String {
         let mut fields = vec![
-            "v1".to_string(),
+            "v2".to_string(),
             self.key_id.clone(),
             self.signature_hex.clone(),
         ];
@@ -222,7 +276,8 @@ impl SignedJobContext {
             ));
         }
         let parts: Vec<&str> = raw.split('.').collect();
-        if parts.len() != 13 {
+        if parts.len() != 14 {
+            // Rejeita explicitamente envelopes `v1` (13 partes) sem `job_id` (ADR-025).
             return Err(JobError::InvalidInput("envelope JobContext malformado"));
         }
         let mut decoded = Vec::with_capacity(parts.len());
@@ -232,29 +287,36 @@ impl SignedJobContext {
                 .map_err(|_| JobError::InvalidInput("UTF-8 inválido no envelope"))?;
             decoded.push(s);
         }
-        if decoded[0] != "v1" {
-            return Err(JobError::InvalidInput("versão de envelope desconhecida"));
+        if decoded[0] != "v2" {
+            return Err(JobError::InvalidInput(
+                "versão de envelope inválida ou v1 legado rejeitado",
+            ));
         }
 
         let key_id = decoded[1].clone();
         let signature_hex = decoded[2].clone();
-        let scope = parse_scope_fields(&decoded[3], &decoded[4], &decoded[5])?;
-        let on_behalf_of = parse_actor_fields(&decoded[6], &decoded[7])?;
-        let correlation_id = decoded[8].clone();
-        let purpose = decoded[9].clone();
-        let issued_at_secs: u64 = decoded[10]
+        let job_id = decoded[3].clone();
+        if job_id.trim().is_empty() || ensure_no_credentials(&job_id).is_err() {
+            return Err(JobError::InvalidInput("job_id inválido"));
+        }
+        let scope = parse_scope_fields(&decoded[4], &decoded[5], &decoded[6])?;
+        let on_behalf_of = parse_actor_fields(&decoded[7], &decoded[8])?;
+        let correlation_id = decoded[9].clone();
+        let purpose = decoded[10].clone();
+        let issued_at_secs: u64 = decoded[11]
             .parse()
             .map_err(|_| JobError::InvalidInput("issued_at inválido"))?;
-        let expires_at_secs: u64 = decoded[11]
+        let expires_at_secs: u64 = decoded[12]
             .parse()
             .map_err(|_| JobError::InvalidInput("expires_at inválido"))?;
-        let depth: u8 = decoded[12]
+        let depth: u8 = decoded[13]
             .parse()
             .map_err(|_| JobError::InvalidInput("depth inválido"))?;
 
         Ok(Self {
             key_id,
             context: JobContext {
+                job_id,
                 scope,
                 on_behalf_of,
                 correlation_id,
@@ -420,6 +482,10 @@ impl VerifiedJob {
         &self.worker_actor
     }
 
+    pub fn job_id(&self) -> &str {
+        &self.context.job_id
+    }
+
     /// Ator original que originou o job (apenas para auditoria).
     pub fn on_behalf_of(&self) -> &Actor {
         &self.context.on_behalf_of
@@ -487,7 +553,9 @@ impl VerifiedJob {
             return Err(JobError::InvalidInput("credenciais proibidas na delegação"));
         }
 
+        let child_job_id = generate_job_id()?;
         Ok(JobContext {
+            job_id: child_job_id,
             scope: self.context.scope.clone(),
             on_behalf_of: self.context.on_behalf_of.clone(),
             correlation_id: new_correlation_id,
@@ -504,6 +572,7 @@ pub struct JobVerifier<'a> {
     worker_name: String,
     expected_purpose: Option<String>,
     revocation: Option<&'a dyn RevocationChecker>,
+    replay_guard: Option<&'a dyn ReplayGuard>,
     max_delegation_depth: u8,
     max_ttl: Duration,
     clock_skew: Duration,
@@ -516,6 +585,7 @@ impl<'a> JobVerifier<'a> {
             worker_name: worker_name.into(),
             expected_purpose: None,
             revocation: None,
+            replay_guard: None,
             max_delegation_depth: 0,
             max_ttl: DEFAULT_JOB_TTL,
             clock_skew: DEFAULT_CLOCK_SKEW,
@@ -529,6 +599,11 @@ impl<'a> JobVerifier<'a> {
 
     pub fn with_revocation_checker(mut self, checker: &'a dyn RevocationChecker) -> Self {
         self.revocation = Some(checker);
+        self
+    }
+
+    pub fn with_replay_guard(mut self, guard: &'a dyn ReplayGuard) -> Self {
+        self.replay_guard = Some(guard);
         self
     }
 
@@ -600,6 +675,12 @@ impl<'a> JobVerifier<'a> {
             }
         }
 
+        if let Some(guard) = self.replay_guard {
+            if !guard.first_seen(&ctx.job_id, ctx.expires_at_secs) {
+                return Err(JobError::Replayed(ctx.job_id.clone()));
+            }
+        }
+
         Ok(VerifiedJob {
             worker_actor: Actor::Service {
                 name: self.worker_name.clone(),
@@ -625,7 +706,14 @@ fn to_unix_secs(t: SystemTime) -> Result<u64, JobError> {
         .map_err(|_| JobError::InvalidInput("timestamp anterior à UNIX_EPOCH"))
 }
 
-fn canonical_context_fields(ctx: &JobContext) -> [String; 10] {
+fn generate_job_id() -> Result<String, JobError> {
+    let mut bytes = [0u8; 16];
+    getrandom::fill(&mut bytes)
+        .map_err(|_| JobError::InvalidInput("falha ao gerar job_id aleatório"))?;
+    Ok(hex_encode(&bytes))
+}
+
+fn canonical_context_fields(ctx: &JobContext) -> [String; 11] {
     let (sk, s1, s2) = match &ctx.scope {
         OutboxScope::Tenant {
             organization,
@@ -657,6 +745,7 @@ fn canonical_context_fields(ctx: &JobContext) -> [String; 10] {
     };
 
     [
+        ctx.job_id.clone(),
         sk,
         s1,
         s2,
@@ -723,7 +812,7 @@ fn canonical_signing_bytes(key_id: &str, ctx: &JobContext) -> Vec<u8> {
         out.extend_from_slice(s.as_bytes());
         out.push(b'\n');
     };
-    push_field(&mut buf, "v1");
+    push_field(&mut buf, "v2");
     push_field(&mut buf, key_id);
     for field in canonical_context_fields(ctx) {
         push_field(&mut buf, &field);
@@ -1476,5 +1565,46 @@ mod tests {
         assert!(verifier
             .verify_signed(&valid_api_key_ctx, t0 + Duration::from_secs(1))
             .is_ok());
+    }
+
+    #[test]
+    fn replay_guard_rejects_second_verification_and_v1_envelope_is_rejected() {
+        let t0 = UNIX_EPOCH + Duration::from_secs(7_000_000);
+        let ring = JobKeyRing::new("k1", [0x44u8; 32]).unwrap();
+        let ctx1 = JobContext::from_state(&sample_state(), "corr_r1", "notes.sync", t0).unwrap();
+        let ctx2 = JobContext::from_state(&sample_state(), "corr_r1", "notes.sync", t0).unwrap();
+        assert_ne!(ctx1.job_id(), ctx2.job_id());
+        assert_eq!(ctx1.job_id().len(), 32);
+
+        let encoded = ctx1.sign(&ring).unwrap().encode();
+        assert_eq!(encoded.split('.').count(), 14);
+
+        let guard = InMemoryReplayGuard::new();
+        let verifier = JobVerifier::new(&ring, "worker").with_replay_guard(&guard);
+
+        // Primeira verificação passa.
+        let verified = verifier
+            .verify_encoded(&encoded, t0 + Duration::from_secs(1))
+            .unwrap();
+        assert_eq!(verified.job_id(), ctx1.job_id());
+
+        // Segunda verificação do mesmo envelope falha com JobError::Replayed.
+        assert!(matches!(
+            verifier.verify_encoded(&encoded, t0 + Duration::from_secs(2)),
+            Err(JobError::Replayed(ref id)) if id == ctx1.job_id()
+        ));
+
+        // Outro JobContext com mesmo correlation_id/purpose tem job_id distinto e passa.
+        let encoded2 = ctx2.sign(&ring).unwrap().encode();
+        assert!(verifier
+            .verify_encoded(&encoded2, t0 + Duration::from_secs(2))
+            .is_ok());
+
+        // Envelope legado v1 (13 campos sem job_id) é rejeitado explicitamente.
+        let legacy_v1 = vec!["7631"; 13].join(".");
+        assert!(matches!(
+            SignedJobContext::decode(&legacy_v1),
+            Err(JobError::InvalidInput(_))
+        ));
     }
 }

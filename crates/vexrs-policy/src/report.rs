@@ -557,7 +557,7 @@ mod tests {
                             idempotent: false,
                             ..MethodPolicy::default()
                         }),
-                        request_fields: vec![],
+                        ..MethodInfo::default()
                     },
                     MethodInfo {
                         name: "ListNotes".to_string(),
@@ -569,7 +569,7 @@ mod tests {
                             idempotent: false,
                             ..MethodPolicy::default()
                         }),
-                        request_fields: vec![],
+                        ..MethodInfo::default()
                     },
                     MethodInfo {
                         name: "PublicSearch".to_string(),
@@ -583,7 +583,7 @@ mod tests {
                             }),
                             ..MethodPolicy::default()
                         }),
-                        request_fields: vec![],
+                        ..MethodInfo::default()
                     },
                 ],
             }],
@@ -627,7 +627,9 @@ mod tests {
                             target: true,
                             reason: "transferência para destinatário \"admin\"".to_string(),
                         }),
+                        ..FieldInfo::default()
                     }],
+                    ..MethodInfo::default()
                 }],
             }],
         };

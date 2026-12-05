@@ -6,14 +6,18 @@ use crate::types::{FieldPolicy, MethodPolicy, ServicePolicy};
 pub struct FieldInfo {
     pub name: String,
     pub policy: Option<FieldPolicy>,
+    /// Subcampos de mensagem aninhada (usados quando `ValidateOptions::scan_depth > 1`, ADR-026).
+    pub nested_fields: Vec<FieldInfo>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct MethodInfo {
     pub name: String,
     pub policy: Option<MethodPolicy>,
-    /// Campos da mensagem de requisição (nível superior).
+    /// Campos da mensagem de requisição (nível superior; subcampos em `FieldInfo::nested_fields`).
     pub request_fields: Vec<FieldInfo>,
+    pub client_streaming: bool,
+    pub server_streaming: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
