@@ -41,6 +41,12 @@ jobs:
           RUSTDOCFLAGS: "-D warnings"
         run: cargo doc --workspace --no-deps --locked
       - run: cargo test --doc --workspace --locked
+      - name: Check doc comments have no internal ADR or section references
+        run: |
+          if grep -rnE '^[[:space:]]*//[/!].*(ADR-[0-9]+|§[0-9])' crates cli examples --include='*.rs'; then
+            echo "Internal ADR-NNN or section reference found in Rust doc comments."
+            exit 1
+          fi
       - uses: lycheeverse/lychee-action@v2
         with:
           args: --no-progress --offline "README.md" "README.pt-BR.md" "CONVENTIONS.md" "CONTRIBUTING.md" "CODE_OF_CONDUCT.md" "GOVERNANCE.md" "SECURITY.md" "CHANGELOG.md" "docs/**/*.md" "skills/**/*.md"
@@ -62,6 +68,30 @@ jobs:
       - run: pnpm -r typecheck
       - run: pnpm -r test
       - run: pnpm -r build
+      - name: Verify npm package tarballs
+        run: |
+          mkdir -p /tmp/vexrs-pack
+          pnpm --filter @vexrs/client pack --pack-destination /tmp/vexrs-pack
+          pnpm --filter @vexrs/react pack --pack-destination /tmp/vexrs-pack
+          ls -lh /tmp/vexrs-pack
+
+  packaging:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: arduino/setup-protoc@v3
+      - uses: Swatinem/rust-cache@v2
+      - name: Check crate package file lists
+        run: |
+          for p in vexrs-core vexrs-policy vexrs-errors-derive vexrs-errors vexrs-build vexrs-server vexrs-testing vexrs-outbox vexrs-store vexrs-cli; do
+            cargo package --list -p "$p" --locked
+          done
+      - name: Package leaf crates offline
+        run: |
+          cargo package -p vexrs-core --locked --offline
+          cargo package -p vexrs-policy --locked --offline
+          cargo package -p vexrs-errors-derive --locked --offline
 
   proto:
     runs-on: ubuntu-latest
