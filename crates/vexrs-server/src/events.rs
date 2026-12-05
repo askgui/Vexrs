@@ -1,4 +1,4 @@
-//! Eventos estruturados de decisão de segurança (spec §7.12, ADR-022).
+//! Structured security decision events (`authorization.decision`).
 //!
 //! Cada decisão do portão gera um [`SecurityEvent`] com `reason_code` interno estável.
 //! Regra: eventos **nunca** contêm tokens, chaves, senhas ou corpo da requisição.
@@ -141,7 +141,7 @@ struct BurstBucket {
     emitted: usize,
 }
 
-/// Envoltório que amostra rajadas idênticas de `Deny` para evitar inundar logs sob ataque (spec §7.12).
+/// Wrapper that samples identical `Deny` bursts to avoid log flooding under attack.
 pub struct SamplingSecurityEventSink {
     inner: Arc<dyn SecurityEventSink>,
     burst_limit: usize,

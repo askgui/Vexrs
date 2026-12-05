@@ -1,17 +1,17 @@
 //! # vexrs-server
 //!
-//! Núcleo do servidor Vexrs:
+//! Vexrs server core:
 //!
-//! - [`auth`]: traits `Authenticator`, `HeaderView` e a escolha de credencial (§7.2, §11.2).
-//! - [`context`]: parse do header `x-vexrs-context` (§2.6).
-//! - [`builder`]: `Vexrs::builder()...build()` com a verificação no boot (§8).
-//! - [`events`]: eventos estruturados de decisão de segurança (§7.12, ADR-022).
-//! - [`error_layer`]: camada tower que registra e remove `x-vexrs-source-details-bin` (§7.5).
-//! - [`gate`]: camada tower de autorização (`VexrsGateLayer`, §5).
-//! - [`idempotency`]: cache e chave de idempotência (§7.7).
-//! - [`rate_limit`]: limitador de taxa por método/IP/ator/tenant (§7.8).
-//! - [`request`]: `RequestExt` para `tonic::Request<T>` (§7.3).
-//! - [`role_cache`]: cache de papéis com TTL e invalidação (§7.2, ADR-017).
+//! - [`auth`]: `Authenticator`, `HeaderView`, and credential selection.
+//! - [`context`]: `x-vexrs-context` header parser.
+//! - [`builder`]: `Vexrs::builder()...build()` with boot-time invariant checks.
+//! - [`events`]: structured security decision events.
+//! - [`error_layer`]: tower layer that logs and strips `x-vexrs-source-details-bin`.
+//! - [`gate`]: tower authorization gate (`VexrsGateLayer`).
+//! - [`idempotency`]: idempotency store and composite key.
+//! - [`rate_limit`]: per-method/IP/actor/tenant rate limiter.
+//! - [`request`]: `RequestExt` for `tonic::Request<T>`.
+//! - [`role_cache`]: role cache with TTL and explicit invalidation.
 
 pub mod auth;
 pub mod builder;

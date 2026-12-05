@@ -1,4 +1,4 @@
-//! Header `x-vexrs-context` (spec §2.6): `<org>/<tenant>`; tenant vazio = escopo de organização.
+//! Header `x-vexrs-context`: `<org>/<tenant>`; an empty tenant denotes organization scope.
 //! O servidor **nunca** confia nele: o `ContextResolver` valida contra a credencial.
 
 use std::fmt;

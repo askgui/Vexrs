@@ -1,4 +1,4 @@
-//! Autenticação extensível (spec §7.2) e escolha de credencial (spec §11.2).
+//! Extensible authentication and credential selection.
 
 use std::future::Future;
 use std::pin::Pin;
@@ -32,7 +32,7 @@ pub enum CredentialKind {
 pub struct Principal {
     pub kind: CredentialKind,
     pub subject: String,
-    /// Papel informado pela credencial (ex.: papel de uma API key, ADR-018).
+    /// Role reported by the credential (e.g., an API key's role).
     pub role: Option<Role>,
 }
 
@@ -56,7 +56,7 @@ pub trait Authenticator: Send + Sync {
     ) -> BoxFuture<'a, Result<Principal, AuthError>>;
 }
 
-/// "Este usuário pertence a esta organização/tenant?" (spec §7.2).
+/// Resolves whether the authenticated principal belongs to the requested organization/tenant.
 pub trait ContextResolver: Send + Sync {
     fn resolve<'a>(
         &'a self,
@@ -65,7 +65,7 @@ pub trait ContextResolver: Send + Sync {
     ) -> BoxFuture<'a, Result<AuthorizedState, AuthError>>;
 }
 
-/// ADR-006: o padrão é rejeitar mais de uma credencial.
+/// Credential selection behavior; defaults to rejecting multiple credentials (`Strict`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum CredentialMode {
     #[default]
@@ -73,7 +73,7 @@ pub enum CredentialMode {
     FirstWins,
 }
 
-/// Ordem do modo `first_wins` (spec §11.2): API key, token de portal, Bearer.
+/// Precedence in `FirstWins` mode: API key, portal token, Bearer.
 fn rank(kind: CredentialKind) -> u8 {
     match kind {
         CredentialKind::ApiKey => 0,
@@ -82,25 +82,25 @@ fn rank(kind: CredentialKind) -> u8 {
     }
 }
 
-/// Verificador plugável para tokens opacos ou JWT (spec §7.2).
+/// Pluggable verifier for opaque tokens or JWTs.
 pub trait TokenVerifier: Send + Sync {
     fn verify<'a>(&'a self, token: &'a str) -> BoxFuture<'a, Result<Principal, AuthError>>;
 }
 
-/// Identidade retornada por [`ApiKeyVerifier`] (ADR-018).
+/// Identity returned by [`ApiKeyVerifier`].
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ApiKeyIdentity {
     pub id: String,
-    /// Papel da chave; quando `None`, aplica `Role::Member` (spec §6.2.1, ADR-018).
+    /// API key role; defaults to `Role::Member` when `None`.
     pub role: Option<Role>,
 }
 
-/// Verificador plugável de chaves de API (spec §7.2).
+/// Pluggable verifier for API keys.
 pub trait ApiKeyVerifier: Send + Sync {
     fn verify<'a>(&'a self, api_key: &'a str) -> BoxFuture<'a, Result<ApiKeyIdentity, AuthError>>;
 }
 
-/// Autenticador embutido `Authorization: Bearer <token>` (spec §7.2).
+/// Built-in `Authorization: Bearer <token>` authenticator.
 pub struct JwtBearer<V> {
     verifier: V,
 }
@@ -138,7 +138,7 @@ impl<V: TokenVerifier> Authenticator for JwtBearer<V> {
     }
 }
 
-/// Autenticador embutido `x-api-key` com fallback `Role::Member` (ADR-018).
+/// Built-in `x-api-key` authenticator defaulting to `Role::Member` when role is omitted.
 pub struct ApiKeyAuthenticator<V> {
     verifier: V,
 }
@@ -181,7 +181,7 @@ impl<V: ApiKeyVerifier> Authenticator for ApiKeyAuthenticator<V> {
     }
 }
 
-/// Autenticador embutido `x-vexrs-token` para superfície `PORTAL` (spec §7.2, §11.1).
+/// Built-in `x-vexrs-token` authenticator for the `PORTAL` surface.
 pub struct ScopedTokenAuthenticator<V> {
     verifier: V,
 }
@@ -342,7 +342,7 @@ mod tests {
         let api_key = ApiKeyAuthenticator::new(DefaultRoleApiKeyVerifier);
         let key_hdrs = MapHeaders::new(&[(headers::API_KEY, "k_live")]);
         let pk = api_key.authenticate(&key_hdrs).await.unwrap();
-        assert_eq!(pk.role, Some(Role::Member)); // ADR-018
+        assert_eq!(pk.role, Some(Role::Member));
 
         let portal = ScopedTokenAuthenticator::new(StaticTokenVerifier);
         let portal_hdrs = MapHeaders::new(&[(headers::PORTAL_TOKEN, "pt_inv_1")]);

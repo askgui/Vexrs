@@ -1,4 +1,4 @@
-//! Rate limit declarado na política do método (spec §7.8, §11.1, ADR-007).
+//! Method-level rate limiting (`ByIp`, `ByActor`, `ByTenant`).
 
 use std::collections::HashMap;
 use std::sync::Mutex;

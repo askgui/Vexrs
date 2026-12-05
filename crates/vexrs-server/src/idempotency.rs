@@ -1,4 +1,4 @@
-//! Idempotência por `(método, idempotency-key, ator, escopo)` (spec §7.7, ADR-004, ADR-007).
+//! Idempotency keyed by `(method, idempotency-key, actor, scope)`.
 
 use std::collections::HashMap;
 use std::sync::Mutex;

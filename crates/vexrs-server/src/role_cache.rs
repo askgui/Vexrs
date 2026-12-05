@@ -1,4 +1,4 @@
-//! Cache de papéis e pertencimento com TTL e invalidação explícita (spec §7.2, ADR-017).
+//! Role and membership cache with configurable TTL and explicit invalidation.
 //!
 //! TTL padrão de 60 s (`Duration::ZERO` desliga o cache). `invalidate_user` e
 //! `invalidate_org` permitem revogação imediata.
@@ -208,7 +208,7 @@ mod tests {
         assert!(resolver.resolve(&p, &ctx).await.is_ok());
         assert_eq!(resolver.inner.calls.load(Ordering::SeqCst), 1);
 
-        // Após invalidate_user, negação é imediata (§13.3)
+        // After invalidate_user, denial is immediate.
         resolver.cache().invalidate_user("usr_1");
         assert!(resolver.resolve(&p, &ctx).await.is_err());
         assert_eq!(resolver.inner.calls.load(Ordering::SeqCst), 2);

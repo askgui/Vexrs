@@ -1,4 +1,4 @@
-//! Observabilidade, métricas por método/código e filtro de health check (`grpc.health.v1`) — spec §5 e §7.9.
+//! Observability, per-method/per-code metrics, and health check filtering (`grpc.health.v1`).
 
 use std::collections::HashMap;
 use std::future::Future;
@@ -11,7 +11,7 @@ use http::{Request, Response};
 use tower_layer::Layer;
 use tower_service::Service;
 
-/// Prefixo padrão gRPC Health Checking Protocol ignorado por métricas e tracing (spec §7.9).
+/// Standard gRPC Health Checking Protocol prefix excluded from metrics and tracing.
 pub const GRPC_HEALTH_PREFIX: &str = "/grpc.health.v1.";
 
 pub fn is_health_check_path(path: &str) -> bool {
@@ -228,7 +228,7 @@ mod tests {
         let metrics = Arc::new(InMemoryMetrics::new());
         let mut svc = VexrsTelemetryLayer::with_recorder(metrics.clone()).layer(DummySvc);
 
-        // Health check deve ser completamente ignorado (spec §7.9).
+        // Health checks must be ignored by telemetry.
         let health_req = Request::builder()
             .uri("/grpc.health.v1.Health/Check")
             .body(tonic::body::Body::empty())

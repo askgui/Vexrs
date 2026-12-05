@@ -1,5 +1,5 @@
-//! Camada tower que registra e remove `x-vexrs-source-details-bin` antes da resposta
-//! sair do servidor (spec §7.5).
+//! Tower layer that logs and strips `x-vexrs-source-details-bin` before responses
+//! leave the server.
 
 use std::future::Future;
 use std::pin::Pin;

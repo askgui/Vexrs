@@ -1,4 +1,4 @@
-//! Extensão de `tonic::Request<T>` para extrair o estado autorizado (spec §7.3).
+//! Extension trait on `tonic::Request<T>` for extracting verified [`AuthorizedState`].
 //!
 //! O handler nunca lê escopo ou ator do corpo da requisição: lê apenas do
 //! [`AuthorizedState`] inserido pelo portão nas extensions da requisição.

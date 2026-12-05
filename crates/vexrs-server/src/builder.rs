@@ -1,4 +1,4 @@
-//! `Vexrs::builder()...build()`: a verificação no boot (spec §8).
+//! `Vexrs::builder()...build()`: boot-time policy and wiring verification.
 //!
 //! Roda as invariantes estáticas de `vexrs-policy` e as que dependem da configuração:
 //! - I1 (parte do boot): todo serviço registrado existe no descriptor.
@@ -101,7 +101,7 @@ pub struct VexrsBuilder {
 }
 
 impl VexrsBuilder {
-    /// Modelo de política. Vem do `vexrs-build` (protótipo da §8) ou de `vexrs_policy::demo`.
+    /// Policy model produced by `vexrs-build` or `vexrs_policy::demo`.
     pub fn policy_model(mut self, model: PolicyModel) -> Self {
         self.model = Some(model);
         self

@@ -1,4 +1,4 @@
-//! Portão de autorização tower/tonic (spec §5, §7.2, §7.12, §11.2, §11.3).
+//! Tower/Tonic authorization gate enforcing policy, rate limit, and idempotency.
 //!
 //! Executa autenticação, validação de API key, resolução de contexto,
 //! checagem de superfície/escopo/papel e emissão de [`SecurityEvent`].
@@ -103,7 +103,7 @@ where
                 req.extensions_mut().insert(state.clone());
             }
 
-            // Etapa 7: Rate limit (spec §7.8)
+            // Stage 7: Rate limit
             if let Some(ref limit) = outcome.policy.rate {
                 let bucket = rate_bucket_key(
                     &outcome.method,
@@ -140,7 +140,7 @@ where
                 }
             }
 
-            // Etapa 8: Idempotência (spec §7.7, ADR-004)
+            // Stage 8: Idempotency
             let raw_idem =
                 HeaderView::get(req.headers(), headers::IDEMPOTENCY_KEY).map(str::to_string);
             let mut acquired_key: Option<IdempotencyKey> = None;
