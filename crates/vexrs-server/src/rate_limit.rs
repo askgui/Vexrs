@@ -137,4 +137,25 @@ mod tests {
             RateLimitDecision::Allowed
         );
     }
+
+    #[tokio::test]
+    async fn recovers_from_poisoned_mutex() {
+        let limiter = std::sync::Arc::new(InMemoryRateLimiter::default());
+        let cloned = limiter.clone();
+        let _ = std::thread::spawn(move || {
+            let _guard = cloned.windows.lock().unwrap();
+            panic!("intentional poison");
+        })
+        .join();
+
+        let limit = RateLimit {
+            requests: 1,
+            per_seconds: 60,
+            key: RateKey::ByIp,
+        };
+        assert_eq!(
+            limiter.check_and_record("m::ip:1.2.3.4", &limit).await,
+            RateLimitDecision::Allowed
+        );
+    }
 }

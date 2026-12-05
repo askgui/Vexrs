@@ -265,4 +265,25 @@ mod tests {
         assert!(resolver.resolve(&p, &ctx).await.is_ok());
         assert_eq!(resolver.inner.calls.load(Ordering::SeqCst), 2);
     }
+
+    #[test]
+    fn poisoned_mutex_clears_cache_and_does_not_panic() {
+        let cache = Arc::new(InMemoryRoleCache::default());
+        let key = RoleCacheKey::new(&sample_principal(), &sample_ctx());
+        let state = AuthorizedState::User {
+            user: UserId::from_proto("usr_1").unwrap(),
+        };
+        cache.put(key.clone(), state, Duration::from_secs(60));
+
+        let cloned = cache.clone();
+        let _ = std::thread::spawn(move || {
+            let _guard = cloned.entries.lock().unwrap();
+            panic!("intentional poison");
+        })
+        .join();
+
+        assert!(cache.get(&key).is_none());
+        cache.invalidate_user("usr_1");
+        cache.invalidate_org("org_1");
+    }
 }

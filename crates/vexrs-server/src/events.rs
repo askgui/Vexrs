@@ -238,4 +238,22 @@ mod tests {
         // Após a janela expirar, volta a emitir.
         assert!(sampler.should_emit(&ev, t0 + Duration::from_secs(11)));
     }
+
+    #[test]
+    fn sampling_sink_recovers_from_poisoned_mutex() {
+        let sink = Arc::new(CountSink(Mutex::new(Vec::new())));
+        let sampler = Arc::new(SamplingSecurityEventSink::new(
+            sink,
+            2,
+            Duration::from_secs(10),
+        ));
+        let cloned = sampler.clone();
+        let _ = std::thread::spawn(move || {
+            let _guard = cloned.buckets.lock().unwrap();
+            panic!("intentional poison");
+        })
+        .join();
+
+        assert!(sampler.should_emit(&sample_deny("usr_1"), Instant::now()));
+    }
 }

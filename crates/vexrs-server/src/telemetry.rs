@@ -258,4 +258,20 @@ mod tests {
             1
         );
     }
+
+    #[test]
+    fn in_memory_metrics_recovers_from_poisoned_mutex() {
+        let metrics = InMemoryMetrics::new();
+        let cloned = metrics.clone();
+        let _ = std::thread::spawn(move || {
+            let _guard = cloned.entries.lock().unwrap();
+            panic!("intentional poison");
+        })
+        .join();
+
+        metrics.record_rpc("/svc/Method", "0", Duration::from_millis(5));
+        assert_eq!(metrics.total_count(), 1);
+        assert_eq!(metrics.count("/svc/Method", "0"), 1);
+        assert_eq!(metrics.snapshot().len(), 1);
+    }
 }

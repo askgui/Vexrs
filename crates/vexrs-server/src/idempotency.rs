@@ -228,4 +228,19 @@ mod tests {
         store.complete(&key, resp.clone()).await;
         assert_eq!(store.acquire(&key).await, IdempotencyLookup::Hit(resp));
     }
+
+    #[tokio::test]
+    async fn recovers_from_poisoned_mutex() {
+        let store = std::sync::Arc::new(InMemoryIdempotencyStore::default());
+        let cloned = store.clone();
+        let _ = std::thread::spawn(move || {
+            let _guard = cloned.entries.lock().unwrap();
+            panic!("intentional poison");
+        })
+        .join();
+
+        let key = IdempotencyKey::from_state("m", "0123456789", None);
+        assert_eq!(store.acquire(&key).await, IdempotencyLookup::Acquired);
+        store.release(&key).await;
+    }
 }
