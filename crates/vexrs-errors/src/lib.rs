@@ -1,6 +1,6 @@
 //! # vexrs-errors
 //!
-//! Códigos gRPC, macro `#[derive(VexrsError)]` e mensagens públicas (spec §7.5, ADR-016).
+//! gRPC status codes, `#[derive(VexrsError)]`, and non-leaking public error messages.
 //!
 //! Regras:
 //! - O texto de `Display` (thiserror) é só para **log**; nunca vai ao cliente.
