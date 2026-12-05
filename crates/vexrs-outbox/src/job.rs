@@ -824,7 +824,7 @@ fn hex_encode(bytes: &[u8]) -> String {
 }
 
 fn hex_decode(raw: &str) -> Result<Vec<u8>, JobError> {
-    if raw.len() % 2 != 0 {
+    if (raw.len() & 1) != 0 {
         return Err(JobError::InvalidInput("hex de tamanho ímpar"));
     }
     let bytes = raw.as_bytes();
