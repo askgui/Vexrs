@@ -377,7 +377,7 @@ pub fn allowed_origins_from_env() -> Vec<HeaderValue> {
     parse_allowed_origins(std::env::var(ENV_ALLOWED_ORIGINS).ok().as_deref())
 }
 
-/// Headers expostos pelo CORS para gRPC-Web no navegador (spec §10.6, ADR-014).
+/// Headers exposed via CORS for browser gRPC-Web clients.
 ///
 /// Nunca usar `AllowOrigin::Any` em produção: com credenciais/cookies é inaceitável e mesmo com
 /// `Authorization` expõe a API a qualquer origem. Sem `VEXRS_ALLOWED_ORIGINS`, nenhuma origem é permitida.
