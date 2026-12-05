@@ -65,6 +65,6 @@ pub enum NoteError {
 ## 7. Persistence Isolation & Outbox (`vexrs-store`, `vexrs-outbox`)
 
 - **`TenantScope`** (`vexrs-core`) has private fields and is only constructed from `AuthorizedState` or `VerifiedJob::tenant_scope()`.
-- **`vexrs-store`** (opt-in, zero ORM) provides `ScopedRecord<T>`, `InMemoryScopedTable`, and `PostgresRls` (`SET LOCAL` / `set_config` + DDL helpers; concrete `sqlx` crate pending — see [RLS Spec](../spec/rls.md)).
+- **`vexrs-store`** (opt-in, zero ORM) provides `ScopedRecord<T>`, `InMemoryScopedTable`, and `PostgresRls` (`SET LOCAL` / `set_config` + DDL helpers); **`vexrs-store-postgres`** implements the concrete `sqlx` transaction adapter with `verify_role_is_safe()` and parameterized `set_config($1, $2, true)` (see [RLS Spec](../spec/rls.md)).
 - **`vexrs-outbox`** records side-effect events alongside mutations and blocks raw credentials (`ensure_no_credentials`).
-- **`JobContext` (experimental):** Signed HMAC-SHA256 v2 context propagation with 128-bit `job_id`, `ReplayGuard`, `RevocationChecker`, 15 min default TTL, and delegation denied by default. **Do not use in production** until custom SHA-256/HMAC primitives are replaced with RustCrypto (see [JobContext Spec](../spec/jobcontext.md)).
+- **`JobContext`:** Signed HMAC-SHA256 v2 context propagation using RustCrypto (`sha2`, `hmac`, `zeroize`) with 128-bit `job_id`, `ReplayGuard`, `RevocationChecker`, 15 min default TTL, and delegation denied by default (see [JobContext Spec](../spec/jobcontext.md)).

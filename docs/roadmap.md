@@ -1,18 +1,19 @@
 # Vexrs Roadmap
 
-> **Current stage:** Pre-`v1.0` (`v0.x`, `publish = false`). Core Rust crates, TypeScript packages, CLI, and offline conformance tests (`C-001`..`C-010`) are implemented and verified offline.
+> **Current stage:** Pre-`v1.0` (`v0.x`, `publish = false`). Core Rust crates, RustCrypto-backed `JobContext`, `vexrs-store-postgres` (verified against Postgres 16 RLS), TypeScript packages, `examples/notes/web` (verified via Playwright + `buf`), CLI, and offline conformance tests (`C-001`..`C-010`) are implemented.
 
 ## Pre-`v1.0` Release Gates
 
 | Area | Status | What remains |
 |---|---|---|
-| **Cargo & npm publication prep** | In progress | Metadata, doc cleanup, bounded in-memory stores, `cargo package --dry-run` |
-| **MSRV verification (`ADR 029`)** | Pending toolchain | Measure workspace MSRV with `cargo +<version> check --locked` and update `rust-version` & [`docs/msrv.md`](msrv.md) |
-| **`JobContext` cryptography (`vexrs-outbox`)** | Experimental | Replace pure-Rust SHA-256/HMAC primitives in `job.rs` with audited RustCrypto (`sha2`, `hmac`, `zeroize`) + differential tests |
-| **Postgres RLS adapter (`ADR 028`)** | Pending Docker | Implement `vexrs-store-postgres` with `sqlx` (zero ORM) and run adversarial RLS tests against live Postgres |
-| **Browser end-to-end (`examples/notes/web`)** | Pending `buf` | Run `buf generate` in CI, build `examples/notes/web`, and test live browser gRPC-Web calls via Playwright |
-| **Protobuf extension registry (`ADR 009`)** | Pending release | Register global Protobuf extension numbers (replacing `50100..=50102`) before `v1.0` |
-| **Security review & crate audit** | Pending network/review | Run `cargo deny check` / `cargo audit` in CI and perform external review of `vexrs-server/src/gate.rs` |
+| **Cargo & npm publication prep** | Done (pre-release) | Flip `publish = true` / remove `"private": true` only in the release commit |
+| **`JobContext` cryptography (`vexrs-outbox`)** | Done | Uses RustCrypto (`sha2`, `hmac`, `zeroize`) verified against FIPS 180-4 and RFC 4231 vectors |
+| **Postgres RLS adapter (`vexrs-store-postgres`)** | Done | Implemented with `sqlx` (`verify_role_is_safe`, parameterized `set_config`) and tested against Postgres 16 in Docker |
+| **Browser end-to-end (`examples/notes/web`)** | Done | Vite/React app with local `buf generate` and Playwright Chromium E2E against `notes-server` |
+| **MSRV verification (`ADR 029`)** | Pending CI run | Updated `rust-version = "1.88"` from `Cargo.lock` dependency metadata; run `msrv` job in GitHub Actions |
+| **Supply-chain audit (`cargo-deny` / `cargo-audit`)** | Pending CI run | `deny.toml` license allowlist updated for `sqlx`/`rustls` graph; run in GitHub Actions |
+| **Protobuf extension registry (`ADR 009`)** | Pending release | Submit global extension registration PR to `protocolbuffers/protobuf` once repository is public |
+| **External security review & release** | Pending | External review of `vexrs-server/src/gate.rs`, tag `0.1.0-rc.1`, publish crates and npm packages |
 
 ## Post-`v1.0` (Deferred)
 

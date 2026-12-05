@@ -1,30 +1,29 @@
-# MSRV do Workspace (`Minimum Supported Rust Version`)
+# Workspace MSRV (`Minimum Supported Rust Version`)
 
-Política definida no [ADR-029](adr/029-politica-msrv.md): o MSRV oficial do workspace é o **maior mínimo real exigido pelas dependências** com `--locked`. Ele só pode ser elevado em lançamento de versão menor, com atualização desta tabela e registro em [`CHANGELOG.md`](../CHANGELOG.md).
+Policy defined in [ADR 029](adr/029-politica-msrv.md): the official workspace MSRV is the **highest real minimum required by locked dependencies** (`--locked`). It may only be raised in a minor release, with this table updated and recorded in [`CHANGELOG.md`](../CHANGELOG.md).
 
-> **Estado atual (não verificado):** o `Cargo.toml` na raiz declara `rust-version = "1.75"`, mas **ainda não foi compilado com o toolchain `1.75.0`** (veja [`docs/roadmap.md`](roadmap.md)). O ambiente atual de desenvolvimento usa `rustc 1.96.0`.
+> **Current status:** `Cargo.toml` declares `rust-version = "1.88"`, derived from inspecting `rust-version` across all locked dependencies in `Cargo.lock` (`tonic 0.14.6` requires `1.88`; `prost 0.14.6` requires `1.85`; `zeroize 1.9.2` requires `1.85`). Actual compilation under `rustc 1.88.0` is configured in CI (`.github/workflows/ci.yml` `msrv` job) and awaits CI execution (local toolchain install was blocked by host TLS `UnknownIssuer`). Verified locally with `rustc 1.95.0` and `rustc 1.96.1`.
 
-## Como medir (H5.1)
+## How to Verify Locally
 
 ```bash
-rustup toolchain install 1.75.0
-cargo +1.75.0 check --workspace --locked --all-targets
+rustup toolchain install 1.88.0
+cargo +1.88.0 check --workspace --locked --all-targets
 ```
 
-Se falhar em alguma dependência do `Cargo.lock` (ex.: `tonic 0.14.6`, `tokio 1.54.1`, `hyper 1.12.0`, `axum 0.8.9`, `getrandom 0.4.3`), use `cargo-msrv` por crate e atualize o `rust-version` da raiz e a tabela abaixo antes do corte `v1.0`.
+## Per-Crate Dependency Minimums (`--locked`, normal + build deps)
 
-## Tabela por crate
-
-| Crate | `rust-version` declarado | MSRV medido (`--locked`) | Estado |
-|---|---|---|---|
-| `vexrs-core` | `1.75` | pendente H5.1 | não medido |
-| `vexrs-policy` | `1.75` | pendente H5.1 | não medido |
-| `vexrs-errors` | `1.75` | pendente H5.1 | não medido |
-| `vexrs-errors-derive` | `1.75` | pendente H5.1 | não medido |
-| `vexrs-build` | `1.75` | pendente H5.1 | não medido |
-| `vexrs-server` | `1.75` | pendente H5.1 | não medido |
-| `vexrs-testing` | `1.75` | pendente H5.1 | não medido |
-| `vexrs-outbox` | `1.75` | pendente H5.1 | não medido |
-| `vexrs-store` | `1.75` | pendente H5.1 | não medido |
-| `vexrs-cli` | `1.75` | pendente H5.1 | não medido |
-| `notes-server` | `1.75` | pendente H5.1 | não medido |
+| Crate | Workspace `rust-version` | Highest dep `rust-version` | Driving dependency | Status |
+|---|---|---|---|---|
+| `vexrs-core` | `1.88` | none (no external deps) | — | pending `1.88.0` CI compile |
+| `vexrs-policy` | `1.88` | none (no external deps) | — | pending `1.88.0` CI compile |
+| `vexrs-errors-derive` | `1.88` | `1.71` | `syn 2.0.119` | pending `1.88.0` CI compile |
+| `vexrs-errors` | `1.88` | `1.88` | `tonic 0.14.6` | pending `1.88.0` CI compile |
+| `vexrs-build` | `1.88` | `1.85` | `prost 0.14.6` | pending `1.88.0` CI compile |
+| `vexrs-server` | `1.88` | `1.88` | `tonic 0.14.6` | pending `1.88.0` CI compile |
+| `vexrs-testing` | `1.88` | `1.88` | `tonic 0.14.6` | pending `1.88.0` CI compile |
+| `vexrs-outbox` | `1.88` | `1.88` | `tonic 0.14.6` (via `vexrs-errors`) | pending `1.88.0` CI compile |
+| `vexrs-store` | `1.88` | `1.88` | `tonic 0.14.6` (via `vexrs-errors`) | pending `1.88.0` CI compile |
+| `vexrs-store-postgres` | `1.88` | `1.88` | `tonic 0.14.6` / `icu_* 2.4.0` | pending `1.88.0` CI compile |
+| `vexrs-cli` | `1.88` | `1.85` | `prost 0.14.6` | pending `1.88.0` CI compile |
+| `notes-server` | `1.88` | `1.88` | `tonic 0.14.6` | pending `1.88.0` CI compile |

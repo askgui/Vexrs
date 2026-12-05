@@ -85,7 +85,7 @@ jobs:
       - uses: Swatinem/rust-cache@v2
       - name: Check crate package file lists
         run: |
-          for p in vexrs-core vexrs-policy vexrs-errors-derive vexrs-errors vexrs-build vexrs-server vexrs-testing vexrs-outbox vexrs-store vexrs-cli; do
+          for p in vexrs-core vexrs-policy vexrs-errors-derive vexrs-errors vexrs-build vexrs-server vexrs-testing vexrs-outbox vexrs-store vexrs-store-postgres vexrs-cli; do
             cargo package --list -p "$p" --locked
           done
       - name: Package leaf crates offline
@@ -93,6 +93,57 @@ jobs:
           cargo package -p vexrs-core --locked --offline
           cargo package -p vexrs-policy --locked --offline
           cargo package -p vexrs-errors-derive --locked --offline
+
+  msrv:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: "1.88.0"
+      - uses: arduino/setup-protoc@v3
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo check --workspace --locked --all-targets
+
+  postgres-rls:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: vexrs_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - env:
+          VEXRS_TEST_POSTGRES_URL: postgres://postgres:postgres@127.0.0.1:5432/vexrs_test
+        run: cargo test -p vexrs-store-postgres --locked
+
+  browser-e2e:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: arduino/setup-protoc@v3
+      - uses: Swatinem/rust-cache@v2
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22, cache: pnpm }
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm --dir examples/notes/web exec playwright install chromium
+      - run: pnpm --dir examples/notes/web gen
+      - run: pnpm --dir examples/notes/web build
+      - run: cargo build -p notes-server --locked
+      - run: node examples/notes/web/e2e/browser.mjs
 
   proto:
     runs-on: ubuntu-latest
