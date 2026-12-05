@@ -1,11 +1,18 @@
 [package]
 name = "vexrs-cli"
-description = "CLI do Vexrs (check, report)"
+description = "CLI for Vexrs contract policy checks, reporting, offline explain, scaffolding, and codegen"
+documentation = "https://docs.rs/vexrs-cli"
+readme = "README.md"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+keywords.workspace = true
+categories = ["command-line-utilities", "development-tools", "network-programming"]
 publish.workspace = true
+exclude = ["*.log"]
 
 [lints]
 workspace = true

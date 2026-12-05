@@ -1,11 +1,18 @@
 [package]
 name = "vexrs-errors"
-description = "Códigos de erro e mensagens públicas do Vexrs"
+description = "Typed gRPC error codes and non-leaking public error messages for Vexrs"
+documentation = "https://docs.rs/vexrs-errors"
+readme = "README.md"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+keywords.workspace = true
+categories.workspace = true
 publish.workspace = true
+exclude = ["*.log"]
 
 [lints]
 workspace = true

@@ -1,11 +1,18 @@
 [package]
 name = "vexrs-testing"
-description = "Harness de testes de segurança e varredura do Vexrs (spec §13)"
+description = "Security test harness, policy sweep, and tenant isolation assertions for Vexrs"
+documentation = "https://docs.rs/vexrs-testing"
+readme = "README.md"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+keywords.workspace = true
+categories = ["development-tools::testing", "authentication", "network-programming"]
 publish.workspace = true
+exclude = ["*.log"]
 
 [lints]
 workspace = true

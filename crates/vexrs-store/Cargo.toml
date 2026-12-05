@@ -1,11 +1,18 @@
 [package]
 name = "vexrs-store"
-description = "Isolamento opt-in na persistência via TenantScope e Postgres RLS (spec §7.11, ADR-020)"
+description = "Opt-in persistence isolation helpers using TenantScope and Postgres RLS statements"
+documentation = "https://docs.rs/vexrs-store"
+readme = "README.md"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+keywords.workspace = true
+categories = ["database", "authentication"]
 publish.workspace = true
+exclude = ["*.log"]
 
 [lints]
 workspace = true

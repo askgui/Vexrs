@@ -19,18 +19,22 @@ version = "0.0.1"
 edition = "2021"
 rust-version = "1.75"
 license = "MIT OR Apache-2.0"
-publish = false          # aguardando estabilização v1.0 (ADR-008)
+repository = "https://github.com/askgui/Vexrs"
+homepage = "https://github.com/askgui/Vexrs"
+keywords = ["grpc", "authorization", "protobuf", "multi-tenant", "security"]
+categories = ["network-programming", "authentication", "web-programming"]
+publish = false # awaiting v1.0 stabilization (ADR-008)
 
 [workspace.dependencies]
-vexrs-core          = { path = "crates/vexrs-core" }
-vexrs-policy        = { path = "crates/vexrs-policy" }
-vexrs-errors        = { path = "crates/vexrs-errors" }
-vexrs-errors-derive = { path = "crates/vexrs-errors-derive" }
-vexrs-server        = { path = "crates/vexrs-server" }
-vexrs-testing       = { path = "crates/vexrs-testing" }
-vexrs-build         = { path = "crates/vexrs-build" }
-vexrs-outbox        = { path = "crates/vexrs-outbox" }
-vexrs-store         = { path = "crates/vexrs-store" }
+vexrs-core          = { version = "0.0.1", path = "crates/vexrs-core" }
+vexrs-policy        = { version = "0.0.1", path = "crates/vexrs-policy" }
+vexrs-errors        = { version = "0.0.1", path = "crates/vexrs-errors" }
+vexrs-errors-derive = { version = "0.0.1", path = "crates/vexrs-errors-derive" }
+vexrs-server        = { version = "0.0.1", path = "crates/vexrs-server" }
+vexrs-testing       = { version = "0.0.1", path = "crates/vexrs-testing" }
+vexrs-build         = { version = "0.0.1", path = "crates/vexrs-build" }
+vexrs-outbox        = { version = "0.0.1", path = "crates/vexrs-outbox" }
+vexrs-store         = { version = "0.0.1", path = "crates/vexrs-store" }
 
 [workspace.lints.rust]
 unsafe_code = "forbid"

@@ -1,11 +1,18 @@
 [package]
 name = "vexrs-errors-derive"
-description = "Macro derive #[derive(VexrsError)] para códigos gRPC e mensagens públicas obrigatórias"
+description = "Proc-macro #[derive(VexrsError)] enforcing gRPC codes and static public error messages"
+documentation = "https://docs.rs/vexrs-errors-derive"
+readme = "README.md"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+keywords.workspace = true
+categories = ["development-tools", "network-programming"]
 publish.workspace = true
+exclude = ["*.log"]
 
 [lib]
 proc-macro = true

@@ -1,11 +1,18 @@
 [package]
 name = "vexrs-build"
-description = "Auxiliar de build.rs: preserva options de política do .proto e roda as invariantes estáticas"
+description = "build.rs helper for Vexrs: compiles .proto files via protoc, preserves policy options, and enforces static invariants"
+documentation = "https://docs.rs/vexrs-build"
+readme = "README.md"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+keywords.workspace = true
+categories = ["development-tools::build-utils", "network-programming"]
 publish.workspace = true
+exclude = ["*.log"]
 
 [lints]
 workspace = true

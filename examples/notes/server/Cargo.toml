@@ -1,11 +1,12 @@
 [package]
 name = "notes-server"
-description = "Servidor de prova do Vexrs: tonic + gRPC-Web + política em .proto (spec §10.6, Dia 6)"
+description = "Reference Tonic and gRPC-Web notes service demonstrating Vexrs .proto policy enforcement"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
-publish.workspace = true
+repository.workspace = true
+publish = false
 
 [lints]
 workspace = true

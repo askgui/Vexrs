@@ -1,11 +1,18 @@
 [package]
 name = "vexrs-policy"
-description = "Modelo de política do Vexrs, invariantes I1-I12 e relatório"
+description = "Declarative Protobuf access policy model, static invariants (I1-I13), reporting, and offline explain"
+documentation = "https://docs.rs/vexrs-policy"
+readme = "README.md"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+keywords.workspace = true
+categories.workspace = true
 publish.workspace = true
+exclude = ["*.log"]
 
 [lints]
 workspace = true
