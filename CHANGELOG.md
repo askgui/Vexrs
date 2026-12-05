@@ -1,11 +1,11 @@
 # Changelog
 
-Todas as mudanças relevantes deste repositório pré-`v1.0` são documentadas aqui. O projeto segue versionamento semântico a partir da `v1.0` (`publish = false` até conclusão do [`docs/HARDENING.md`](docs/HARDENING.md)).
+Todas as mudanças relevantes deste repositório pré-`v1.0` são documentadas aqui. O projeto segue versionamento semântico a partir da `v1.0` (`publish = false` até conclusão dos portões em [`docs/roadmap.md`](docs/roadmap.md)).
 
 ## [Unreleased]
 
 ### Adicionado
-- Plano de endurecimento [`docs/HARDENING.md`](docs/HARDENING.md) (frentes H1–H5 + achados E1–E6) e [`docs/QUICKSTART.md`](docs/QUICKSTART.md).
+- Plano de endurecimento (frentes H1–H5 + achados E1–E6, consolidados em [`docs/roadmap.md`](docs/roadmap.md)) e [`docs/QUICKSTART.md`](docs/QUICKSTART.md).
 - ADRs `025`–`029` (replay no `JobContext`, streaming/I13 e `scan_depth`, decoder manual + `protoc >= 3.15`, `vexrs-store-postgres` com `sqlx`, política de MSRV).
 - Especificações [`docs/spec/jobcontext.md`](docs/spec/jobcontext.md), [`docs/spec/rls.md`](docs/spec/rls.md), [`docs/msrv.md`](docs/msrv.md) e [`SECURITY.md`](SECURITY.md).
 - Invariante **I13** (`idempotent: true` proibido em RPCs com streaming) e `ValidateOptions::scan_depth` (padrão `1`; flag `--scan-depth` no CLI) em `vexrs-policy`.

@@ -2,7 +2,7 @@
 
 Política definida no [ADR-029](adr/029-politica-msrv.md): o MSRV oficial do workspace é o **maior mínimo real exigido pelas dependências** com `--locked`. Ele só pode ser elevado em lançamento de versão menor, com atualização desta tabela e registro em [`CHANGELOG.md`](../CHANGELOG.md).
 
-> **Estado atual (não verificado):** o `Cargo.toml` na raiz declara `rust-version = "1.75"`, mas **ainda não foi compilado com o toolchain `1.75.0`** (tarefa H5.1 em [`docs/HARDENING.md`](HARDENING.md)). O ambiente atual de desenvolvimento usa `rustc 1.96.0`.
+> **Estado atual (não verificado):** o `Cargo.toml` na raiz declara `rust-version = "1.75"`, mas **ainda não foi compilado com o toolchain `1.75.0`** (veja [`docs/roadmap.md`](roadmap.md)). O ambiente atual de desenvolvimento usa `rustc 1.96.0`.
 
 ## Como medir (H5.1)
 

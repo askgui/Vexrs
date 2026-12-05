@@ -80,5 +80,5 @@ Com o `notes-server` rodando (autenticador demo `Bearer demo:<usuario>:<papel>`)
 ## Próximas leituras
 
 - Regras normativas: [`CONVENTIONS.md`](../CONVENTIONS.md)
-- Arquitetura completa: [`docs/Whitepaper.md`](Whitepaper.md)
-- Plano pré-`v1.0`: [`docs/HARDENING.md`](HARDENING.md)
+- Arquitetura completa: [`docs/architecture/README.md`](architecture/README.md)
+- Plano pré-`v1.0`: [`docs/roadmap.md`](roadmap.md)

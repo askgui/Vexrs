@@ -5,7 +5,7 @@ description: Escrever testes negativos e de conformidade (`TestApp::sweep_policy
 
 # Vexrs: Escrever testes de segurança
 
-Siga os requisitos da [spec §13](../../docs/SPEC.md#13-testes) e [`CONVENTIONS.md`](../../CONVENTIONS.md) usando `vexrs-testing` (`TestApp`) sobre o pipeline real.
+Siga os requisitos de [testes e modelo de segurança](../../docs/architecture/security-model.md) e [`CONVENTIONS.md`](../../CONVENTIONS.md) usando `vexrs-testing` (`TestApp`) sobre o pipeline real.
 
 ## Cobertura mínima exigida por serviço
 

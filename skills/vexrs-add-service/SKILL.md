@@ -11,7 +11,7 @@ Antes de editar código, leia [`CONVENTIONS.md`](../../CONVENTIONS.md) (regras `
 
 1. **Gerar ou atualizar o contrato `.proto`:**
    - Para serviço novo, prefira `vexrs new service <nome> --surface <api|portal|admin|internal>` (gera `TODO`s explícitos com `UNSPECIFIED`, forçando decisão intencional).
-   - Preencha `vexrs.policy.v1.service` e `vexrs.policy.v1.method` conforme [spec §6](../../docs/SPEC.md#6-contrato-e-pol%C3%ADtica-proto) sem valores `UNSPECIFIED`.
+   - Preencha `vexrs.policy.v1.service` e `vexrs.policy.v1.method` conforme [referência de política](../../docs/architecture/policy-reference.md) sem valores `UNSPECIFIED`.
    - Nunca adicione campos de identidade/escopo do chamador no corpo autenticado; se houver alvo legítimo, aplique as regras de campo `target` descritas em [`CONVENTIONS.md`](../../CONVENTIONS.md).
 2. **Implementar domínio, erros e handler fino:**
    - Erros do módulo devem derivar `#[derive(VexrsError)]` com `#[code(...)]` e `#[public("...")]` estático (salvo `#[code(Internal)]`).
