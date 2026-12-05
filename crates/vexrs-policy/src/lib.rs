@@ -1,11 +1,10 @@
 //! # vexrs-policy
 //!
-//! Modelo neutro de política e as invariantes I1–I12 (spec §6 e §8).
+//! Neutral policy model and static invariants I1–I13.
 //!
-//! Este crate **não** lê `.proto` nem descriptors: ele recebe um [`PolicyModel`]
-//! já montado. O `vexrs-build` (protótipo da §8) será quem converte o
-//! `DescriptorPool` do `prost-reflect` em [`PolicyModel`]. Assim, toda a lógica
-//! de validação é testável sem toolchain de protobuf.
+//! This crate does **not** parse `.proto` files or descriptors directly: it
+//! validates a pre-built [`PolicyModel`] (produced by `vexrs-build`), keeping
+//! all policy verification logic testable without a Protobuf toolchain.
 
 pub mod demo;
 pub mod explain;

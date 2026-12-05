@@ -1,4 +1,4 @@
-//! Invariantes I1–I12 (spec §8 e §8.1).
+//! Static policy invariants I1–I13 enforced at build time and server boot.
 //!
 //! Aqui ficam as que dependem só do contrato (rodam no build e no boot).
 //! A I10 (autenticador existe) depende da configuração e é verificada no
@@ -58,7 +58,7 @@ pub struct ValidateOptions {
     pub forbidden_field_names: Vec<String>,
     /// Liga a I4: o pacote deve seguir `<app>.<superfície>.<feature>.vN`.
     pub check_package_surface: bool,
-    /// Profundidade máxima de inspeção de I7/I12 na mensagem de requisição (ADR-026; padrão `1`).
+    /// Maximum nesting depth inspected for I7/I12 on request messages (default: `1`).
     pub scan_depth: usize,
 }
 
@@ -81,7 +81,7 @@ impl Default for ValidateOptions {
     }
 }
 
-/// Escopo efetivo: o do método, ou o `default_scope` do serviço (spec §6.2.1, regra 1).
+/// Effective scope: the method's `scope`, or the service's `default_scope` when omitted.
 pub fn effective_scope(method: &MethodPolicy, service: Option<&ServicePolicy>) -> Scope {
     if method.scope != Scope::Unspecified {
         method.scope
@@ -233,7 +233,7 @@ fn validate_method(
                 "`api_key: ALLOWED` exige `scope: TENANT`",
             ));
         }
-        // I7 e I12: campos de escopo/ator na requisição até `opts.scan_depth` (ADR-026).
+        // I7 and I12: scope/actor fields in request messages up to `opts.scan_depth`.
         check_fields_recursive(
             &full,
             "",
@@ -246,7 +246,7 @@ fn validate_method(
         );
     }
 
-    // I13: método com streaming não pode declarar `idempotent: true` (ADR-026).
+    // I13: streaming methods must not declare `idempotent: true`.
     if (method.client_streaming || method.server_streaming) && policy.idempotent {
         out.push(violation(
             Invariant::I13,
@@ -373,7 +373,7 @@ fn check_field(
     }
 }
 
-/// Formata as violações como na spec §8. Devolve string vazia se não houver nenhuma.
+/// Formats policy violations for build/boot failure output; returns empty string when none exist.
 pub fn format_violations(violations: &[Violation]) -> String {
     if violations.is_empty() {
         return String::new();
@@ -691,7 +691,7 @@ mod tests {
         // Padrão scan_depth = 1 olha apenas o nível superior.
         assert!(run(svc.clone()).is_empty());
 
-        // scan_depth = 2 detecta `data.tenant_id` (E4 / ADR-026).
+        // scan_depth = 2 detects `data.tenant_id`.
         let opts = ValidateOptions {
             scan_depth: 2,
             ..ValidateOptions::default()

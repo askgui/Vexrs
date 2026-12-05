@@ -1,4 +1,4 @@
-//! Diagnóstico offline de política (`vexrs explain`, spec §14.2, ADR-023).
+//! Offline policy diagnostics (`vexrs explain`).
 //!
 //! Roda apenas na CLI e no harness de testes (`TestApp::explain`), nunca como
 //! endpoint do servidor.
@@ -139,7 +139,7 @@ pub fn explain(model: &PolicyModel, req: &ExplainRequest) -> ExplainResult {
         steps.push(ExplainStep {
             status: StepStatus::Skip,
             stage: "Autorização do recurso",
-            detail: "responsabilidade do domínio (§12.3)".to_string(),
+            detail: "responsabilidade do domínio".to_string(),
         });
         return ExplainResult {
             allowed: true,
@@ -288,7 +288,7 @@ pub fn explain(model: &PolicyModel, req: &ExplainRequest) -> ExplainResult {
     steps.push(ExplainStep {
         status: StepStatus::Skip,
         stage: "Autorização do recurso",
-        detail: "responsabilidade do domínio (§12.3)".to_string(),
+        detail: "responsabilidade do domínio".to_string(),
     });
 
     ExplainResult {

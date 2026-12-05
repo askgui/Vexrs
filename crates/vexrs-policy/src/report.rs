@@ -1,4 +1,4 @@
-//! Relatório e matriz de política (spec §14.2). Mostra declarações, não prova comportamento.
+//! Policy report and per-method authorization matrix. Shows declared policies; does not prove runtime behavior.
 
 use std::collections::BTreeSet;
 use std::fmt::Write as _;
@@ -121,7 +121,7 @@ pub fn build_rows(model: &PolicyModel) -> Vec<MethodReportRow> {
     rows
 }
 
-/// Coleta avisos de padrão suspeito (não falham o build/CI, sobem para revisão — spec §14.2).
+/// Collects suspicious-pattern warnings (non-fatal, surfaced for code review).
 pub fn collect_warnings(model: &PolicyModel) -> Vec<ReportWarning> {
     let mut out = Vec::new();
     for service in &model.services {
@@ -165,7 +165,7 @@ pub fn collect_warnings(model: &PolicyModel) -> Vec<ReportWarning> {
     out
 }
 
-/// Lista exceções `target` declaradas nas mensagens de requisição autenticadas (spec §6.4, §14.2).
+/// Lists declared `target` field exceptions on authenticated request messages.
 pub fn collect_target_exceptions(model: &PolicyModel) -> Vec<TargetException> {
     let mut out = Vec::new();
     for service in &model.services {

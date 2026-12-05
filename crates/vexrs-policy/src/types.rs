@@ -22,7 +22,7 @@ impl Surface {
         }
     }
 
-    /// Segmento esperado no pacote: `<app>.<segmento>.<feature>.vN` (spec §11.4).
+    /// Expected package segment: `<app>.<segment>.<feature>.vN`.
     pub fn package_segment(self) -> Option<&'static str> {
         match self {
             Surface::Unspecified => None,
@@ -135,7 +135,7 @@ pub struct RateLimit {
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct ServicePolicy {
     pub surface: Surface,
-    /// Herdado por métodos que omitem `scope` (spec §6.2.1, regra 1).
+    /// Inherited by methods that omit `scope`.
     pub default_scope: Scope,
 }
 
@@ -151,7 +151,7 @@ pub struct MethodPolicy {
     pub read_only: bool,
 }
 
-/// Marca de campo de requisição: "alvo da operação", não identidade do chamador (spec §6.4).
+/// Marks a request field as an operation target rather than caller identity.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct FieldPolicy {
     pub target: bool,

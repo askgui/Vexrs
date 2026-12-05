@@ -6,7 +6,7 @@ use crate::types::{FieldPolicy, MethodPolicy, ServicePolicy};
 pub struct FieldInfo {
     pub name: String,
     pub policy: Option<FieldPolicy>,
-    /// Subcampos de mensagem aninhada (usados quando `ValidateOptions::scan_depth > 1`, ADR-026).
+    /// Nested message subfields inspected when `ValidateOptions::scan_depth > 1`.
     pub nested_fields: Vec<FieldInfo>,
 }
 
