@@ -5,7 +5,7 @@
 > **Status:** Pré-`v1.0` (`v0.x`, `publish = false`). O núcleo Rust, pacotes TypeScript, CLI e suíte de conformidade offline estão implementados; os portões externos (RustCrypto no `JobContext`, medição de MSRV, Postgres real e teste e2e em navegador) estão em [`docs/roadmap.md`](docs/roadmap.md).
 > **Licença:** `MIT OR Apache-2.0` + DCO 1.1 (`Signed-off-by`; veja [`CONTRIBUTING.md`](CONTRIBUTING.md)).
 
-[English version](README.md) · [Quickstart (< 15 min)](docs/QUICKSTART.md) · [Arquitetura](docs/architecture/README.md) · [Especificações](docs/spec/wire-protocol.md) · [ADRs](docs/adr/README.md) · [Roadmap](docs/roadmap.md) · [Convenções](CONVENTIONS.md) · [Segurança](SECURITY.md) · [Changelog](CHANGELOG.md)
+[English version](README.md) · [Quickstart (< 15 min)](docs/QUICKSTART.md) · [Arquitetura](docs/architecture/README.md) · [Especificações](docs/spec/wire-protocol.md) · [ADRs](docs/adr/README.md) · [Limitações conhecidas](docs/known-limitations.md) · [Roadmap](docs/roadmap.md) · [Convenções](CONVENTIONS.md) · [Segurança](SECURITY.md) · [Changelog](CHANGELOG.md)
 
 ## Pré-requisitos (`protoc >= 3.15`)
 

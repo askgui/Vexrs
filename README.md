@@ -5,7 +5,7 @@
 > **Status:** Pre-`v1.0` (`v0.x`, `publish = false`). Core Rust crates, TypeScript packages, CLI, and offline conformance tests are implemented; external integration gates (RustCrypto `JobContext`, MSRV measurement, real Postgres RLS, live browser e2e) are tracked on the [Roadmap](docs/roadmap.md).
 > **License:** `MIT OR Apache-2.0` + DCO 1.1 (`Signed-off-by`; see [`CONTRIBUTING.md`](CONTRIBUTING.md)).
 
-[Versão em Português](README.pt-BR.md) · [Quickstart (< 15 min)](docs/QUICKSTART.md) · [Architecture](docs/architecture/README.md) · [Specs](docs/spec/wire-protocol.md) · [ADRs](docs/adr/README.md) · [Roadmap](docs/roadmap.md) · [Conventions](CONVENTIONS.md) · [Security](SECURITY.md) · [Changelog](CHANGELOG.md)
+[Versão em Português](README.pt-BR.md) · [Quickstart (< 15 min)](docs/QUICKSTART.md) · [Architecture](docs/architecture/README.md) · [Specs](docs/spec/wire-protocol.md) · [ADRs](docs/adr/README.md) · [Known Limitations](docs/known-limitations.md) · [Roadmap](docs/roadmap.md) · [Conventions](CONVENTIONS.md) · [Security](SECURITY.md) · [Changelog](CHANGELOG.md)
 
 ## Why Vexrs
 
