@@ -10,6 +10,7 @@ members = [
     "crates/vexrs-build",
     "crates/vexrs-outbox",
     "crates/vexrs-store",
+    "crates/vexrs-store-postgres",
     "cli",
     "examples/notes/server",
 ]
@@ -35,6 +36,7 @@ vexrs-testing       = { version = "0.0.1", path = "crates/vexrs-testing" }
 vexrs-build         = { version = "0.0.1", path = "crates/vexrs-build" }
 vexrs-outbox        = { version = "0.0.1", path = "crates/vexrs-outbox" }
 vexrs-store         = { version = "0.0.1", path = "crates/vexrs-store" }
+vexrs-store-postgres = { version = "0.0.1", path = "crates/vexrs-store-postgres" }
 
 [workspace.lints.rust]
 unsafe_code = "forbid"

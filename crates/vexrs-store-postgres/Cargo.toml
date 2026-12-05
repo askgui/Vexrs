@@ -1,0 +1,26 @@
+[package]
+name = "vexrs-store-postgres"
+description = "Postgres Row-Level Security (RLS) transaction adapter using sqlx and TenantScope for Vexrs"
+documentation = "https://docs.rs/vexrs-store-postgres"
+readme = "README.md"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+keywords.workspace = true
+categories = ["database", "authentication"]
+publish.workspace = true
+exclude = ["*.log"]
+
+[lints]
+workspace = true
+
+[dependencies]
+sqlx = { version = "0.8.6", default-features = false, features = ["runtime-tokio-rustls", "postgres"] }
+vexrs-core.workspace = true
+vexrs-store.workspace = true
+
+[dev-dependencies]
+tokio = { version = "1", features = ["macros", "rt-multi-thread"] }
