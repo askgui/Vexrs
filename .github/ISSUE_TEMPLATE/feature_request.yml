@@ -1,0 +1,26 @@
+name: Feature Request
+description: Propose a new capability, invariant, or improvement
+title: "[Feature]: "
+labels: ["enhancement"]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem or use case
+      description: What boundary, policy, or ergonomics problem does this solve?
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposed design
+      description: Describe the API, `.proto` option, or CLI behavior you have in mind.
+    validations:
+      required: true
+  - type: checkboxes
+    id: invariants
+    attributes:
+      label: Security alignment
+      options:
+        - label: This change preserves fail-closed defaults and server-side identity/scope resolution (`CONVENTIONS.md`).
+          required: true
