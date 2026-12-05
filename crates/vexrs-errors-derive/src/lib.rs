@@ -1,4 +1,4 @@
-//! Proc-macro `#[derive(VexrsError)]` (spec §7.5, ADR-016).
+//! Proc-macro `#[derive(VexrsError)]` enforcing gRPC codes and static public error messages.
 //!
 //! Exige `#[code(...)]` e `#[public("...")]` (exceto `#[code(Internal)]`) em todas
 //! as variantes de um enum. Qualquer omissão é erro de compilação.
