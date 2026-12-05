@@ -1,3 +1,5 @@
+![Vexrs — Verified EXposure Rules for Services](docs/REV.png)
+
 # Vexrs
 
 **Verified EXposure Rules for Services.**
