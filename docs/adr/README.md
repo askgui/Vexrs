@@ -59,3 +59,4 @@ To propose a new decision, copy [`TEMPLATE.md`](TEMPLATE.md) to `NNNN-short-titl
 | [014](014-transporte-navegador.md) | Browser transport via `tonic-web` and gRPC-Web | Accepted |
 | [021](021-skills-agentes-ia.md) | Official AI coding agent skills in `skills/` | Accepted |
 | [029](029-politica-msrv.md) | Workspace MSRV verification policy | Accepted |
+| [030](030-reserva-de-nomes-em-registros.md) | Early name reservation in public registries (`0.0.x`) | Accepted |

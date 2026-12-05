@@ -6,7 +6,7 @@
 
 | Area | Status | What remains |
 |---|---|---|
-| **Cargo & npm publication prep** | Done (pre-release) | Flip `publish = true` / remove `"private": true` only in the release commit |
+| **Cargo & npm publication prep** | Ready for `0.0.x` name reservation ([ADR 030](adr/030-reserva-de-nomes-em-registros.md)) | Execute `scripts/publish-crates.sh --execute`, `scripts/publish-npm.sh --execute`, and `buf push --exclude-unnamed` ([releasing guide](releasing.md)) |
 | **`JobContext` cryptography (`vexrs-outbox`)** | Done | Uses RustCrypto (`sha2`, `hmac`, `zeroize`) verified against FIPS 180-4 and RFC 4231 vectors |
 | **Postgres RLS adapter (`vexrs-store-postgres`)** | Done | Implemented with `sqlx` (`verify_role_is_safe`, parameterized `set_config`) and tested against Postgres 16 in Docker |
 | **Browser end-to-end (`examples/notes/web`)** | Done | Vite/React app with local `buf generate` and Playwright Chromium E2E against `notes-server` |
