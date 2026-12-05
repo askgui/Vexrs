@@ -158,4 +158,27 @@ mod tests {
             RateLimitDecision::Allowed
         );
     }
+
+    #[tokio::test]
+    async fn bounds_memory_when_receiving_many_distinct_buckets() {
+        let limiter = InMemoryRateLimiter::default();
+        let limit = RateLimit {
+            requests: 5,
+            per_seconds: 60,
+            key: RateKey::ByIp,
+        };
+        for i in 0..10_005u32 {
+            let bucket = format!("m::ip:10.0.{}.{}", i / 256, i % 256);
+            assert_eq!(
+                limiter.check_and_record(&bucket, &limit).await,
+                RateLimitDecision::Allowed
+            );
+        }
+        let len = limiter
+            .windows
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .len();
+        assert!(len <= 10_000, "expected bounded windows, got {len}");
+    }
 }

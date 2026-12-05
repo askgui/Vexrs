@@ -243,4 +243,22 @@ mod tests {
         assert_eq!(store.acquire(&key).await, IdempotencyLookup::Acquired);
         store.release(&key).await;
     }
+
+    #[tokio::test]
+    async fn bounds_memory_when_receiving_many_distinct_keys() {
+        let store = InMemoryIdempotencyStore::default();
+        let resp = CachedResponse {
+            status: 200,
+            headers: vec![],
+            body: Bytes::from_static(b"ok"),
+            trailers: vec![],
+        };
+        for i in 0..10_005u32 {
+            let key = IdempotencyKey::from_state("m", &format!("key_{i:08}"), None);
+            assert_eq!(store.acquire(&key).await, IdempotencyLookup::Acquired);
+            store.complete(&key, resp.clone()).await;
+        }
+        let len = store.entries.lock().unwrap_or_else(|e| e.into_inner()).len();
+        assert!(len <= 10_000, "expected bounded entries, got {len}");
+    }
 }

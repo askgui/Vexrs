@@ -297,4 +297,23 @@ mod tests {
         cache.invalidate_user("usr_1");
         cache.invalidate_org("org_1");
     }
+
+    #[test]
+    fn bounds_memory_when_receiving_many_distinct_keys() {
+        let cache = InMemoryRoleCache::default();
+        let state = AuthorizedState::User {
+            user: UserId::from_proto("usr_1").unwrap(),
+        };
+        for i in 0..10_005u32 {
+            let key = RoleCacheKey {
+                kind: "bearer",
+                subject: format!("usr_{i}"),
+                organization: "org_1".into(),
+                tenant: None,
+            };
+            cache.put(key, state.clone(), Duration::from_secs(60));
+        }
+        let len = cache.entries.lock().unwrap_or_else(|e| e.into_inner()).len();
+        assert!(len <= 10_000, "expected bounded cache entries, got {len}");
+    }
 }
