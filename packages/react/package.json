@@ -2,14 +2,30 @@
   "name": "@vexrs/react",
   "version": "0.0.1",
   "private": true,
+  "description": "React hooks (VexrsProvider, useQuery, useMutation) integrated with @vexrs/client",
   "license": "MIT OR Apache-2.0",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/askgui/Vexrs.git",
+    "directory": "packages/react"
+  },
+  "homepage": "https://github.com/askgui/Vexrs#readme",
+  "bugs": {
+    "url": "https://github.com/askgui/Vexrs/issues"
+  },
+  "keywords": ["vexrs", "react", "connect-query", "tanstack-query", "grpc-web"],
   "type": "module",
+  "files": ["dist", "README.md"],
   "main": "./dist/index.js",
   "types": "./dist/index.d.ts",
+  "publishConfig": {
+    "access": "public"
+  },
   "scripts": {
     "build": "tsc -p tsconfig.json",
     "typecheck": "tsc -p tsconfig.json --noEmit && tsc -p tsconfig.test.json --noEmit",
-    "test": "tsc -p tsconfig.test.json --noEmit"
+    "test": "tsc -p tsconfig.test.json --noEmit",
+    "prepublishOnly": "pnpm build"
   },
   "peerDependencies": {
     "@connectrpc/connect-query": "^2.0.0",

@@ -2,15 +2,31 @@
   "name": "@vexrs/client",
   "version": "0.0.1",
   "private": true,
+  "description": "TypeScript gRPC-Web transport and policy-aware interceptors for Vexrs",
   "license": "MIT OR Apache-2.0",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/askgui/Vexrs.git",
+    "directory": "packages/client"
+  },
+  "homepage": "https://github.com/askgui/Vexrs#readme",
+  "bugs": {
+    "url": "https://github.com/askgui/Vexrs/issues"
+  },
+  "keywords": ["vexrs", "grpc-web", "connectrpc", "protobuf", "authorization"],
   "type": "module",
+  "files": ["dist", "README.md"],
   "main": "./dist/index.js",
   "types": "./dist/index.d.ts",
   "exports": { ".": { "types": "./dist/index.d.ts", "import": "./dist/index.js" } },
+  "publishConfig": {
+    "access": "public"
+  },
   "scripts": {
     "build": "tsc -p tsconfig.json",
     "typecheck": "tsc -p tsconfig.json --noEmit",
-    "test": "vitest run"
+    "test": "vitest run",
+    "prepublishOnly": "pnpm build"
   },
   "peerDependencies": {
     "@connectrpc/connect": "^2.0.0",
