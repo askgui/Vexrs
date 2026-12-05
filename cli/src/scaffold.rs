@@ -1,4 +1,4 @@
-//! Geradores de scaffold do Vexrs (`vexrs new app`, `vexrs new service`, `vexrs gen` — spec §14 e §15).
+//! Project and service scaffold generators (`vexrs new app`, `vexrs new service`, `vexrs gen`).
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -320,10 +320,9 @@ pub fn scaffold_new_service(
     );
     let proto_path = app_root.join(&proto_rel);
 
-    // Regra da spec §14: nunca gerar política "permissiva por conveniência".
-    // Valores UNSPECIFIED garantem que `vexrs check` e o boot recusem até o dev decidir.
+    // Never generate a permissive-by-default policy; UNSPECIFIED values force explicit choices.
     let proto_content = format!(
-        "// Política propositalmente incompleta: preencha os TODOs antes de rodar `vexrs check` (spec §14).\n\
+        "// Policy intentionally incomplete: replace TODOs before running `vexrs check`.\n\
          syntax = \"proto3\";\n\n\
          package {package};\n\n\
          import \"vexrs/policy/v1/policy.proto\";\n\n\

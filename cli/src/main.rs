@@ -378,7 +378,7 @@ fn run_doctor_checks() -> Vec<DoctorCheck> {
         }
     }
 
-    // `protoc` merece checagem especial por causa de PROTOC stale (ADR-002 / Windows).
+    // Check `protoc` explicitly in case a stale PROTOC env var is set on Windows.
     let env_protoc = std::env::var_os("PROTOC");
     let resolved_protoc = vexrs_build::resolve_protoc();
     let protoc_check = match probe_command(&resolved_protoc, &["--version"]) {
@@ -763,7 +763,7 @@ mod tests {
             .exists());
         assert!(app.root.join("web/src/hooks/useInvoices.ts").exists());
 
-        // Por regra da spec §14, o .proto gerado tem valores UNSPECIFIED e falha no check.
+        // By design, generated .proto files contain UNSPECIFIED placeholders and fail check until completed.
         let proto_dir = app.root.join("proto");
         let err = vexrs_build::check(&[proto_dir.as_path()]).unwrap_err();
         let msg = err.to_string();
