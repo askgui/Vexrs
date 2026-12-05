@@ -103,17 +103,20 @@ where
     /// Insere atribuindo organização e tenant apenas a partir de `scope`.
     pub fn insert(&self, scope: &TenantScope, id: Id, data: T) -> ScopedRecord<T> {
         let rec = ScopedRecord::bind(scope, data);
-        self.rows.lock().unwrap().insert(
-            (scope.organization().clone(), scope.tenant().clone(), id),
-            rec.clone(),
-        );
+        self.rows
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .insert(
+                (scope.organization().clone(), scope.tenant().clone(), id),
+                rec.clone(),
+            );
         rec
     }
 
     pub fn get(&self, scope: &TenantScope, id: &Id) -> Result<ScopedRecord<T>, StoreError> {
         self.rows
             .lock()
-            .unwrap()
+            .unwrap_or_else(|e| e.into_inner())
             .get(&(
                 scope.organization().clone(),
                 scope.tenant().clone(),
@@ -126,7 +129,7 @@ where
     pub fn list(&self, scope: &TenantScope) -> Vec<(Id, ScopedRecord<T>)> {
         self.rows
             .lock()
-            .unwrap()
+            .unwrap_or_else(|e| e.into_inner())
             .iter()
             .filter(|((o, t, _), _)| o == scope.organization() && t == scope.tenant())
             .map(|((_, _, id), rec)| (id.clone(), rec.clone()))
@@ -142,7 +145,7 @@ where
     where
         F: FnOnce(&mut T),
     {
-        let mut guard = self.rows.lock().unwrap();
+        let mut guard = self.rows.lock().unwrap_or_else(|e| e.into_inner());
         let key = (
             scope.organization().clone(),
             scope.tenant().clone(),
@@ -156,11 +159,15 @@ where
     }
 
     pub fn delete(&self, scope: &TenantScope, id: &Id) -> Result<(), StoreError> {
-        let removed = self.rows.lock().unwrap().remove(&(
-            scope.organization().clone(),
-            scope.tenant().clone(),
-            id.clone(),
-        ));
+        let removed = self
+            .rows
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .remove(&(
+                scope.organization().clone(),
+                scope.tenant().clone(),
+                id.clone(),
+            ));
         if removed.is_none() {
             return Err(StoreError::NotFound(id.to_string()));
         }
@@ -295,7 +302,10 @@ impl RlsSessionAdapter for InMemoryRlsAdapter {
     ) -> BoxFuture<'a, Result<Box<dyn ScopedSession>, StoreError>> {
         Box::pin(async move {
             let stmts = self.rls.set_local_statements(scope)?.to_vec();
-            self.opened_sessions.lock().unwrap().push((
+            self.opened_sessions
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .push((
                 scope.organization().clone(),
                 scope.tenant().clone(),
                 stmts.clone(),
@@ -374,5 +384,28 @@ mod tests {
         assert_eq!(session.scope().tenant().as_str(), "staging");
         assert_eq!(session.applied_statements().len(), 2);
         assert_eq!(adapter.opened_sessions.lock().unwrap().len(), 1);
+    }
+
+    #[tokio::test]
+    async fn scoped_table_and_rls_adapter_recover_from_poisoned_mutex() {
+        let table: InMemoryScopedTable<String, String> = InMemoryScopedTable::new();
+        let acme = make_scope("acme", "prod");
+        table.insert(&acme, "note_1".into(), "ok".into());
+
+        let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            let _ = table.update(&acme, &"note_1".into(), |_| panic!("boom"));
+        }));
+        assert!(table.get(&acme, &"note_1".into()).is_ok());
+        assert_eq!(table.list(&acme).len(), 1);
+        assert!(table.delete(&acme, &"note_1".into()).is_ok());
+
+        let adapter = InMemoryRlsAdapter::default();
+        let cloned = adapter.clone();
+        let _ = std::thread::spawn(move || {
+            let _guard = cloned.opened_sessions.lock().unwrap();
+            panic!("intentional poison");
+        })
+        .join();
+        assert!(adapter.begin_scoped(&acme).await.is_ok());
     }
 }

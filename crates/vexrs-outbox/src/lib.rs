@@ -259,7 +259,7 @@ impl InMemoryOutboxStore {
     where
         F: FnOnce() -> Result<T, E>,
     {
-        let mut guard = self.events.lock().unwrap();
+        let mut guard = self.events.lock().unwrap_or_else(|e| e.into_inner());
         let value = domain_op()?;
         for event in events {
             let _ = self.insert_locked(&mut guard, event, SystemTime::UNIX_EPOCH);
@@ -301,7 +301,7 @@ impl InMemoryOutboxStore {
     }
 
     pub fn all_events(&self) -> Vec<OutboxEvent> {
-        self.events.lock().unwrap().clone()
+        self.events.lock().unwrap_or_else(|e| e.into_inner()).clone()
     }
 }
 
@@ -312,7 +312,7 @@ impl OutboxStore for InMemoryOutboxStore {
     ) -> BoxFuture<'a, Result<OutboxEvent, OutboxError>> {
         Box::pin(async move {
             ensure_no_credentials(&event.payload)?;
-            let mut guard = self.events.lock().unwrap();
+            let mut guard = self.events.lock().unwrap_or_else(|e| e.into_inner());
             Ok(self.insert_locked(&mut guard, event, SystemTime::UNIX_EPOCH))
         })
     }
@@ -323,7 +323,7 @@ impl OutboxStore for InMemoryOutboxStore {
         limit: usize,
     ) -> BoxFuture<'a, Result<Vec<OutboxEvent>, OutboxError>> {
         Box::pin(async move {
-            let guard = self.events.lock().unwrap();
+            let guard = self.events.lock().unwrap_or_else(|e| e.into_inner());
             let mut out = Vec::new();
             for ev in guard.iter() {
                 if out.len() >= limit {
@@ -339,7 +339,7 @@ impl OutboxStore for InMemoryOutboxStore {
 
     fn mark_dispatched<'a>(&'a self, id: &'a OutboxId) -> BoxFuture<'a, Result<(), OutboxError>> {
         Box::pin(async move {
-            let mut guard = self.events.lock().unwrap();
+            let mut guard = self.events.lock().unwrap_or_else(|e| e.into_inner());
             let ev = guard
                 .iter_mut()
                 .find(|e| &e.id == id)
@@ -358,7 +358,7 @@ impl OutboxStore for InMemoryOutboxStore {
         retry_at: SystemTime,
     ) -> BoxFuture<'a, Result<(), OutboxError>> {
         Box::pin(async move {
-            let mut guard = self.events.lock().unwrap();
+            let mut guard = self.events.lock().unwrap_or_else(|e| e.into_inner());
             let ev = guard
                 .iter_mut()
                 .find(|e| &e.id == id)
@@ -615,5 +615,27 @@ mod tests {
         let final_rep = w2.run_once(t0 + Duration::from_secs(2)).await.unwrap();
         assert_eq!(final_rep.dead_lettered, 1);
         assert_eq!(store2.all_events()[0].status, OutboxStatus::DeadLetter);
+    }
+
+    #[tokio::test]
+    async fn outbox_store_recovers_from_poisoned_mutex() {
+        let store = InMemoryOutboxStore::new();
+        let ev = sample_event("idem_poison", r#"{"note_id":"n11"}"#).unwrap();
+        let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            let _ = store.commit_with::<(), (), _>(|| panic!("boom"), vec![ev.clone()]);
+        }));
+
+        assert!(store.all_events().is_empty());
+        let saved = store.enqueue(ev).await.unwrap();
+        assert_eq!(store.all_events().len(), 1);
+        assert_eq!(
+            store
+                .claim_pending(SystemTime::UNIX_EPOCH, 10)
+                .await
+                .unwrap()
+                .len(),
+            1
+        );
+        store.mark_dispatched(&saved.id).await.unwrap();
     }
 }
