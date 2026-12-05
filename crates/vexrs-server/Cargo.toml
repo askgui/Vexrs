@@ -18,7 +18,7 @@ exclude = ["*.log"]
 workspace = true
 
 [dependencies]
-base64 = "0.22"
+base64 = "0.23"
 bytes = "1"
 http = "1"
 http-body = "1"
