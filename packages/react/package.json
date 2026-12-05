@@ -2,7 +2,7 @@
   "name": "@vexrs/react",
   "version": "0.0.1",
   "private": true,
-  "description": "React hooks (VexrsProvider, useQuery, useMutation) integrated with @vexrs/client",
+  "description": "React hooks for Vexrs, Verified EXposure Rules for Services: VexrsProvider, useQuery, and useMutation.",
   "license": "MIT OR Apache-2.0",
   "repository": {
     "type": "git",

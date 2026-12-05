@@ -1,5 +1,7 @@
 # Quickstart (em menos de 15 minutos)
 
+**Verified EXposure Rules for Services** *(regras de exposição verificadas para serviços)*.
+
 Guia rápido para instalar pré-requisitos, validar um contrato `.proto`, subir o servidor de exemplo e fazer a primeira chamada autenticada.
 
 ---

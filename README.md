@@ -1,6 +1,9 @@
 # Vexrs
 
+**Verified EXposure Rules for Services.**
+
 > **Rust + TypeScript RPC boundary framework.** Single `.proto` contract, access policy declared next to each method, server-resolved identity, and compile/boot checks that **refuse to start** when the policy is incomplete.
+> *"Verified" means checked automatically at build, boot, and test time. It is not a formal proof.*
 
 > **Status:** Pre-`v1.0` (`v0.x`, `publish = false`). Core Rust crates, TypeScript packages, CLI, and offline conformance tests are implemented; external integration gates (RustCrypto `JobContext`, MSRV measurement, real Postgres RLS, live browser e2e) are tracked on the [Roadmap](docs/roadmap.md).
 > **License:** `MIT OR Apache-2.0` + DCO 1.1 (`Signed-off-by`; see [`CONTRIBUTING.md`](CONTRIBUTING.md)).

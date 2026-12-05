@@ -47,6 +47,8 @@ jobs:
             echo "Internal ADR-NNN or section reference found in Rust doc comments."
             exit 1
           fi
+      - name: Check official tagline consistency
+        run: bash scripts/check-tagline.sh
       - uses: lycheeverse/lychee-action@v2
         with:
           args: --no-progress --offline "README.md" "README.pt-BR.md" "CONVENTIONS.md" "CONTRIBUTING.md" "CODE_OF_CONDUCT.md" "GOVERNANCE.md" "SECURITY.md" "CHANGELOG.md" "docs/**/*.md" "skills/**/*.md"

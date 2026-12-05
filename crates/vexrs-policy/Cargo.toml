@@ -1,6 +1,6 @@
 [package]
 name = "vexrs-policy"
-description = "Declarative Protobuf access policy model, static invariants (I1-I13), reporting, and offline explain"
+description = "Exposure-rule model and static invariants (I1-I13) for Vexrs, Verified EXposure Rules for Services: validation, reporting, and offline explain"
 documentation = "https://docs.rs/vexrs-policy"
 readme = "README.md"
 version.workspace = true

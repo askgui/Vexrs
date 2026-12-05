@@ -1,6 +1,6 @@
 [package]
 name = "vexrs-build"
-description = "build.rs helper for Vexrs: compiles .proto files via protoc, preserves policy options, and enforces static invariants"
+description = "build.rs helper for Vexrs: compiles .proto files via protoc, reads exposure rules, and fails the build on invariants"
 documentation = "https://docs.rs/vexrs-build"
 readme = "README.md"
 version.workspace = true

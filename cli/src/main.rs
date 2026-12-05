@@ -14,8 +14,6 @@ use vexrs_policy::{
 };
 
 const HELP: &str = "\
-vexrs (v0.0.1)
-
 USO:
     vexrs new app <nome> [--dir <DIR>] [--force]
     vexrs new service <nome> --surface <api|portal|admin|internal> [--dir <DIR>] [--package <PKG>] [--force]
@@ -25,6 +23,7 @@ USO:
     vexrs explain <Método> [--proto <DIR>...] [--demo | --demo-ok] [--as <ATOR>] [--scope <ESCOPO>] [--outsider]
     vexrs doctor  [--strict]
     vexrs help
+    vexrs --version
 
 NOTAS:
     Sem --demo/--demo-ok, lê os diretórios informados em --proto (ou detecta `proto` e `examples/notes/proto`).
@@ -33,6 +32,14 @@ NOTAS:
     --as       ANONYMOUS | MEMBER | ADMIN_ROLE | PLATFORM_ADMIN | API_KEY | SERVICE | CONFLICT
     --scope    TENANT | ORGANIZATION | USER | RESOURCE | NONE
 ";
+
+fn banner() -> String {
+    format!(
+        "vexrs {} · {}",
+        env!("CARGO_PKG_VERSION"),
+        vexrs_core::TAGLINE
+    )
+}
 
 fn default_proto_dirs() -> Vec<PathBuf> {
     let mut dirs = Vec::new();
@@ -163,7 +170,7 @@ fn cmd_check(args: &[String]) -> ExitCode {
         let violations = validate(&model, &opts);
         if violations.is_empty() {
             println!(
-                "vexrs check: {} métodos, nenhuma violação.",
+                "vexrs check: {} métodos verificados, nenhuma violação.",
                 model.method_count()
             );
             ExitCode::SUCCESS
@@ -416,7 +423,7 @@ fn run_doctor_checks() -> Vec<DoctorCheck> {
 }
 
 fn format_doctor_checks(checks: &[DoctorCheck]) -> String {
-    let mut out = String::from("vexrs doctor:\n\n");
+    let mut out = format!("{}\n\nvexrs doctor:\n\n", banner());
     for c in checks {
         let tag = match c.status {
             DoctorStatus::Ok => "[OK]   ",
@@ -658,8 +665,12 @@ fn main() -> ExitCode {
         Some("report") => cmd_report(&args[1..]),
         Some("explain") => cmd_explain(&args[1..]),
         Some("doctor") => cmd_doctor(&args[1..]),
+        Some("--version") | Some("-V") => {
+            println!("{}", banner());
+            ExitCode::SUCCESS
+        }
         Some("help") | Some("--help") | Some("-h") | None => {
-            print!("{}", HELP);
+            print!("{}\n\n{}", banner(), HELP);
             ExitCode::SUCCESS
         }
         Some(other) => {
@@ -672,6 +683,12 @@ fn main() -> ExitCode {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn banner_contains_the_official_tagline() {
+        assert!(banner().contains("Verified EXposure Rules for Services"));
+        assert!(banner().contains(env!("CARGO_PKG_VERSION")));
+    }
 
     #[test]
     fn explain_cli_parses_spec_example() {
@@ -747,6 +764,8 @@ mod tests {
         assert!(app.root.join("proto/vexrs/policy/v1/policy.proto").exists());
         assert!(app.root.join("server/build.rs").exists());
         assert!(app.root.join("web/src/transport.ts").exists());
+        let app_readme = std::fs::read_to_string(app.root.join("README.md")).unwrap();
+        assert!(app_readme.contains(vexrs_core::TAGLINE));
 
         let svc = scaffold::scaffold_new_service(
             "invoices",
@@ -757,6 +776,8 @@ mod tests {
         )
         .unwrap();
         assert!(svc.proto_file.exists());
+        let svc_proto = std::fs::read_to_string(&svc.proto_file).unwrap();
+        assert!(svc_proto.contains(vexrs_core::TAGLINE));
         assert!(app
             .root
             .join("server/src/services/invoices/error.rs")

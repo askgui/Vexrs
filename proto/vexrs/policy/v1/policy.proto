@@ -1,3 +1,6 @@
+// Vexrs: Verified EXposure Rules for Services.
+// This file defines the exposure rules (service, method and field policies) declared next to the contract.
+//
 // Política declarada ao lado do contrato (spec §6).
 // Regra de ouro: todo enum tem *_UNSPECIFIED = 0 e UNSPECIFIED é ERRO no boot/build.
 //

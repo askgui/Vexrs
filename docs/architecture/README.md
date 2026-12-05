@@ -1,8 +1,20 @@
-# Vexrs Architecture
+# Vexrs: Verified EXposure Rules for Services
 
 > **Rust + TypeScript framework for the front-end / back-end RPC boundary.** Single `.proto` contract, access policy declared next to each method, server-resolved identity, and compile/boot checks that refuse to start when the policy is incomplete.
+> *"Verified" means checked automatically at build, boot, and test time. It is not a formal proof.*
 
 **Stage:** Pre-`v1.0` (`v0.x`, `publish = false`). The core Rust crates, TypeScript packages, CLI, and offline conformance suite are implemented and tested offline. Real Postgres (`sqlx`), audited RustCrypto primitives for `JobContext`, MSRV measurement, and live browser testing with `buf` are tracked on the [Roadmap](../roadmap.md).
+
+## The Name
+
+**V**erified · **EX**posure · **R**ules for **S**ervices (**Vexrs**):
+
+| Word | What it means in the codebase |
+|---|---|
+| **Verified** | Invariants I1–I13 (`vexrs-policy`), build/boot refusal (`vexrs-build`, `Vexrs::builder().build()`), policy sweeps and isolation tests (`vexrs-testing`). Checked automatically at build, boot, and test time — not a formal proof |
+| **EXposure** | What each RPC exposes and to whom: `auth`, `min_role`, `scope`, `api_key`, `rate`, `idempotent` |
+| **Rules** | `ServicePolicy`, `MethodPolicy`, and `FieldPolicy` declared in `.proto` |
+| **Services** | gRPC services (`NotesService`, etc.) |
 
 ## Documentation Map
 
@@ -80,6 +92,8 @@ Example: a JWT-authenticated user calls `NotesService/DeleteNote`.
 
 | Term | Definition |
 |---|---|
+| **Exposure rule** | Access policy declared in `.proto` for a service, method, or field (`ServicePolicy`, `MethodPolicy`, `FieldPolicy`): who may call, in what scope, with what role, and under what limits |
+| **Verified** | Checked automatically at build (`vexrs-build`), boot (`Vexrs::builder().build()`), and test time (`vexrs-testing`). Not a formal proof |
 | **Contract** | `.proto` files defining services, messages, and access policy |
 | **Descriptor set** | Compiled binary representation of `.proto` files including custom options |
 | **Surface** | Service grouping sharing caller kind and authentication (`API`, `PORTAL`, `ADMIN`, `INTERNAL`) |

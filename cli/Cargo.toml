@@ -1,6 +1,6 @@
 [package]
 name = "vexrs-cli"
-description = "CLI for Vexrs contract policy checks, reporting, offline explain, scaffolding, and codegen"
+description = "Command-line tool for Vexrs, Verified EXposure Rules for Services: check, report, explain, doctor, new, and gen"
 documentation = "https://docs.rs/vexrs-cli"
 readme = "README.md"
 version.workspace = true
@@ -23,4 +23,5 @@ path = "src/main.rs"
 
 [dependencies]
 vexrs-build.workspace = true
+vexrs-core.workspace = true
 vexrs-policy.workspace = true

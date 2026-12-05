@@ -1,6 +1,9 @@
 # Vexrs
 
+**Verified EXposure Rules for Services** *(regras de exposição verificadas para serviços)*.
+
 > **Framework Rust + TypeScript para a fronteira RPC entre front-end e back-end.** Contrato único (`.proto`), política de acesso declarada ao lado de cada método, identidade resolvida no servidor e verificação em build/boot que **recusa iniciar** quando a política está incompleta.
+> *"Verified" significa verificado automaticamente no build, no boot e nos testes. Não é prova formal.*
 
 > **Status:** Pré-`v1.0` (`v0.x`, `publish = false`). O núcleo Rust, pacotes TypeScript, CLI e suíte de conformidade offline estão implementados; os portões externos (RustCrypto no `JobContext`, medição de MSRV, Postgres real e teste e2e em navegador) estão em [`docs/roadmap.md`](docs/roadmap.md).
 > **Licença:** `MIT OR Apache-2.0` + DCO 1.1 (`Signed-off-by`; veja [`CONTRIBUTING.md`](CONTRIBUTING.md)).

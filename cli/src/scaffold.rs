@@ -249,6 +249,7 @@ export const transport = createVexrsTransport({
 
     let readme = format!(
         "# {0}\n\n\
+         > Built with Vexrs: {1}.\n\n\
          Projeto criado com `vexrs new app {0}`.\n\n\
          ## Próximos passos\n\n\
          ```bash\n\
@@ -256,7 +257,8 @@ export const transport = createVexrsTransport({
          vexrs check   # vai recusar até preencher os TODOs de política no .proto\n\
          vexrs gen     # compila descriptor + tipos TypeScript via buf\n\
          ```\n",
-        app_kebab
+        app_kebab,
+        vexrs_core::TAGLINE
     );
 
     let files: Vec<(PathBuf, String)> = vec![
@@ -322,7 +324,8 @@ pub fn scaffold_new_service(
 
     // Never generate a permissive-by-default policy; UNSPECIFIED values force explicit choices.
     let proto_content = format!(
-        "// Policy intentionally incomplete: replace TODOs before running `vexrs check`.\n\
+        "// Vexrs: {tagline}.\n\
+         // Policy intentionally incomplete: replace TODOs before running `vexrs check`.\n\
          syntax = \"proto3\";\n\n\
          package {package};\n\n\
          import \"vexrs/policy/v1/policy.proto\";\n\n\
@@ -370,6 +373,7 @@ pub fn scaffold_new_service(
          message Create{pascal}Response {{\n\
          \x20 {pascal}Item item = 1;\n\
          }}\n",
+        tagline = vexrs_core::TAGLINE,
         package = package,
         pascal = pascal,
         surface = surface.as_str(),

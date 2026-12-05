@@ -1,6 +1,6 @@
 [package]
 name = "vexrs-core"
-description = "Core types for Vexrs: roles, actors, authorized state, tenant scope, and typed IDs"
+description = "Core types for Vexrs, Verified EXposure Rules for Services: roles, actors, authorized state, tenant scope, and typed IDs"
 documentation = "https://docs.rs/vexrs-core"
 readme = "README.md"
 version.workspace = true

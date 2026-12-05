@@ -14,6 +14,11 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     tracing_subscriber::fmt::init();
 
     let vexrs = Arc::new(vexrs_builder().build()?);
+    tracing::info!(
+        tagline = vexrs_core::TAGLINE,
+        methods = vexrs.model().method_count(),
+        "exposure rules verified"
+    );
     let addr: SocketAddr = std::env::var("VEXRS_ADDR")
         .unwrap_or_else(|_| "127.0.0.1:8080".to_string())
         .parse()?;

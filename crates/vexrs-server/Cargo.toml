@@ -1,6 +1,6 @@
 [package]
 name = "vexrs-server"
-description = "Tonic/Tower server gate, authenticators, context resolution, and boot-time policy verification for Vexrs"
+description = "Tonic/Tower server gate for Vexrs: authentication, exposure-rule enforcement, context resolution, and boot-time verification"
 documentation = "https://docs.rs/vexrs-server"
 readme = "README.md"
 version.workspace = true
