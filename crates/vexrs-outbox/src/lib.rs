@@ -1,6 +1,6 @@
 //! # vexrs-outbox
 //!
-//! Outbox transacional opcional do Vexrs (spec §7.10, `CONVENTIONS.md`).
+//! Opt-in transactional outbox for Vexrs (see `CONVENTIONS.md`).
 //!
 //! A mudança de dados e os eventos a despachar (webhook, e-mail, integração)
 //! são gravados de forma atômica na mesma unidade transacional, e um worker
@@ -253,9 +253,8 @@ impl InMemoryOutboxStore {
         Self::default()
     }
 
-    /// Executa a operação de domínio e, apenas se ela tiver sucesso, grava todos os
-    /// eventos na outbox dentro da mesma seção crítica. Se a operação de domínio falhar,
-    /// nenhum evento entra na outbox (spec §7.10).
+    /// Runs the domain operation and, only if it succeeds, records all outbox events
+    /// within the same critical section. If the domain operation fails, no event is stored.
     pub fn commit_with<T, E, F>(&self, domain_op: F, events: Vec<NewOutboxEvent>) -> Result<T, E>
     where
         F: FnOnce() -> Result<T, E>,

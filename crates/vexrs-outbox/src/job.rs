@@ -1,6 +1,7 @@
-//! Propagação do contexto de segurança para jobs (`JobContext`, spec §7.13, ADR-024).
+//! Security context propagation for async jobs (`JobContext`).
 //!
-//! **Experimental:** criptografia própria; não usar em produção até H1.2 (veja `docs/HARDENING.md` H1).
+//! **Experimental:** pure-Rust SHA-256/HMAC implementation; do not use in production
+//! until replaced with audited RustCrypto crates.
 //!
 //! Regras implementadas:
 //! - Credenciais reais (`Bearer`, `x-api-key`) nunca entram em `JobContext`.
@@ -23,7 +24,7 @@ use vexrs_errors::VexrsError;
 
 use crate::{ensure_no_credentials, OutboxScope};
 
-/// TTL padrão de um `JobContext` (ADR-024): 15 minutos.
+/// Default TTL for a `JobContext`: 15 minutes.
 pub const DEFAULT_JOB_TTL: Duration = Duration::from_secs(15 * 60);
 /// Tamanho máximo aceito para o envelope codificado antes de qualquer alocação (H1.5).
 pub const MAX_ENVELOPE_LEN: usize = 2048;
@@ -80,7 +81,7 @@ pub enum JobError {
     Replayed(String),
 }
 
-/// Guarda contra replay de `JobContext` por `job_id` (ADR-025).
+/// Replay guard keyed by `job_id` for `JobContext` v2.
 pub trait ReplayGuard: Send + Sync {
     /// Retorna `true` na primeira vez em que `job_id` é visto; `false` se já foi consumido.
     fn first_seen(&self, job_id: &str, expires_at_secs: u64) -> bool;
@@ -121,7 +122,7 @@ impl ReplayGuard for InMemoryReplayGuard {
     }
 }
 
-/// Verificador de revogação de ator após enfileiramento (ADR-024).
+/// Checks whether an actor was revoked after the job was enqueued.
 pub trait RevocationChecker: Send + Sync {
     fn is_user_revoked(&self, user: &UserId) -> bool;
 
@@ -134,7 +135,7 @@ pub trait RevocationChecker: Send + Sync {
     }
 }
 
-/// Contexto mínimo de segurança propagado para workers (spec §7.13).
+/// Minimal security context propagated to async workers.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct JobContext {
     job_id: String,
@@ -245,7 +246,7 @@ impl JobContext {
     }
 }
 
-/// Envelope assinado com HMAC-SHA256 e `key_id` rotacionável (ADR-024).
+/// Signed `JobContext` envelope with HMAC-SHA256 and rotatable `key_id`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SignedJobContext {
     pub key_id: String,
@@ -277,7 +278,7 @@ impl SignedJobContext {
         }
         let parts: Vec<&str> = raw.split('.').collect();
         if parts.len() != 14 {
-            // Rejeita explicitamente envelopes `v1` (13 partes) sem `job_id` (ADR-025).
+            // Explicitly reject legacy 13-part `v1` envelopes lacking `job_id`.
             return Err(JobError::InvalidInput("envelope JobContext malformado"));
         }
         let mut decoded = Vec::with_capacity(parts.len());
@@ -507,7 +508,7 @@ impl VerifiedJob {
         self.context.depth
     }
 
-    /// Única porta de entrada no worker para obter [`TenantScope`] (§7.13 regra 6).
+    /// Sole entry point inside a worker to obtain a verified [`TenantScope`].
     pub fn tenant_scope(&self) -> Result<TenantScope, JobError> {
         match &self.context.scope {
             OutboxScope::Tenant {
