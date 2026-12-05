@@ -1,8 +1,8 @@
-//! Papéis (spec §6.2.1, regra 4).
+//! Authorization roles.
 //!
-//! Papéis de organização têm ordem: `Member < Admin`.
-//! `PlatformAdmin` é um eixo separado, válido só na superfície ADMIN (invariante I11):
-//! não satisfaz papéis de organização e vice-versa.
+//! Organization roles are ordered: `Member < Admin`.
+//! `PlatformAdmin` is a separate axis, valid only on the `ADMIN` surface (invariant I11):
+//! it does not satisfy organization roles and vice versa.
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Role {
@@ -21,8 +21,8 @@ impl Role {
         }
     }
 
-    /// Papel imediatamente abaixo, quando existe. Usado pelo teste de varredura (§13.1).
-    /// `Member` e `PlatformAdmin` não têm papel abaixo.
+    /// Immediately lower role, when one exists (used by policy sweep tests).
+    /// `Member` and `PlatformAdmin` have no lower role.
     pub fn below(self) -> Option<Role> {
         match self {
             Role::Member => None,

@@ -1,4 +1,4 @@
-//! Nomes de headers do protocolo de fio (spec §11.1).
+//! Wire protocol header names.
 
 /// Escopo pedido pelo cliente: `<org>/<tenant>` (tenant vazio = escopo de organização).
 pub const CONTEXT: &str = "x-vexrs-context";
@@ -10,9 +10,9 @@ pub const PORTAL_TOKEN: &str = "x-vexrs-token";
 pub const IDEMPOTENCY_KEY: &str = "idempotency-key";
 /// Resposta veio do cache de idempotência.
 pub const IDEMPOTENT_REPLAY: &str = "x-vexrs-idempotent-replay";
-/// Versão do protocolo (ADR-005).
+/// Wire protocol version header name.
 pub const VERSION: &str = "x-vexrs-version";
-/// Versão corrente do protocolo de fio suportada pelo servidor/cliente (ADR-005).
+/// Current wire protocol version supported by server and client.
 pub const PROTOCOL_VERSION: &str = "1";
 /// Tempo de espera em segundos (em `ResourceExhausted` / `Aborted`).
 pub const RETRY_AFTER: &str = "retry-after";

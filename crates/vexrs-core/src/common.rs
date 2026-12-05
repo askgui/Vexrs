@@ -1,4 +1,4 @@
-//! Tipos comuns equivalentes a `proto/vexrs/common/v1/common.proto` (spec §10.2).
+//! Common wire types matching `proto/vexrs/common/v1/common.proto`.
 //!
 //! Decimais e dinheiro são representados como texto validado (`DecimalText`),
 //! evitando imprecisão de ponto flutuante (`f64`/`double`).

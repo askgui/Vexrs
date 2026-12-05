@@ -1,4 +1,4 @@
-//! Segredos que nunca aparecem em log (spec §7.9, §12.1).
+//! Secret wrappers that never leak sensitive values in logs.
 
 use std::fmt;
 

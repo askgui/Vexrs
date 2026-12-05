@@ -1,12 +1,12 @@
 //! # vexrs-core
 //!
-//! Tipos centrais do Vexrs (spec §2, §7.3, §7.6):
+//! Core Vexrs domain and boundary types:
 //!
-//! - [`Role`]: papéis ordenados.
-//! - [`Actor`] e [`AuthorizedState`]: o único lugar de onde o handler obtém escopo e ator.
-//! - [`typed_id!`]: IDs nominais no lugar de `String` crua.
-//! - [`SecretString`]: segredo que nunca aparece em log.
-//! - [`headers`]: nomes dos headers do protocolo de fio (spec §11).
+//! - [`Role`]: ordered authorization roles.
+//! - [`Actor`] and [`AuthorizedState`]: the sole source of caller scope and identity for handlers.
+//! - [`typed_id!`]: nominal IDs instead of raw `String` values.
+//! - [`SecretString`]: redacted secret wrapper that never leaks in logs.
+//! - [`headers`]: wire protocol header names.
 
 pub mod common;
 pub mod headers;

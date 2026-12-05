@@ -1,6 +1,6 @@
-//! Estado autorizado: resultado de autenticação + resolução de contexto (spec §2.5).
+//! Authorized state produced by authentication and context resolution.
 //!
-//! O handler obtém escopo e ator **apenas** daqui, nunca do corpo da requisição.
+//! Handlers obtain scope and actor **only** from this type, never from request payloads.
 
 use crate::{OrganizationId, Role, TenantId, UserId};
 use std::fmt;
@@ -38,7 +38,7 @@ pub enum AuthorizedState {
     },
 }
 
-/// Escopo de tenant opaco: só pode ser construído a partir de [`AuthorizedState`] (spec §7.11).
+/// Opaque tenant scope: constructible only from [`AuthorizedState`] or verified job contexts.
 ///
 /// Código da aplicação não consegue instanciar este tipo diretamente:
 /// ```compile_fail
