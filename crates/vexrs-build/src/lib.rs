@@ -1,4 +1,4 @@
-//! # vexrs-build (protótipo da §8)
+//! # vexrs-build
 //!
 //! Compila `.proto` via `protoc` preservando os bytes brutos do `FileDescriptorSet`,
 //! lê as extensões `(vexrs.policy.v1.service/method/field)` diretamente dos bytes
@@ -56,11 +56,11 @@ pub enum BuildCheckError {
         method: String,
         type_name: String,
     },
-    /// Serviço declarado em arquivo `.proto` sem diretiva `package` (ADR-026).
+    /// Service declared in a `.proto` file without a `package` directive.
     MissingPackage {
         service: String,
     },
-    /// Arquivo `.proto` com sintaxe não suportada (ex.: `proto2`, ADR-026).
+    /// `.proto` file using an unsupported syntax (e.g., `proto2` instead of `proto3`).
     UnsupportedSyntax {
         file: String,
         syntax: String,
@@ -94,12 +94,12 @@ impl fmt::Display for BuildCheckError {
             ),
             BuildCheckError::MissingPackage { service } => write!(
                 f,
-                "serviço `{}` sem diretiva `package` (ADR-026 exige pacote versionado `<app>.<superfície>.<feature>.vN`)",
+                "serviço `{}` sem diretiva `package` (exige pacote versionado `<app>.<superfície>.<feature>.vN`)",
                 service
             ),
             BuildCheckError::UnsupportedSyntax { file, syntax } => write!(
                 f,
-                "arquivo `{}` usa sintaxe `{}` não suportada; use `syntax = \"proto3\"` (ADR-026)",
+                "arquivo `{}` usa sintaxe `{}` não suportada; use `syntax = \"proto3\"`",
                 file, syntax
             ),
             BuildCheckError::Violations(vs) => write!(f, "{}", format_violations(vs)),
@@ -863,7 +863,7 @@ mod tests {
         let raw_bytes = compile_descriptor_bytes(&[vexrs_proto.as_path(), notes_proto.as_path()])
             .expect("compilação com protoc");
 
-        // Armadilha da §8: decodificar e reencodar via prost_types descarta extensões customizadas.
+        // Pitfall: decoding and re-encoding via prost_types drops unknown custom extensions.
         let prost_set = prost_types::FileDescriptorSet::decode(raw_bytes.as_slice()).unwrap();
         let stripped_bytes = prost_set.encode_to_vec();
 

@@ -131,7 +131,7 @@ fn matrix_streaming_methods_decode_and_idempotent_streaming_fails_i13() {
     assert!(!methods[1].client_streaming && methods[1].server_streaming);
     assert!(methods[2].client_streaming && methods[2].server_streaming);
 
-    // Ativar idempotent=true num método streaming dispara I13 (ADR-026).
+    // Setting idempotent=true on a streaming RPC triggers invariant I13.
     model.services[0].methods[0]
         .policy
         .as_mut()
