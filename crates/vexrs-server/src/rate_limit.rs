@@ -33,18 +33,10 @@ struct Window {
     seq: u64,
 }
 
+#[derive(Default)]
 struct RateLimiterMap {
     map: HashMap<String, Window>,
     next_seq: u64,
-}
-
-impl Default for RateLimiterMap {
-    fn default() -> Self {
-        Self {
-            map: HashMap::new(),
-            next_seq: 0,
-        }
-    }
 }
 
 impl RateLimiterMap {

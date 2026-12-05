@@ -103,13 +103,10 @@ where
     /// Insere atribuindo organização e tenant apenas a partir de `scope`.
     pub fn insert(&self, scope: &TenantScope, id: Id, data: T) -> ScopedRecord<T> {
         let rec = ScopedRecord::bind(scope, data);
-        self.rows
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .insert(
-                (scope.organization().clone(), scope.tenant().clone(), id),
-                rec.clone(),
-            );
+        self.rows.lock().unwrap_or_else(|e| e.into_inner()).insert(
+            (scope.organization().clone(), scope.tenant().clone(), id),
+            rec.clone(),
+        );
         rec
     }
 
@@ -306,10 +303,10 @@ impl RlsSessionAdapter for InMemoryRlsAdapter {
                 .lock()
                 .unwrap_or_else(|e| e.into_inner())
                 .push((
-                scope.organization().clone(),
-                scope.tenant().clone(),
-                stmts.clone(),
-            ));
+                    scope.organization().clone(),
+                    scope.tenant().clone(),
+                    stmts.clone(),
+                ));
             Ok(Box::new(MemoryScopedSession {
                 scope: scope.clone(),
                 statements: stmts,

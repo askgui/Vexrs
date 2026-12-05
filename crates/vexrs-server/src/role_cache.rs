@@ -52,18 +52,10 @@ struct CachedEntry {
     seq: u64,
 }
 
+#[derive(Default)]
 struct RoleCacheMap {
     map: HashMap<RoleCacheKey, CachedEntry>,
     next_seq: u64,
-}
-
-impl Default for RoleCacheMap {
-    fn default() -> Self {
-        Self {
-            map: HashMap::new(),
-            next_seq: 0,
-        }
-    }
 }
 
 impl RoleCacheMap {

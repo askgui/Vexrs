@@ -302,7 +302,10 @@ impl InMemoryOutboxStore {
     }
 
     pub fn all_events(&self) -> Vec<OutboxEvent> {
-        self.events.lock().unwrap_or_else(|e| e.into_inner()).clone()
+        self.events
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone()
     }
 }
 

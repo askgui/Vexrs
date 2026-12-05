@@ -5,7 +5,7 @@
 
 **Status do documento:** especificação de design histórica (`v0.4-draft`). Incorpora três rodadas de revisão (Apêndice D).
 
-> **Nota de atualização:** Este arquivo preserva a especificação original `v0.4-draft` usada para guiar a construção inicial. Para ver o documento sincronizado com o que já está implementado e testado hoje (`v0.0`–`v0.8` offline) e o que permanece pendente para `v1.0`, consulte [`docs/Whitepaper.md`](Whitepaper.md).
+> **Nota de atualização:** Este arquivo preserva a especificação original `v0.4-draft` usada para guiar a construção inicial. Para ver a documentação sincronizada com o que já está implementado e testado hoje, consulte [`docs/architecture/README.md`](../architecture/README.md).
 **Convenção de marcação usada em todo o texto:**
 
 | Marca | Significado |
