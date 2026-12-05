@@ -1,7 +1,6 @@
 {
   "name": "@vexrs/client",
   "version": "0.0.1",
-  "private": true,
   "description": "Vexrs client for TypeScript, Verified EXposure Rules for Services: gRPC-Web transport and policy-aware interceptors.",
   "license": "MIT OR Apache-2.0",
   "repository": {
