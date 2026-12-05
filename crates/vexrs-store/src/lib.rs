@@ -1,7 +1,7 @@
 //! # vexrs-store
 //!
-//! Pacote opcional (opt-in) de isolamento na persistência (spec §7.11, ADR-020).
-//! **Não** é um ORM nem um construtor de consultas (spec §1.3).
+//! Opt-in persistence isolation helpers.
+//! **Not** an ORM or query builder.
 //!
 //! Oferece:
 //! - Reexportação de [`TenantScope`] (só o framework sabe construir via `AuthorizedState`).
@@ -50,7 +50,7 @@ pub struct ScopedRecord<T> {
 }
 
 impl<T> ScopedRecord<T> {
-    /// Atribui `organization` e `tenant` exclusivamente a partir de `&TenantScope` (§7.11 b).
+    /// Assigns `organization` and `tenant` exclusively from `&TenantScope`.
     pub fn bind(scope: &TenantScope, data: T) -> Self {
         Self {
             organization: scope.organization().clone(),
@@ -70,8 +70,8 @@ impl<T> ScopedRecord<T> {
 
 type ScopedRowMap<Id, T> = HashMap<(OrganizationId, TenantId, Id), ScopedRecord<T>>;
 
-/// Tabela em memória escopada por [`TenantScope`]: toda operação exige `&TenantScope`,
-/// e acesso a recurso de outro tenant devolve `NotFound` (§11.3).
+/// In-memory table scoped by [`TenantScope`]: every operation requires `&TenantScope`,
+/// and cross-tenant lookups return `NotFound`.
 #[derive(Debug, Clone)]
 pub struct InMemoryScopedTable<Id, T>
 where
@@ -168,7 +168,7 @@ where
     }
 }
 
-/// Configuração e geração segura de comandos RLS para Postgres (spec §7.11 d).
+/// Postgres RLS configuration and safe `set_config` / DDL statement generation.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PostgresRls {
     pub org_setting: &'static str,
@@ -336,7 +336,7 @@ mod tests {
 
         assert!(table.get(&acme, &"note_1".into()).is_ok());
 
-        // Mesmo slug de tenant ("prod"), organização diferente -> NotFound (§11.3).
+        // Same tenant slug ("prod") under a different organization -> NotFound.
         let err = table.get(&globex, &"note_1".into()).unwrap_err();
         assert_eq!(err.code(), vexrs_errors::Code::NotFound);
 
