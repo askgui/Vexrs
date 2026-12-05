@@ -282,7 +282,8 @@ impl InMemoryOutboxStore {
         }
 
         let n = self.seq.fetch_add(1, Ordering::SeqCst) + 1;
-        let id = OutboxId::from_proto(&format!("outbox_{}", n)).expect("id gerado válido");
+        // Invariant: "outbox_<u64>" is 8..=27 ASCII alphanumeric/underscore characters, so validation cannot fail.
+        let id = OutboxId::from_proto(&format!("outbox_{}", n)).expect("valid generated outbox id");
         let rec = OutboxEvent {
             id,
             scope: event.scope,
