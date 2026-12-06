@@ -46,7 +46,7 @@ impl ServiceInfo {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PolicyModel {
-    /// Versão do esquema interno do modelo; impede boot com decoder desatualizado (ADR-030).
+    /// Versão do esquema interno do modelo; impede boot com decoder desatualizado.
     pub schema_version: u32,
     pub services: Vec<ServiceInfo>,
 }

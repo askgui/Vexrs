@@ -40,8 +40,9 @@ buf lint   # when `buf` is installed in PATH
 - `crates/vexrs-core`, `vexrs-policy`, `vexrs-errors` (+ `-derive`), `vexrs-build`: Contract types, raw descriptor policy decoder, invariants I1–I13, typed non-leaking errors.
 - `crates/vexrs-server`, `vexrs-testing`: Gate pipeline (`Vexrs::builder()`, `RequestExt`, authenticators, `RoleCache`, idempotency, rate limit, `SecurityEventSink`) and `TestApp` (`sweep_policy`, `assert_isolated`).
 - `crates/vexrs-outbox`, `vexrs-store`: Opt-in transactional outbox (+ experimental `JobContext`) and `TenantScope` / Postgres RLS helpers.
-- `cli/` (`vexrs`): `check`, `report`, `explain`, `doctor`, `new app|service`, `gen`.
+- `crates/vexrs-cedar`: Opt-in in-process Cedar authorization engine (`AuthorizationEngine`, `GATE` + `RESOURCE` stages, invariants I14–I18, strict validation, `EntityProvider`).
+- `cli/` (`vexrs`): `check` (`--engine cedar`), `report`, `explain` (`--engine cedar`), `doctor`, `new app|service`, `gen` (`--cedar-schema`).
 - `packages/{client,react}`: `@vexrs/client` (gRPC-Web transport & interceptors) and `@vexrs/react` (`VexrsProvider`, `useQuery`, `useMutation`).
-- `examples/notes/server`, `skills/`, `tests/{conformance,security}/`: Reference Tonic/gRPC-Web server, AI agent skills, and protocol conformance tests (`C-001`..`C-010`).
+- `examples/notes/server`, `skills/`, `tests/{conformance,security}/`: Reference Tonic/gRPC-Web server, AI agent skills, and protocol conformance tests (`C-001`..`C-020`).
 
 See [`CHANGELOG.md`](CHANGELOG.md) for implemented details and [`docs/roadmap.md`](docs/roadmap.md) for remaining pre-`v1.0` work.

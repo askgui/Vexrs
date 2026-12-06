@@ -125,7 +125,7 @@ pub enum RateKey {
     ByTenant,
 }
 
-/// Em quais pontos o motor de autorização plugável é consultado (ADR-030).
+/// Em quais pontos o motor de autorização plugável é consultado.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
 pub enum EngineStage {
     #[default]

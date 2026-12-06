@@ -36,8 +36,9 @@ buf lint   # quando `buf` estiver no PATH
 - `crates/vexrs-core`, `vexrs-policy`, `vexrs-errors` (+ `-derive`), `vexrs-build`: tipos do contrato, decoder de política, invariantes I1–I13 e erros tipados sem vazamento.
 - `crates/vexrs-server`, `vexrs-testing`: pipeline do gate (`Vexrs::builder()`, `RequestExt`, autenticadores, `RoleCache`, idempotência, rate limit, `SecurityEventSink`) e `TestApp` (`sweep_policy`, `assert_isolated`).
 - `crates/vexrs-outbox`, `vexrs-store`: outbox transacional opt-in (+ `JobContext` experimental) e helpers `TenantScope` / Postgres RLS.
-- `cli/` (`vexrs`): `check`, `report`, `explain`, `doctor`, `new app|service`, `gen`.
+- `crates/vexrs-cedar`: plugin opt-in de motor de autorização Cedar em processo (`AuthorizationEngine`, estágios `GATE` + `RESOURCE`, invariantes I14–I18, validação estrita, `EntityProvider`).
+- `cli/` (`vexrs`): `check` (`--engine cedar`), `report`, `explain` (`--engine cedar`), `doctor`, `new app|service`, `gen` (`--cedar-schema`).
 - `packages/{client,react}`: `@vexrs/client` (gRPC-Web e interceptors) e `@vexrs/react` (`VexrsProvider`, `useQuery`, `useMutation`).
-- `examples/notes/server`, `skills/`, `tests/{conformance,security}/`: servidor de prova, skills para agentes e suíte de conformidade (`C-001`..`C-010`).
+- `examples/notes/server`, `skills/`, `tests/{conformance,security}/`: servidor de prova, skills para agentes e suíte de conformidade (`C-001`..`C-020`).
 
 Consulte o [`CHANGELOG.md`](CHANGELOG.md) para o histórico do que já existe e [`docs/roadmap.md`](docs/roadmap.md) para as pendências pré-`v1.0`.
