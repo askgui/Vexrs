@@ -1,6 +1,6 @@
 # ADR 011: Carregamento do descriptor sem perder options customizadas
 
-- **Status:** aceita (validada no protótipo da §8)
+- **Status:** aceita (validada em protótipo)
 - **Data:** 2026-12-04
 
 ## Problema

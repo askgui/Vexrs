@@ -1,4 +1,4 @@
-# Suíte de conformidade do protocolo (spec §13.6). Independente de linguagem.
+# Suíte de conformidade do protocolo. Independente de linguagem.
 # Ainda não há executor: o runner é parte do `vexrs-testing` (Dia 7).
 # Cada cenário descreve uma chamada e a resposta esperada.
 version: 1

@@ -4,7 +4,7 @@
 - **Data:** 2026-12-04
 
 ## Problema
-O protocolo de fio do Vexrs (spec §11) trafega headers padronizados (`Authorization`, `x-api-key`, `x-vexrs-token`, `x-vexrs-context`, `idempotency-key`, `retry-after`) independentemente do nome do pacote Protobuf de negócio. Sem versionamento explícito do protocolo, mudanças futuras na semântica dos headers ou regras de negociação podem quebrar clientes antigos silenciosamente.
+O protocolo de fio do Vexrs ([especificação](../spec/wire-protocol.md)) trafega headers padronizados (`Authorization`, `x-api-key`, `x-vexrs-token`, `x-vexrs-context`, `idempotency-key`, `retry-after`) independentemente do nome do pacote Protobuf de negócio. Sem versionamento explícito do protocolo, mudanças futuras na semântica dos headers ou regras de negociação podem quebrar clientes antigos silenciosamente.
 
 ## Alternativas
 1. **Usar `x-vexrs-version` desde o início** (versão `"1"`), com adoção gradual (header ausente tratado como `"1"`) e rejeição explícita para versões incompatíveis.

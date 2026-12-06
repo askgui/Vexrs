@@ -992,7 +992,7 @@ message FilterResponse {}
     }
 
     /// Constrói um `FileDescriptorSet` binário mínimo com extensão `(vexrs.policy.v1.method)` preservada
-    /// cujo `input_type` aponta para um tipo ausente do conjunto, para testar falha fechada (E1 / H2.1).
+    /// cujo `input_type` aponta para um tipo ausente do conjunto, para testar falha fechada.
     fn encode_varint_u64(mut v: u64, out: &mut Vec<u8>) {
         loop {
             let mut b = (v & 0x7f) as u8;

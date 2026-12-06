@@ -1,4 +1,4 @@
-/** Helpers TypeScript correspondentes a `vexrs.common.v1` (spec §10.2). */
+/** Helpers TypeScript correspondentes a `vexrs.common.v1`. */
 
 export interface ProtoDecimal {
   value: string;

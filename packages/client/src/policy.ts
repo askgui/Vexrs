@@ -12,7 +12,7 @@ export type MethodRef = {
 export type MethodPolicyResolver = (method: MethodRef) => MethodPolicyMeta | undefined;
 
 /**
- * Resolve metadados `idempotent` e `readOnly` do método (spec §9.5).
+ * Resolve metadados `idempotent` e `readOnly` do método.
  * Usa primeiro o callback explícito (quando fornecido) e faz fallback para
  * `idempotency_level` padrão do Protobuf (`NO_SIDE_EFFECTS = 1`, `IDEMPOTENT = 2`).
  */

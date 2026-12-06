@@ -1,15 +1,15 @@
 # Changelog
 
-Todas as mudanças relevantes deste repositório pré-`v1.0` são documentadas aqui. O projeto segue versionamento semântico a partir da `v1.0` (`publish = false` até conclusão dos portões em [`docs/roadmap.md`](docs/roadmap.md)).
+Todas as mudanças relevantes deste repositório pré-`v1.0` são documentadas aqui. O projeto segue versionamento semântico a partir da `v1.0`; as versões `0.0.x` são prévias instáveis e reservas de nome (portões para a `v1.0` em [`docs/roadmap.md`](docs/roadmap.md)).
 
 ## [Unreleased]
 
 ### Adicionado
-- Plano de endurecimento (frentes H1–H5 + achados E1–E6, consolidados em [`docs/roadmap.md`](docs/roadmap.md)) e [`docs/QUICKSTART.md`](docs/QUICKSTART.md).
+- Plano de endurecimento consolidado em [`docs/roadmap.md`](docs/roadmap.md) e [`docs/QUICKSTART.md`](docs/QUICKSTART.md).
 - ADRs `025`–`029` (replay no `JobContext`, streaming/I13 e `scan_depth`, decoder manual + `protoc >= 3.15`, `vexrs-store-postgres` com `sqlx`, política de MSRV).
 - Especificações [`docs/spec/jobcontext.md`](docs/spec/jobcontext.md), [`docs/spec/rls.md`](docs/spec/rls.md), [`docs/msrv.md`](docs/msrv.md) e [`SECURITY.md`](SECURITY.md).
 - Invariante **I13** (`idempotent: true` proibido em RPCs com streaming) e `ValidateOptions::scan_depth` (padrão `1`; flag `--scan-depth` no CLI) em `vexrs-policy`.
-- Matriz de 14 fixtures `.proto` e testes de entrada hostil em `vexrs-build`, além de checagem de versão mínima do `protoc >= 3.15`.
+- Matriz de fixtures `.proto` e testes de entrada hostil em `vexrs-build`, além de checagem de versão mínima do `protoc >= 3.15`.
 - Envelope `JobContext` **v2** (14 campos com `job_id` aleatório de 128 bits), `ReplayGuard`/`InMemoryReplayGuard`, limites de tamanho/TTL/clock skew, chave mínima de 32 bytes, revogação para `ApiKey`/`ResourceHolder` e suíte de vetores FIPS 180-4 + RFC 4231 em `vexrs-outbox`.
 - Testes reais por TCP (HTTP/2 gRPC + HTTP/1.1 gRPC-Web + pré-voo `OPTIONS` + cenários negativos) em `examples/notes/server`.
 - Higiene do repositório: `.gitattributes`, `deny.toml`, `.github/dependabot.yml`, `.github/PULL_REQUEST_TEMPLATE.md` e melhorias no `.github/workflows/ci.yml`.
@@ -21,8 +21,13 @@ Todas as mudanças relevantes deste repositório pré-`v1.0` são documentadas a
   - Subcomandos CLI `vexrs gen --cedar-schema [--check]`, `vexrs check --engine cedar [--deny-warnings] [--review-days N]`, `vexrs explain --engine cedar [--resource-type ...]`, esqueleto `.cedar` em `vexrs new service`, helpers de motor em `vexrs-testing` e suíte de conformidade `C-011`–`C-020`.
 
 ### Corrigido
-- **E1 (falha aberta em `vexrs-build`):** `policy_model_from_descriptor_bytes` passa a rejeitar `input_type` não resolvido (`UnresolvedRequestType`) em vez de cair em lista vazia; rejeita também serviços sem `package` e arquivos `proto2` (ADR-026).
-- **E2 (vazamento em `Debug`):** `JobKeyRing` substitui `Vec<u8>` por `SecretBytes` redigido e com zeragem no `Drop`, removendo `Clone` implícito.
-- **E3 (CORS aberto no exemplo):** `grpc_web_cors_layer()` passa a ler `VEXRS_ALLOWED_ORIGINS` negando origens por padrão (o binário de exemplo configura `http://localhost:5173` explicitamente).
+- **Falha aberta em `vexrs-build`:** `policy_model_from_descriptor_bytes` passa a rejeitar `input_type` não resolvido (`UnresolvedRequestType`) em vez de cair em lista vazia; rejeita também serviços sem `package` e arquivos `proto2` (ADR-026).
+- **Vazamento de chave via `Debug`:** `JobKeyRing` substitui `Vec<u8>` por `SecretBytes` redigido e com zeragem no `Drop`, removendo `Clone` implícito.
+- **CORS aberto no exemplo:** `grpc_web_cors_layer()` passa a ler `VEXRS_ALLOWED_ORIGINS` negando origens por padrão (o binário de exemplo configura `http://localhost:5173` explicitamente).
 - Removido `.unwrap()` em caminho de requisição em `vexrs-server` (`build_replayed_response` em `gate.rs` falha fechado com `Status::internal`).
-- Corrigida lista de ADRs aceitos e status offline em `docs/FIRST-TASKS.md`.
+
+### Alterado
+- Documentação: removidos rascunhos internos (especificação histórica, desenho preliminar do Cedar e relatório de prontidão); remissões a seções dessa especificação e a códigos internos de plano substituídas por texto autossuficiente.
+- Numeração do ADR de reserva de nomes corrigida para `031` (links e referências em `Cargo.toml`, scripts, roadmap e guia de publicação).
+- `scripts/publish-crates.sh` e `docs/releasing.md`: `vexrs-cedar` incluído na ordem de publicação (dependência de `vexrs-cli`).
+- Status de projeto atualizado: versões `0.0.x` são prévias instáveis; itens implementados mas ainda sem primeira execução no CI (Postgres RLS real, e2e em navegador, MSRV, auditoria de dependências) deixam de ser descritos como verificados.

@@ -28,11 +28,11 @@ use crate::{ensure_no_credentials, OutboxScope};
 
 /// Default TTL for a `JobContext`: 15 minutes.
 pub const DEFAULT_JOB_TTL: Duration = Duration::from_secs(15 * 60);
-/// Tamanho máximo aceito para o envelope codificado antes de qualquer alocação (H1.5).
+/// Tamanho máximo aceito para o envelope codificado antes de qualquer alocação.
 pub const MAX_ENVELOPE_LEN: usize = 2048;
-/// Tolerância padrão de relógio para `issued_at` no futuro (H1.5): 30 segundos.
+/// Tolerância padrão de relógio para `issued_at` no futuro: 30 segundos.
 pub const DEFAULT_CLOCK_SKEW: Duration = Duration::from_secs(30);
-/// Tamanho mínimo recomendado para chaves HMAC-SHA256 (H1.5): 32 bytes.
+/// Tamanho mínimo recomendado para chaves HMAC-SHA256: 32 bytes.
 pub const MIN_HMAC_KEY_LEN: usize = 32;
 
 #[derive(Debug, thiserror::Error, VexrsError)]
@@ -1312,7 +1312,7 @@ mod tests {
 
     #[test]
     fn enforces_envelope_size_min_key_len_max_ttl_and_clock_skew_boundaries() {
-        // Chave mínima de 32 bytes (H1.5): 31 falha, 32 passa.
+        // Chave mínima de 32 bytes: 31 falha, 32 passa.
         assert!(matches!(
             JobKeyRing::new("k1", [0x11u8; 31]),
             Err(JobError::InvalidInput(_))

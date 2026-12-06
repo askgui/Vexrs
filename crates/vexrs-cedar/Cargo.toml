@@ -5,7 +5,7 @@ documentation = "https://docs.rs/vexrs-cedar"
 readme = "README.md"
 version.workspace = true
 edition.workspace = true
-# cedar-policy = "=4.15.0" requires Rust >= 1.89 (ADR-029 / cedar.md §20 D10);
+# cedar-policy = "=4.15.0" requires Rust >= 1.89 (see ADR-029 and ADR-030);
 # isolated here so the core workspace crates keep rust-version = "1.88".
 rust-version = "1.89"
 license.workspace = true

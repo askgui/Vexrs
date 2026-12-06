@@ -2,7 +2,7 @@ const MASK = "[REDACTED]";
 const MAX_DEPTH = 8;
 
 /**
- * Cópia profunda de `value` com os campos sensíveis mascarados (spec §9.2, `redactingLogger`).
+ * Cópia profunda de `value` com os campos sensíveis mascarados (`redactingLogger`).
  * Comparação de nomes sem diferenciar maiúsculas. Limita a profundidade para evitar ciclos.
  */
 export function redact(value: unknown, fields: readonly string[], depth = 0): unknown {

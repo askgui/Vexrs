@@ -72,7 +72,7 @@ Por padrão ele sobe em `127.0.0.1:8080` (configure com `VEXRS_ADDR`) aceitando 
 Os testes de integração reais por TCP em `examples/notes/server/tests/notes_e2e.rs` validam todo o fluxo (HTTP/2, HTTP/1.1 gRPC-Web, pré-voo CORS, idempotência e cenários negativos):
 
 ```bash
-cargo test -p notes-server --offline
+cargo test -p notes-server
 ```
 
 Com o `notes-server` rodando (autenticador demo `Bearer demo:<usuario>:<papel>`), uma chamada sem `Authorization` retorna `UNAUTHENTICATED`, uma chamada como `member` em `DeleteNote` retorna `PERMISSION_DENIED`, e uma nota criada em `acme/prod` não aparece em `globex/prod` (devolvendo `NOT_FOUND`).

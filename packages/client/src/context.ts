@@ -12,7 +12,7 @@ export interface ContextInterceptorOptions {
   /** Hook opcional para renovação de token Bearer quando ausente/expirado (ADR-010). */
   refreshToken?: () => Promise<string | undefined>;
   /**
-   * Organização/tenant atuais. Função injetada, NÃO um roteador (spec §9.1):
+   * Organização/tenant atuais. Função injetada, NÃO um roteador:
    * o framework não conhece react-router, next/router etc.
    */
   getContext?: () => VexrsContext | undefined;
@@ -20,7 +20,7 @@ export interface ContextInterceptorOptions {
 
 /**
  * Anexa **no máximo uma** credencial (`Authorization` | `x-api-key` | `x-vexrs-token`),
- * `x-vexrs-context` e `x-vexrs-version` a toda chamada (spec §9.2, §11.1, §11.2).
+ * `x-vexrs-context` e `x-vexrs-version` a toda chamada.
  */
 export function contextInterceptor(options: ContextInterceptorOptions): Interceptor {
   return (next) => async (req) => {
@@ -35,7 +35,7 @@ export function contextInterceptor(options: ContextInterceptorOptions): Intercep
       (v) => v !== undefined && v.length > 0,
     ).length;
     if (presentCount > 1) {
-      throw new Error("vexrs: envie apenas uma credencial por requisição (§11.2)");
+      throw new Error("vexrs: envie apenas uma credencial por requisição");
     }
 
     if (apiKey) {

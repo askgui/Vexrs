@@ -1,5 +1,7 @@
 ![Vexrs — Verified EXposure Rules for Services](docs/REV.png)
 
+**Sites oficiais:** [vexrs.com](https://vexrs.com) · [rust.engineering](https://rust.engineering)
+
 # Vexrs
 
 **Verified EXposure Rules for Services** *(regras de exposição verificadas para serviços)*.
@@ -7,7 +9,7 @@
 > **Framework Rust + TypeScript para a fronteira RPC entre front-end e back-end.** Contrato único (`.proto`), política de acesso declarada ao lado de cada método, identidade resolvida no servidor e verificação em build/boot que **recusa iniciar** quando a política está incompleta.
 > *"Verified" significa verificado automaticamente no build, no boot e nos testes. Não é prova formal.*
 
-> **Status:** Pré-`v1.0` (`v0.x`, `publish = false`). O núcleo Rust, pacotes TypeScript, CLI e suíte de conformidade offline estão implementados; os portões externos (RustCrypto no `JobContext`, medição de MSRV, Postgres real e teste e2e em navegador) estão em [`docs/roadmap.md`](docs/roadmap.md).
+> **Status:** Pré-`v1.0` (prévias `0.0.x`; API instável, não use em produção). O núcleo Rust, pacotes TypeScript, CLI e suíte de conformidade estão implementados; os portões restantes (primeiras execuções de CI para MSRV, auditoria de dependências, Postgres real e e2e em navegador, mais revisão de segurança externa) estão em [`docs/roadmap.md`](docs/roadmap.md).
 > **Licença:** `MIT OR Apache-2.0` + DCO 1.1 (`Signed-off-by`; veja [`CONTRIBUTING.md`](CONTRIBUTING.md)).
 
 [English version](README.md) · [Quickstart (< 15 min)](docs/QUICKSTART.md) · [Arquitetura](docs/architecture/README.md) · [Especificações](docs/spec/wire-protocol.md) · [ADRs](docs/adr/README.md) · [Limitações conhecidas](docs/known-limitations.md) · [Roadmap](docs/roadmap.md) · [Convenções](CONVENTIONS.md) · [Segurança](SECURITY.md) · [Changelog](CHANGELOG.md)
@@ -25,7 +27,7 @@ Veja o passo a passo completo em [`docs/QUICKSTART.md`](docs/QUICKSTART.md).
 ```bash
 cargo fmt --all -- --check
 cargo clippy --workspace --all-targets --locked -- -D warnings
-cargo test --workspace --locked --offline
+cargo test --workspace --locked
 cargo run -q -p vexrs-cli --locked -- check --report
 pnpm install --frozen-lockfile && pnpm -r typecheck && pnpm -r test && pnpm -r build
 buf lint   # quando `buf` estiver no PATH

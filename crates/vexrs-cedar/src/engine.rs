@@ -491,7 +491,7 @@ impl CedarEngine {
         let authorizer = Authorizer::new();
         let response = authorizer.is_authorized(&request, &snapshot.policies, &entities);
 
-        // Regra de segurança central (§9.2, C-013):
+        // Regra de segurança central (C-013):
         // Cedar ignora políticas que erram na avaliação; qualquer erro em diagnostics torna a decisão NEGAÇÃO.
         if response.diagnostics().errors().next().is_some() {
             return Err(EngineError::new(

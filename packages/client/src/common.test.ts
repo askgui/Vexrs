@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { formatCivilDate, isValidCivilDate, parseDecimalText } from "./common.js";
 
-describe("common helpers (§10.2)", () => {
+describe("common helpers", () => {
   it("validates textual decimals without float conversion", () => {
     expect(parseDecimalText(" 12.34 ")).toBe("12.34");
     expect(parseDecimalText("-0.01")).toBe("-0.01");

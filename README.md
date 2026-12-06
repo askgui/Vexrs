@@ -1,5 +1,7 @@
 ![Vexrs — Verified EXposure Rules for Services](docs/REV.png)
 
+**Official sites:** [vexrs.com](https://vexrs.com) · [rust.engineering](https://rust.engineering)
+
 # Vexrs
 
 **Verified EXposure Rules for Services.**
@@ -7,7 +9,7 @@
 > **Rust + TypeScript RPC boundary framework.** Single `.proto` contract, access policy declared next to each method, server-resolved identity, and compile/boot checks that **refuse to start** when the policy is incomplete.
 > *"Verified" means checked automatically at build, boot, and test time. It is not a formal proof.*
 
-> **Status:** Pre-`v1.0` (`v0.x`, `publish = false`). Core Rust crates, TypeScript packages, CLI, and offline conformance tests are implemented; external integration gates (RustCrypto `JobContext`, MSRV measurement, real Postgres RLS, live browser e2e) are tracked on the [Roadmap](docs/roadmap.md).
+> **Status:** Pre-`v1.0` (`0.0.x` preview releases; API unstable, not for production use). Core Rust crates, TypeScript packages, CLI, and conformance tests are implemented; remaining gates (first CI runs for MSRV, supply-chain audit, live Postgres RLS and browser e2e, plus an external security review) are tracked on the [Roadmap](docs/roadmap.md).
 > **License:** `MIT OR Apache-2.0` + DCO 1.1 (`Signed-off-by`; see [`CONTRIBUTING.md`](CONTRIBUTING.md)).
 
 [Versão em Português](README.pt-BR.md) · [Quickstart (< 15 min)](docs/QUICKSTART.md) · [Architecture](docs/architecture/README.md) · [Specs](docs/spec/wire-protocol.md) · [ADRs](docs/adr/README.md) · [Known Limitations](docs/known-limitations.md) · [Roadmap](docs/roadmap.md) · [Conventions](CONVENTIONS.md) · [Security](SECURITY.md) · [Changelog](CHANGELOG.md)
@@ -15,6 +17,8 @@
 ## Why Vexrs
 
 Typed RPC contracts guarantee data **shape**, not **authorization**. Vexrs binds access policy (`surface`, `auth`, `scope`, `min_role`, `api_key`, `rate`, `idempotent`) directly to `.proto` options, verifies invariants I1–I13 at build and server boot, resolves identity/scope exclusively on the server (`AuthorizedState` / `RequestExt`), and generates a matching TypeScript/React client.
+
+![Vexrs — Three-layer security](docs/vexrs-seguranca-tres-camadas.png)
 
 ## Prerequisites (`protoc >= 3.15`)
 
@@ -29,7 +33,7 @@ See [`docs/QUICKSTART.md`](docs/QUICKSTART.md) for the full walkthrough.
 ```bash
 cargo fmt --all -- --check
 cargo clippy --workspace --all-targets --locked -- -D warnings
-cargo test --workspace --locked --offline
+cargo test --workspace --locked
 cargo run -q -p vexrs-cli --locked -- check --report
 pnpm install --frozen-lockfile && pnpm -r typecheck && pnpm -r test && pnpm -r build
 buf lint   # when `buf` is installed in PATH

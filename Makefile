@@ -8,7 +8,7 @@ lint:
 	cargo clippy --workspace --all-targets -- -D warnings
 
 bench:
-	cargo bench -p vexrs-server --offline
+	cargo bench -p vexrs-server
 
 demo:
 	cargo run -q -p vexrs-cli -- check --demo || true

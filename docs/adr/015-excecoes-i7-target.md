@@ -11,7 +11,7 @@ A invariante I7 bloqueia nomes como `tenant_id`, `organization_id` e `user_id` e
 2. Usar nome explícito diferente (ex.: `target_user_id`) **ou** marcar com `(vexrs.policy.v1.field) = { target: true, reason: "..." }`, impondo I12 e listando exceções no relatório.
 
 ## Decisão
-Adotar a alternativa **2** (spec §6.4, I7 + I12):
+Adotar a alternativa **2** (I7 + I12):
 - Campos fora da lista proibida (`target_user_id`) passam sem exceção.
 - Campos com nome proibido só são aceitos se marcados com `target: true` e `reason` não vazio, restritos a `min_role >= ADMIN_ROLE` (para `user_id`) ou superfície `ADMIN` (para `tenant_id`/`organization_id`/`org_id`).
 - Todas as exceções `target` são contadas e listadas em `vexrs check --report`.

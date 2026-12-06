@@ -2,7 +2,7 @@
 
 ## Current Status
 
-This repository is in **pre-release (`v0.x`, `publish = false`)**.
+This project is in **pre-release (`0.0.x`, unstable API)**. It has not had an external security review yet; do not use it in production.
 
 - **Do not use `examples/notes/server` in production:** its demo authenticators (`DemoBearerAuth`, `DemoApiKeyAuth`) accept static demonstration tokens.
 

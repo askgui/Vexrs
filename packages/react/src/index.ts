@@ -20,7 +20,7 @@ export interface VexrsProviderProps {
   children: ReactNode;
 }
 
-/** Provider raiz do Vexrs: configura transporte gRPC-Web e TanStack Query (spec §9.3). */
+/** Provider raiz do Vexrs: configura transporte gRPC-Web e TanStack Query. */
 export function VexrsProvider({
   transport,
   queryClient,
@@ -55,7 +55,7 @@ export type HasRequestFields<I extends DescMsg, O extends DescMsg = DescMsg> = [
 
 /**
  * Wrapper tipado sobre `useQuery` do `@connectrpc/connect-query`.
- * Quando a requisição tem campos, o parâmetro `input` é obrigatório (spec §9.3, §13.4).
+ * Quando a requisição tem campos, o parâmetro `input` é obrigatório.
  */
 export function useQuery<
   I extends DescMsg,
@@ -78,7 +78,7 @@ export function useQuery<
   return connectUseQuery(schema, args[0], args[1]);
 }
 
-/** Wrapper tipado sobre `useMutation` do `@connectrpc/connect-query` (spec §9.3). */
+/** Wrapper tipado sobre `useMutation` do `@connectrpc/connect-query`. */
 export function useMutation<I extends DescMsg, O extends DescMsg, Ctx = unknown>(
   schema: Parameters<typeof connectUseMutation<I, O, Ctx>>[0],
   options?: UseMutationOptions<I, O, Ctx>,

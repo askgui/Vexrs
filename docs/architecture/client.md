@@ -17,7 +17,7 @@
 Code generation rests on the shared `.proto` contract:
 
 - **Rust:** `vexrs-build` invokes `protoc` (`>= 3.15`) in `build.rs` and embeds raw `DESCRIPTOR_BYTES`.
-- **TypeScript:** `buf generate` (configured in `buf.yaml` and `buf.gen.yaml`) produces `protobuf-es` and `connect-query` bindings (browser end-to-end validation pending `buf` in CI/environment).
+- **TypeScript:** `buf generate` (configured in `buf.yaml` and `buf.gen.yaml`) produces `protobuf-es` and `connect-query` bindings (browser end-to-end validation runs in the CI `browser-e2e` job with Playwright; first run pending).
 - **Browser transport:** Tonic serves gRPC-Web via `tonic-web` with deny-by-default CORS (`VEXRS_ALLOWED_ORIGINS`) exposing `grpc-status`, `grpc-message`, `x-vexrs-version`, `x-vexrs-idempotent-replay`, and `retry-after` ([ADR 014](../adr/014-transporte-navegador.md)).
 - **Types & Errors:** `int64` maps to `bigint` in `protobuf-es`; `vexrs.common.v1.Decimal` carries decimal strings; Rust `VexrsError` `#[code]` maps directly to Connect `Code` with `#[public]` text as the message.
 

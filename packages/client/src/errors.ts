@@ -6,7 +6,7 @@ export interface ErrorInterceptorOptions {
   onError?: (error: ConnectError) => void;
 }
 
-/** Trata `Unauthenticated` com callback e protege contra disparos repetidos (spec §9.2). */
+/** Trata `Unauthenticated` com callback e protege contra disparos repetidos. */
 export function errorInterceptor(options: ErrorInterceptorOptions = {}): Interceptor {
   let unauthenticatedFired = false;
 

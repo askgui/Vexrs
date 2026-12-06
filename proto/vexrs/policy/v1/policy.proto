@@ -1,7 +1,7 @@
 // Vexrs: Verified EXposure Rules for Services.
 // This file defines the exposure rules (service, method and field policies) declared next to the contract.
 //
-// Política declarada ao lado do contrato (spec §6).
+// Política declarada ao lado do contrato.
 // Regra de ouro: todo enum tem *_UNSPECIFIED = 0 e UNSPECIFIED é ERRO no boot/build.
 //
 // Os números de extensão 50100–50102 são do intervalo interno (50000–99999).
@@ -97,7 +97,7 @@ message RateLimit {
 
 message ServicePolicy {
   Surface surface = 1;
-  // Herdado por métodos que omitem `scope` (spec §6.2.1).
+  // Herdado por métodos que omitem `scope`.
   Scope default_scope = 2;
   // Herdado por métodos que omitem `engine` (mesma regra de default_scope).
   EngineStage default_engine_stage = 3;
@@ -117,7 +117,7 @@ message MethodPolicy {
   EnginePolicy engine = 8;
 }
 
-// Marca um campo de requisição como "alvo da operação", não identidade do chamador (spec §6.4).
+// Marca um campo de requisição como "alvo da operação", não identidade do chamador.
 message FieldPolicy {
   bool target = 1;
   // Obrigatório quando target = true (I12).

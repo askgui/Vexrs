@@ -8,7 +8,7 @@ export interface VexrsTransportOptions {
 
 /**
  * Transporte do navegador. Na v0.x é gRPC-Web (tonic-web no servidor), não o
- * protocolo Connect (spec §10.6, ADR-014).
+ * protocolo Connect (ADR-014).
  */
 export function createVexrsTransport(options: VexrsTransportOptions): Transport {
   return createGrpcWebTransport({

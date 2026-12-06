@@ -11,7 +11,7 @@
 2. Registrar globalmente antes do protótipo.
 
 ## Decisão
-Utilizar os números **`50100` (`service`), `50101` (`method`) e `50102` (`field`)** em `proto/vexrs/policy/v1/policy.proto` até a estabilização pré-v1.0, reservando o registro global oficial como critério de lançamento da v1.0 (spec §6.2 e §17).
+Utilizar os números **`50100` (`service`), `50101` (`method`) e `50102` (`field`)** em `proto/vexrs/policy/v1/policy.proto` até a estabilização pré-v1.0, reservando o registro global oficial como critério de lançamento da v1.0.
 
 ## Consequências
 - `vexrs-build` lê diretamente as tags `50100..=50102` do `FileDescriptorSet`.

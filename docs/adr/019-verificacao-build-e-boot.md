@@ -11,7 +11,7 @@ Esperar o servidor subir em produção/staging para descobrir que faltou `Method
 2. Validar estaticamente em `build.rs` / `vexrs check` (via `vexrs-build`) **e** repetir I1–I12 + checagens de configuração (I10, registro de serviços) no boot do servidor.
 
 ## Decisão
-Adotar a alternativa **2** (spec §8.1): `vexrs_build::write_descriptor_and_check` interrompe a compilação em caso de violação, e `Vexrs::builder().build()` executa novamente todas as invariantes estáticas somadas às de runtime no boot.
+Adotar a alternativa **2**: `vexrs_build::write_descriptor_and_check` interrompe a compilação em caso de violação, e `Vexrs::builder().build()` executa novamente todas as invariantes estáticas somadas às de runtime no boot.
 
 ## Consequências
 - Violações de política quebram o build/CI antes mesmo do binário rodar.
