@@ -5,6 +5,7 @@
 //! - [`auth`]: `Authenticator`, `HeaderView`, and credential selection.
 //! - [`context`]: `x-vexrs-context` header parser.
 //! - [`builder`]: `Vexrs::builder()...build()` with boot-time invariant checks.
+//! - [`engine`]: engine-neutral [`AuthorizationEngine`] trait and opaque [`EngineQuery`].
 //! - [`events`]: structured security decision events.
 //! - [`error_layer`]: tower layer that logs and strips `x-vexrs-source-details-bin`.
 //! - [`gate`]: tower authorization gate (`VexrsGateLayer`).
@@ -16,6 +17,7 @@
 pub mod auth;
 pub mod builder;
 pub mod context;
+pub mod engine;
 pub mod error_layer;
 pub mod events;
 pub mod gate;
@@ -36,6 +38,11 @@ pub use auth::{
 };
 pub use builder::{BuildError, Vexrs, VexrsBuilder};
 pub use context::{ContextParseError, RequestedContext};
+pub use engine::{
+    Allowed, AuthorizationEngine, AuthzError, AuthzHandle, DenyAs, EngineCredential,
+    EngineDecision, EngineEnforcement, EngineError, EngineQuery, EngineQueryStage,
+    EngineResourceData, PolicyResource, ResourceAttrValue, ResourceAttrs,
+};
 pub use error_layer::{StripSourceDetailsLayer, StripSourceDetailsService};
 pub use events::{
     Decision, ReasonCode, SamplingSecurityEventSink, SecurityEvent, SecurityEventSink,

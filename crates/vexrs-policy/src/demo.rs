@@ -21,6 +21,7 @@ fn notes_service(methods: Vec<MethodInfo>) -> ServiceInfo {
         policy: Some(ServicePolicy {
             surface: Surface::Api,
             default_scope: Scope::Tenant,
+            ..ServicePolicy::default()
         }),
         methods,
     }
@@ -69,6 +70,7 @@ fn status_service() -> ServiceInfo {
         policy: Some(ServicePolicy {
             surface: Surface::Api,
             default_scope: Scope::None,
+            ..ServicePolicy::default()
         }),
         methods: vec![MethodInfo {
             name: "GetStatus".to_string(),
@@ -92,6 +94,7 @@ fn status_service() -> ServiceInfo {
 pub fn valid_model() -> PolicyModel {
     PolicyModel {
         services: vec![notes_service(valid_notes_methods()), status_service()],
+        ..PolicyModel::default()
     }
 }
 
@@ -118,6 +121,7 @@ pub fn broken_model() -> PolicyModel {
     });
     PolicyModel {
         services: vec![notes_service(methods), status_service()],
+        ..PolicyModel::default()
     }
 }
 

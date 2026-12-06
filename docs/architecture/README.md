@@ -21,10 +21,11 @@
 - [Core Concepts & Design Principles](concepts.md) — Contract, Surface, Scope, Actor, `AuthorizedState`, three security pillars, and related work.
 - [Contract, Policy & Boot Verification](policy-reference.md) — `.proto` option definitions, resolution rules, `target` exceptions, and invariants I1–I13.
 - [Rust Server](server.md) — Builder, authenticators, `RequestExt`, thin handlers, `VexrsError`, typed IDs, idempotency, rate limit, telemetry, outbox, persistence isolation, decision events, and `JobContext`.
+- [Pluggable Cedar Engine](cedar-engine.md) — Opt-in ABAC with `vexrs-cedar`, `GATE`/`RESOURCE` stages, invariants I14–I18, shadow mode, and Cedar CLI checks.
 - [TypeScript Client, Interop & CLI](client.md) — `@vexrs/client`, `@vexrs/react`, gRPC-Web transport, `buf` codegen, CLI commands, and AI agent skills.
-- [Wire Protocol, Security Model & Testing](security-model.md) — Threats & mitigations, guarantees/limits, `TestApp`, `sweep_policy`, conformance suite (`C-001`..`C-010`), benchmarks, and FAQ.
+- [Wire Protocol, Security Model & Testing](security-model.md) — Threats & mitigations, guarantees/limits, `TestApp`, `sweep_policy`, conformance suite (`C-001`..`C-020`), benchmarks, and FAQ.
 - [Normative Specs](../spec/wire-protocol.md) — [`wire-protocol.md`](../spec/wire-protocol.md), [`jobcontext.md`](../spec/jobcontext.md), [`rls.md`](../spec/rls.md).
-- [Architectural Decision Records](../adr/README.md) — ADRs `001`–`029`.
+- [Architectural Decision Records](../adr/README.md) — ADRs `001`–`031`.
 
 ## Layer Stack
 

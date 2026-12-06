@@ -1,0 +1,56 @@
+syntax = "proto3";
+package app.api.engine.v1;
+import "vexrs/policy/v1/policy.proto";
+
+service EngineFixtureService {
+  option (vexrs.policy.v1.service) = {
+    surface: API
+    default_scope: TENANT
+    default_engine_stage: ENGINE_OFF
+  };
+
+  rpc ReadDefault(ReadDefaultRequest) returns (ReadDefaultResponse) {
+    option (vexrs.policy.v1.method) = {
+      auth: REQUIRED
+      min_role: MEMBER
+      api_key: DENIED
+      read_only: true
+    };
+  }
+
+  rpc ExportGate(ExportGateRequest) returns (ExportGateResponse) {
+    option (vexrs.policy.v1.method) = {
+      auth: REQUIRED
+      min_role: ADMIN_ROLE
+      api_key: DENIED
+      engine: { stage: ENGINE_GATE }
+    };
+  }
+
+  rpc UpdateResource(UpdateResourceRequest) returns (UpdateResourceResponse) {
+    option (vexrs.policy.v1.method) = {
+      auth: REQUIRED
+      min_role: MEMBER
+      api_key: DENIED
+      engine: { stage: ENGINE_RESOURCE resource_type: "App::Note" }
+    };
+  }
+
+  rpc BothStages(BothStagesRequest) returns (BothStagesResponse) {
+    option (vexrs.policy.v1.method) = {
+      auth: REQUIRED
+      min_role: MEMBER
+      api_key: DENIED
+      engine: { stage: ENGINE_GATE_AND_RESOURCE resource_type: "App::Document" }
+    };
+  }
+}
+
+message ReadDefaultRequest {}
+message ReadDefaultResponse {}
+message ExportGateRequest {}
+message ExportGateResponse {}
+message UpdateResourceRequest {}
+message UpdateResourceResponse {}
+message BothStagesRequest {}
+message BothStagesResponse {}

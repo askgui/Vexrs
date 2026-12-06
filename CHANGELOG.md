@@ -13,6 +13,12 @@ Todas as mudanças relevantes deste repositório pré-`v1.0` são documentadas a
 - Envelope `JobContext` **v2** (14 campos com `job_id` aleatório de 128 bits), `ReplayGuard`/`InMemoryReplayGuard`, limites de tamanho/TTL/clock skew, chave mínima de 32 bytes, revogação para `ApiKey`/`ResourceHolder` e suíte de vetores FIPS 180-4 + RFC 4231 em `vexrs-outbox`.
 - Testes reais por TCP (HTTP/2 gRPC + HTTP/1.1 gRPC-Web + pré-voo `OPTIONS` + cenários negativos) em `examples/notes/server`.
 - Higiene do repositório: `.gitattributes`, `deny.toml`, `.github/dependabot.yml`, `.github/PULL_REQUEST_TEMPLATE.md` e melhorias no `.github/workflows/ci.yml`.
+- Preparação para reserva de nomes `0.0.x` em crates.io, npm e Buf Schema Registry ([ADR-031](docs/adr/031-reserva-de-nomes-em-registros.md)): crate guarda-chuva `vexrs`, avisos de pré-lançamento nos `README.md`, módulo `buf.build/vexrs/vexrs` em `buf.yaml`, guia [`docs/releasing.md`](docs/releasing.md) e scripts `scripts/publish-crates.sh` e `scripts/publish-npm.sh`.
+- **Motor de autorização plugável e `vexrs-cedar` ([ADR-030](docs/adr/030-motor-cedar-plugavel.md)):**
+  - `EngineStage` / `EnginePolicy` no `policy.proto`, invariantes opt-in **I14–I18**, `PolicyModel::CURRENT_SCHEMA_VERSION = 2` com trava no boot e coluna `ENGINE` / `POLÍTICAS` em `vexrs report`.
+  - Trait neutro `AuthorizationEngine`, `EngineQuery`, `AuthzHandle` (`req.authz().check(&resource)`), `Allowed<T>`, guarda `ENGINE_NOT_CONSULTED`, eventos `SecurityEvent` com hash/políticas e Stage 7b no `VexrsGateLayer`.
+  - Crate opt-in `vexrs-cedar` (`cedar-policy = "=4.15.0"`, MSRV `1.89` isolado) com gerador de schema `Vexrs`, validação estrita, `@id`/`@vexrs_reviewed`, rejeição de templates, reload atômico, `EntityProvider` + cache, limites defensivos e modo sombra (até 30 dias).
+  - Subcomandos CLI `vexrs gen --cedar-schema [--check]`, `vexrs check --engine cedar [--deny-warnings] [--review-days N]`, `vexrs explain --engine cedar [--resource-type ...]`, esqueleto `.cedar` em `vexrs new service`, helpers de motor em `vexrs-testing` e suíte de conformidade `C-011`–`C-020`.
 
 ### Corrigido
 - **E1 (falha aberta em `vexrs-build`):** `policy_model_from_descriptor_bytes` passa a rejeitar `input_type` não resolvido (`UnresolvedRequestType`) em vez de cair em lista vazia; rejeita também serviços sem `package` e arquivos `proto2` (ADR-026).

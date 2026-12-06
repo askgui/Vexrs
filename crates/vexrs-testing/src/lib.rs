@@ -22,10 +22,10 @@ use vexrs_policy::{
     Scope, Surface,
 };
 use vexrs_server::{
-    AuthError, Authenticator, BoxFuture, BuildError, ContextResolver, CredentialKind, HeaderView,
-    Principal, ReasonCode, RequestedContext, SecurityEvent, SecurityEventSink,
-    StripSourceDetailsLayer, StripSourceDetailsService, Vexrs, VexrsBuilder, VexrsGateLayer,
-    VexrsGateService,
+    AuthError, Authenticator, AuthorizationEngine, BoxFuture, BuildError, ContextResolver,
+    CredentialKind, HeaderView, Principal, ReasonCode, RequestedContext, SecurityEvent,
+    SecurityEventSink, StripSourceDetailsLayer, StripSourceDetailsService, Vexrs, VexrsBuilder,
+    VexrsGateLayer, VexrsGateService,
 };
 
 /// Organization roles from lowest to highest, used for insufficient-role sweep checks.
@@ -146,6 +146,31 @@ impl SecurityEventsView {
             guard.iter().any(|e| e.reason_code == Some(reason)),
             "nenhum evento de negação com reason_code {:?}; eventos: {:?}",
             reason,
+            *guard
+        );
+    }
+
+    pub fn assert_engine_denied(&self, reason: ReasonCode) {
+        let guard = self.events.lock().unwrap();
+        assert!(
+            guard
+                .iter()
+                .any(|e| e.layer.starts_with("engine:") && e.reason_code == Some(reason)),
+            "nenhum evento de negação do motor com reason_code {:?}; eventos: {:?}",
+            reason,
+            *guard
+        );
+    }
+
+    pub fn assert_engine_consulted(&self) {
+        let guard = self.events.lock().unwrap();
+        assert!(
+            guard.iter().any(|e| {
+                e.layer == "engine:gate"
+                    || e.layer == "engine:resource"
+                    || e.layer == "engine:shadow"
+            }),
+            "esperado ao menos uma consulta registrada ao motor; eventos: {:?}",
             *guard
         );
     }
@@ -427,6 +452,21 @@ where
         Self::from_builder(builder, inner)
     }
 
+    pub fn with_engine_and_service(
+        model: PolicyModel,
+        engine: impl AuthorizationEngine + 'static,
+        inner: S,
+    ) -> Result<Self, BuildError> {
+        let builder = Vexrs::builder()
+            .policy_model(model)
+            .authenticator(TestBearerAuth)
+            .authenticator(TestApiKeyAuth)
+            .authenticator(TestPortalAuth)
+            .context_resolver(TestContextResolver)
+            .engine(engine);
+        Self::from_builder(builder, inner)
+    }
+
     pub fn security_events(&self) -> &SecurityEventsView {
         &self.events
     }
@@ -493,7 +533,9 @@ where
 
     /// Runs the automated policy sweep across all registered methods.
     pub async fn sweep_policy(&self) {
+        let has_engine = self.vexrs.engine().is_some();
         for m in self.methods() {
+            let before = self.events.events().len();
             if m.policy.auth == Auth::Required {
                 let r = self.call(&m.full_name).anonymous().send().await;
                 r.assert_code(Code::Unauthenticated);
@@ -532,6 +574,16 @@ where
                     .send()
                     .await;
                 r.assert_code(Code::PermissionDenied);
+            }
+
+            if has_engine {
+                let new_events = &self.events.events()[before..];
+                assert!(
+                    !new_events.iter().any(|e| e.layer.starts_with("engine:")),
+                    "negação estática em `{}` não deve consultar o motor de autorização: {:?}",
+                    m.full_name,
+                    new_events
+                );
             }
         }
     }
@@ -572,6 +624,13 @@ impl TenantFixture {
 impl TestApp<OkService> {
     pub fn with_model(model: PolicyModel) -> Result<Self, BuildError> {
         Self::with_model_and_service(model, OkService)
+    }
+
+    pub fn with_engine(
+        model: PolicyModel,
+        engine: impl AuthorizationEngine + 'static,
+    ) -> Result<Self, BuildError> {
+        Self::with_engine_and_service(model, engine, OkService)
     }
 }
 

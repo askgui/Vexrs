@@ -1,6 +1,7 @@
 version: v2
 modules:
   - path: proto
+    name: buf.build/vexrs/vexrs
   - path: examples/notes/proto
 lint:
   use:

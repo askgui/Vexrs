@@ -197,6 +197,7 @@ fn full_model() -> PolicyModel {
         policy: Some(ServicePolicy {
             surface: Surface::Internal,
             default_scope: Scope::Tenant,
+            ..ServicePolicy::default()
         }),
         methods: vec![MethodInfo {
             name: "Sync".into(),
@@ -208,6 +209,7 @@ fn full_model() -> PolicyModel {
                 idempotent: false,
                 rate: None,
                 read_only: false,
+                ..vexrs_policy::MethodPolicy::default()
             }),
             request_fields: vec![],
             ..MethodInfo::default()

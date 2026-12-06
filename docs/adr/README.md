@@ -26,7 +26,7 @@ To propose a new decision, copy [`TEMPLATE.md`](TEMPLATE.md) to `NNNN-short-titl
 |---|---|---|
 | [005](005-versionamento-protocolo.md) | Wire protocol versioning via `x-vexrs-version` | Accepted |
 | [006](006-credenciais-multiplas.md) | Reject multiple credentials by default (`Strict` mode) | Accepted |
-| [012](012-motor-autorizacao-plugavel.md) | Built-in authorization engine in v0.x; pluggable post-v1.0 | Accepted |
+| [012](012-motor-autorizacao-plugavel.md) | Built-in authorization engine in v0.x; pluggable post-v1.0 (evolved by [030](030-motor-cedar-plugavel.md)) | Accepted |
 | [017](017-cache-papeis.md) | `RoleCache` with 60 s TTL and explicit invalidation | Accepted |
 | [018](018-papel-api-key.md) | API key principal role resolved by `ApiKeyVerifier` | Accepted |
 
@@ -58,4 +58,7 @@ To propose a new decision, copy [`TEMPLATE.md`](TEMPLATE.md) to `NNNN-short-titl
 | [013](013-posicionamento-projetos-existentes.md) | Positioning relative to existing RPC authorization projects | Accepted |
 | [014](014-transporte-navegador.md) | Browser transport via `tonic-web` and gRPC-Web | Accepted |
 | [021](021-skills-agentes-ia.md) | Official AI coding agent skills in `skills/` | Accepted |
+| [030](030-motor-cedar-plugavel.md) | Opt-in pluggable `AuthorizationEngine` & `vexrs-cedar` (I14–I18) | Accepted |
+| [031](031-reserva-de-nomes-em-registros.md) | Reserve v0.0.x package names in registries | Accepted |
 | [029](029-politica-msrv.md) | Workspace MSRV verification policy | Accepted |
+| [030](030-reserva-de-nomes-em-registros.md) | Early name reservation in public registries (`0.0.x`) | Accepted |

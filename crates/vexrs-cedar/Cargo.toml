@@ -1,0 +1,38 @@
+[package]
+name = "vexrs-cedar"
+description = "Opt-in Cedar authorization engine plugin for Vexrs"
+documentation = "https://docs.rs/vexrs-cedar"
+readme = "README.md"
+version.workspace = true
+edition.workspace = true
+# cedar-policy = "=4.15.0" requires Rust >= 1.89 (ADR-029 / cedar.md §20 D10);
+# isolated here so the core workspace crates keep rust-version = "1.88".
+rust-version = "1.89"
+license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+keywords.workspace = true
+categories = ["authentication", "web-programming"]
+publish.workspace = true
+exclude = ["*.log"]
+
+[lints]
+workspace = true
+
+[dependencies]
+cedar-policy = "=4.15.0"
+sha2 = "0.10"
+tokio = { version = "1", features = ["time"] }
+tracing = "0.1"
+vexrs-core.workspace = true
+vexrs-policy.workspace = true
+vexrs-server.workspace = true
+
+[dev-dependencies]
+http = "1"
+tokio = { version = "1", features = ["macros", "rt"] }
+tonic = { version = "0.14.6", default-features = false }
+tower-layer = "0.3"
+tower-service = "0.3"
+vexrs-errors.workspace = true
+vexrs-testing.workspace = true

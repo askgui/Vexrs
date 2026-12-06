@@ -1,12 +1,13 @@
-//! Static policy invariants I1–I13 enforced at build time and server boot.
+//! Static policy invariants I1–I13 (and opt-in I14–I18) enforced at build time and server boot.
 //!
 //! Aqui ficam as que dependem só do contrato (rodam no build e no boot).
-//! A I10 (autenticador existe) depende da configuração e é verificada no
-//! builder do `vexrs-server`. A parte "serviço registrado × descriptor" da I1
-//! também é do builder.
+//! A I10 (autenticador existe) e partes de I1/I15/I17 dependem da configuração
+//! e são verificadas no builder do `vexrs-server` / CLI.
 
 use crate::model::{MethodInfo, PolicyModel, ServiceInfo};
-use crate::types::{ApiKeyAccess, Auth, MethodPolicy, MinRole, Scope, ServicePolicy, Surface};
+use crate::types::{
+    ApiKeyAccess, Auth, EngineStage, MethodPolicy, MinRole, Scope, ServicePolicy, Surface,
+};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub enum Invariant {
@@ -23,6 +24,11 @@ pub enum Invariant {
     I11,
     I12,
     I13,
+    I14,
+    I15,
+    I16,
+    I17,
+    I18,
 }
 
 impl Invariant {
@@ -41,6 +47,11 @@ impl Invariant {
             Invariant::I11 => "I11",
             Invariant::I12 => "I12",
             Invariant::I13 => "I13",
+            Invariant::I14 => "I14",
+            Invariant::I15 => "I15",
+            Invariant::I16 => "I16",
+            Invariant::I17 => "I17",
+            Invariant::I18 => "I18",
         }
     }
 }
@@ -60,6 +71,8 @@ pub struct ValidateOptions {
     pub check_package_surface: bool,
     /// Maximum nesting depth inspected for I7/I12 on request messages (default: `1`).
     pub scan_depth: usize,
+    /// Opt-in check for pluggable authorization engine invariants I14–I18 (default: `false`).
+    pub engine_required: bool,
 }
 
 impl Default for ValidateOptions {
@@ -77,6 +90,7 @@ impl Default for ValidateOptions {
             .collect(),
             check_package_surface: false,
             scan_depth: 1,
+            engine_required: false,
         }
     }
 }
@@ -90,6 +104,48 @@ pub fn effective_scope(method: &MethodPolicy, service: Option<&ServicePolicy>) -
             .map(|s| s.default_scope)
             .unwrap_or(Scope::Unspecified)
     }
+}
+
+/// Effective engine stage: the method's `engine.stage`, or the service's `default_engine_stage` when omitted.
+pub fn effective_engine_stage(
+    method: &MethodPolicy,
+    service: Option<&ServicePolicy>,
+) -> EngineStage {
+    let method_stage = method
+        .engine
+        .as_ref()
+        .map(|e| e.stage)
+        .unwrap_or(EngineStage::Unspecified);
+    if method_stage != EngineStage::Unspecified {
+        method_stage
+    } else {
+        service
+            .map(|s| s.default_engine_stage)
+            .unwrap_or(EngineStage::Unspecified)
+    }
+}
+
+/// Checks whether `raw` is a valid Cedar entity type name (e.g. `App::Note`).
+pub fn is_valid_cedar_type_name(raw: &str) -> bool {
+    const RESERVED: [&str; 10] = [
+        "true", "false", "if", "then", "else", "in", "is", "like", "has", "__cedar",
+    ];
+    if raw.is_empty() {
+        return false;
+    }
+    raw.split("::").all(|seg| {
+        let mut chars = seg.chars();
+        let Some(first) = chars.next() else {
+            return false;
+        };
+        if !(first.is_ascii_alphabetic() || first == '_') {
+            return false;
+        }
+        if !chars.all(|c| c.is_ascii_alphanumeric() || c == '_') {
+            return false;
+        }
+        !RESERVED.contains(&seg)
+    })
 }
 
 fn violation(invariant: Invariant, target: &str, message: &str) -> Violation {
@@ -276,6 +332,58 @@ fn validate_method(
             ));
         }
     }
+
+    if opts.engine_required {
+        let engine_stage = effective_engine_stage(policy, service.policy.as_ref());
+        let method_engine = policy.engine.as_ref();
+
+        if required {
+            // I14: com opt-in, método REQUIRED tem estágio efetivo ≠ UNSPECIFIED;
+            // estágio que inclui RESOURCE exige `resource_type` Cedar válido e não vazio.
+            if engine_stage == EngineStage::Unspecified {
+                out.push(violation(
+                    Invariant::I14,
+                    &full,
+                    "`engine.stage` é UNSPECIFIED e o serviço não define `default_engine_stage`",
+                ));
+            } else if engine_stage.includes_resource() {
+                let resource_type = method_engine
+                    .map(|e| e.resource_type.as_str())
+                    .unwrap_or("");
+                if !is_valid_cedar_type_name(resource_type) {
+                    out.push(violation(
+                        Invariant::I14,
+                        &full,
+                        "`ENGINE_RESOURCE`/`ENGINE_GATE_AND_RESOURCE` exige `engine.resource_type` Cedar válido e não vazio (ex.: `App::Note`)",
+                    ));
+                }
+            }
+        }
+
+        if anonymous {
+            // I16: método ANONYMOUS só pode ter estágio OFF (v1 sem principal para o motor).
+            let explicit_unspecified =
+                method_engine.is_some_and(|e| e.stage == EngineStage::Unspecified);
+            if engine_stage != EngineStage::Off
+                && (engine_stage != EngineStage::Unspecified || explicit_unspecified)
+            {
+                out.push(violation(
+                    Invariant::I16,
+                    &full,
+                    "método ANONYMOUS só pode ter estágio `OFF`",
+                ));
+            }
+        }
+
+        // I18: RESOURCE e GATE_AND_RESOURCE não são permitidos em streaming de cliente ou bidirecional.
+        if method.client_streaming && engine_stage.includes_resource() {
+            out.push(violation(
+                Invariant::I18,
+                &full,
+                "método com streaming de cliente ou bidirecional não pode usar estágio `RESOURCE`",
+            ));
+        }
+    }
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -426,6 +534,7 @@ mod tests {
             policy: Some(ServicePolicy {
                 surface,
                 default_scope: Scope::Tenant,
+                ..ServicePolicy::default()
             }),
             methods,
         }
@@ -434,6 +543,7 @@ mod tests {
     fn model(service: ServiceInfo) -> PolicyModel {
         PolicyModel {
             services: vec![service],
+            ..PolicyModel::default()
         }
     }
 
@@ -699,5 +809,174 @@ mod tests {
         let vs = validate(&model(svc), &opts);
         assert_eq!(codes(&vs), vec![Invariant::I7]);
         assert!(vs[0].target.contains("data.tenant_id"));
+    }
+
+    fn engine_opts() -> ValidateOptions {
+        ValidateOptions {
+            engine_required: true,
+            ..ValidateOptions::default()
+        }
+    }
+
+    fn with_engine(stage: EngineStage, resource_type: &str) -> MethodPolicy {
+        let mut p = valid_policy();
+        p.engine = Some(crate::types::EnginePolicy {
+            stage,
+            resource_type: resource_type.to_string(),
+        });
+        p
+    }
+
+    #[test]
+    fn engine_invariants_are_opt_in_only() {
+        let mut svc = service_with(Surface::Api, vec![method("List", Some(valid_policy()))]);
+        let vs = validate(&model(svc.clone()), &ValidateOptions::default());
+        assert!(vs.is_empty());
+
+        // Mesmo `RESOURCE` sem `resource_type` não dispara I14 sem opt-in (comportamento I1–I13 inalterado).
+        svc.methods = vec![method("Edit", Some(with_engine(EngineStage::Resource, "")))];
+        assert!(validate(&model(svc), &ValidateOptions::default()).is_empty());
+    }
+
+    #[test]
+    fn i14_requires_explicit_stage_and_valid_resource_type_when_opt_in() {
+        // Sem engine nem default_engine_stage -> I14
+        let svc = service_with(Surface::Api, vec![method("List", Some(valid_policy()))]);
+        let vs = validate(&model(svc), &engine_opts());
+        assert_eq!(codes(&vs), vec![Invariant::I14]);
+
+        // Herda default_engine_stage = Off -> válido
+        let mut svc_default_off =
+            service_with(Surface::Api, vec![method("List", Some(valid_policy()))]);
+        svc_default_off
+            .policy
+            .as_mut()
+            .unwrap()
+            .default_engine_stage = EngineStage::Off;
+        assert!(validate(&model(svc_default_off), &engine_opts()).is_empty());
+
+        // RESOURCE com resource_type vazio ou inválido -> I14
+        for bad in ["", "App::", "::Note", "App::123", "App::if", "App::Note-1"] {
+            let svc_bad = service_with(
+                Surface::Api,
+                vec![method(
+                    "Edit",
+                    Some(with_engine(EngineStage::Resource, bad)),
+                )],
+            );
+            let vs = validate(&model(svc_bad), &engine_opts());
+            assert_eq!(
+                codes(&vs),
+                vec![Invariant::I14],
+                "esperado I14 para `{}`",
+                bad
+            );
+        }
+
+        // GATE sem resource_type -> válido; RESOURCE e GATE_AND_RESOURCE com "App::Note" -> válido
+        let svc_ok = service_with(
+            Surface::Api,
+            vec![
+                method("Export", Some(with_engine(EngineStage::Gate, ""))),
+                method(
+                    "Update",
+                    Some(with_engine(EngineStage::Resource, "App::Note")),
+                ),
+                method(
+                    "Delete",
+                    Some(with_engine(EngineStage::GateAndResource, "App::Note")),
+                ),
+            ],
+        );
+        assert!(validate(&model(svc_ok), &engine_opts()).is_empty());
+    }
+
+    #[test]
+    fn i16_anonymous_cannot_use_active_engine_stage() {
+        let anon_base = MethodPolicy {
+            auth: Auth::Anonymous,
+            scope: Scope::None,
+            rate: Some(RateLimit {
+                requests: 10,
+                per_seconds: 60,
+                key: RateKey::ByIp,
+            }),
+            ..MethodPolicy::default()
+        };
+
+        // ANONYMOUS sem engine e sem default_engine_stage -> válido
+        let svc_omitted = service_with(Surface::Api, vec![method("Ping", Some(anon_base.clone()))]);
+        assert!(validate(&model(svc_omitted), &engine_opts()).is_empty());
+
+        // ANONYMOUS com ENGINE_OFF explícito -> válido
+        let mut anon_off = anon_base.clone();
+        anon_off.engine = Some(crate::types::EnginePolicy {
+            stage: EngineStage::Off,
+            resource_type: String::new(),
+        });
+        let svc_off = service_with(Surface::Api, vec![method("Ping", Some(anon_off))]);
+        assert!(validate(&model(svc_off), &engine_opts()).is_empty());
+
+        // ANONYMOUS herdando default_engine_stage = GATE -> I16
+        let mut svc_inherit =
+            service_with(Surface::Api, vec![method("Ping", Some(anon_base.clone()))]);
+        svc_inherit.policy.as_mut().unwrap().default_engine_stage = EngineStage::Gate;
+        assert_eq!(
+            codes(&validate(&model(svc_inherit), &engine_opts())),
+            vec![Invariant::I16]
+        );
+
+        // ANONYMOUS com ENGINE_GATE explícito -> I16
+        let mut anon_gate = anon_base;
+        anon_gate.engine = Some(crate::types::EnginePolicy {
+            stage: EngineStage::Gate,
+            resource_type: String::new(),
+        });
+        let svc_gate = service_with(Surface::Api, vec![method("Ping", Some(anon_gate))]);
+        assert_eq!(
+            codes(&validate(&model(svc_gate), &engine_opts())),
+            vec![Invariant::I16]
+        );
+    }
+
+    #[test]
+    fn i18_resource_stage_rejected_on_client_or_bidi_streaming() {
+        let mut client_res = method(
+            "Upload",
+            Some(with_engine(EngineStage::Resource, "App::Chunk")),
+        );
+        client_res.client_streaming = true;
+        assert_eq!(
+            codes(&validate(
+                &model(service_with(Surface::Api, vec![client_res])),
+                &engine_opts()
+            )),
+            vec![Invariant::I18]
+        );
+
+        let mut bidi_both = method(
+            "Chat",
+            Some(with_engine(EngineStage::GateAndResource, "App::Message")),
+        );
+        bidi_both.client_streaming = true;
+        bidi_both.server_streaming = true;
+        assert_eq!(
+            codes(&validate(
+                &model(service_with(Surface::Api, vec![bidi_both])),
+                &engine_opts()
+            )),
+            vec![Invariant::I18]
+        );
+
+        // server_streaming com RESOURCE é permitido; client_streaming com GATE é permitido.
+        let mut server_res = method(
+            "Watch",
+            Some(with_engine(EngineStage::Resource, "App::Note")),
+        );
+        server_res.server_streaming = true;
+        let mut client_gate = method("Ingest", Some(with_engine(EngineStage::Gate, "")));
+        client_gate.client_streaming = true;
+        let svc_ok = service_with(Surface::Api, vec![server_res, client_gate]);
+        assert!(validate(&model(svc_ok), &engine_opts()).is_empty());
     }
 }

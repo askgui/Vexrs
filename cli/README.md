@@ -1,5 +1,8 @@
 # vexrs-cli
 
+> **Pré-lançamento (`0.0.x`).** Esta versão reserva o nome do crate. A API é instável e
+> pode mudar sem aviso até a `v1.0`. Veja o [repositório](https://github.com/askgui/Vexrs).
+
 Command-line interface (`vexrs`) for [Vexrs](https://github.com/askgui/Vexrs):
 
 - `vexrs check`: verify `.proto` policy invariants offline (`--report`, `--format`, `--strict-package`, `--scan-depth`).

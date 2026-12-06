@@ -1,6 +1,7 @@
 [workspace]
 resolver = "2"
 members = [
+    "crates/vexrs",
     "crates/vexrs-core",
     "crates/vexrs-policy",
     "crates/vexrs-errors",
@@ -11,6 +12,7 @@ members = [
     "crates/vexrs-outbox",
     "crates/vexrs-store",
     "crates/vexrs-store-postgres",
+    "crates/vexrs-cedar",
     "cli",
     "examples/notes/server",
 ]
@@ -24,9 +26,10 @@ repository = "https://github.com/askgui/Vexrs"
 homepage = "https://github.com/askgui/Vexrs"
 keywords = ["grpc", "authorization", "protobuf", "multi-tenant", "security"]
 categories = ["network-programming", "authentication", "web-programming"]
-publish = false # awaiting v1.0 stabilization (ADR-008)
+publish = true # 0.0.x name reservation only; API unstable until v1.0 (ADR-030)
 
 [workspace.dependencies]
+vexrs               = { version = "0.0.1", path = "crates/vexrs" }
 vexrs-core          = { version = "0.0.1", path = "crates/vexrs-core" }
 vexrs-policy        = { version = "0.0.1", path = "crates/vexrs-policy" }
 vexrs-errors        = { version = "0.0.1", path = "crates/vexrs-errors" }
@@ -37,6 +40,7 @@ vexrs-build         = { version = "0.0.1", path = "crates/vexrs-build" }
 vexrs-outbox        = { version = "0.0.1", path = "crates/vexrs-outbox" }
 vexrs-store         = { version = "0.0.1", path = "crates/vexrs-store" }
 vexrs-store-postgres = { version = "0.0.1", path = "crates/vexrs-store-postgres" }
+vexrs-cedar         = { version = "0.0.1", path = "crates/vexrs-cedar" }
 
 [workspace.lints.rust]
 unsafe_code = "forbid"

@@ -44,12 +44,26 @@ impl ServiceInfo {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PolicyModel {
+    /// Versão do esquema interno do modelo; impede boot com decoder desatualizado.
+    pub schema_version: u32,
     pub services: Vec<ServiceInfo>,
 }
 
+impl Default for PolicyModel {
+    fn default() -> Self {
+        Self {
+            schema_version: Self::CURRENT_SCHEMA_VERSION,
+            services: Vec::new(),
+        }
+    }
+}
+
 impl PolicyModel {
+    /// Versão atual do modelo produzido por `vexrs-build` (v2 = suporte a `engine`).
+    pub const CURRENT_SCHEMA_VERSION: u32 = 2;
+
     pub fn method_count(&self) -> usize {
         self.services.iter().map(|s| s.methods.len()).sum()
     }

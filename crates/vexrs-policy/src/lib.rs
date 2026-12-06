@@ -18,13 +18,14 @@ pub use explain::{
 };
 pub use model::{FieldInfo, MethodInfo, PolicyModel, ServiceInfo};
 pub use report::{
-    analyze as analyze_report, format_report, MethodReportRow, PolicyReport, ReportFormat,
-    ReportWarning, TargetException,
+    analyze as analyze_report, analyze_with_engine as analyze_report_with_engine, format_report,
+    MethodReportRow, PolicyReport, ReportFormat, ReportWarning, StalePolicyReview, TargetException,
 };
 pub use types::{
-    ApiKeyAccess, Auth, FieldPolicy, MethodPolicy, MinRole, RateKey, RateLimit, Scope,
-    ServicePolicy, Surface,
+    ApiKeyAccess, Auth, EnginePolicy, EngineStage, FieldPolicy, MethodPolicy, MinRole, RateKey,
+    RateLimit, Scope, ServicePolicy, Surface,
 };
 pub use validate::{
-    effective_scope, format_violations, validate, Invariant, ValidateOptions, Violation,
+    effective_engine_stage, effective_scope, format_violations, is_valid_cedar_type_name, validate,
+    Invariant, ValidateOptions, Violation,
 };

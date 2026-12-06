@@ -68,6 +68,27 @@ enum RateKey {
   BY_TENANT = 3;
 }
 
+// Em quais pontos o motor de autorização é consultado (ADR-030).
+enum EngineStage {
+  // ERRO quando o projeto optou pelo motor (I14).
+  ENGINE_STAGE_UNSPECIFIED = 0;
+  // Sem motor: só o .proto decide.
+  ENGINE_OFF = 1;
+  // Decisão grossa no portão.
+  ENGINE_GATE = 2;
+  // Decisão fina no domínio.
+  ENGINE_RESOURCE = 3;
+  // Os dois estágios.
+  ENGINE_GATE_AND_RESOURCE = 4;
+}
+
+message EnginePolicy {
+  EngineStage stage = 1;
+  // Tipo Cedar do recurso, ex.: "App::Note". Obrigatório quando o estágio
+  // inclui RESOURCE (I14). Ignorado em GATE (o recurso é a entidade de escopo).
+  string resource_type = 2;
+}
+
 message RateLimit {
   uint32 requests = 1;
   uint32 per_seconds = 2;
@@ -78,6 +99,8 @@ message ServicePolicy {
   Surface surface = 1;
   // Herdado por métodos que omitem `scope` (spec §6.2.1).
   Scope default_scope = 2;
+  // Herdado por métodos que omitem `engine` (mesma regra de default_scope).
+  EngineStage default_engine_stage = 3;
 }
 
 message MethodPolicy {
@@ -91,6 +114,7 @@ message MethodPolicy {
   RateLimit rate = 6;
   // Metadado para retry/cache no cliente. NÃO dispensa min_role.
   bool read_only = 7;
+  EnginePolicy engine = 8;
 }
 
 // Marca um campo de requisição como "alvo da operação", não identidade do chamador (spec §6.4).

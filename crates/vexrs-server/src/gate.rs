@@ -6,6 +6,7 @@
 use std::convert::Infallible;
 use std::future::Future;
 use std::pin::Pin;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::task::{Context, Poll};
 
@@ -19,12 +20,16 @@ use tower_layer::Layer;
 use tower_service::Service;
 use vexrs_core::{headers, AuthorizedState, Role};
 use vexrs_policy::{
-    ApiKeyAccess, Auth, MethodInfo, MethodPolicy, MinRole, Scope, ServiceInfo, Surface,
+    effective_engine_stage, ApiKeyAccess, Auth, EngineStage, MethodInfo, MethodPolicy, MinRole,
+    Scope, ServiceInfo, Surface,
 };
 
 use crate::auth::{matching_authenticators, AuthError, CredentialKind, CredentialMode, HeaderView};
 use crate::builder::Vexrs;
 use crate::context::RequestedContext;
+use crate::engine::{
+    AuthzHandle, AuthzHandleContext, EngineDecision, EngineEnforcement, EngineQuery,
+};
 use crate::events::{Decision, ReasonCode, SecurityEvent};
 use crate::idempotency::{
     validate_idempotency_key, CachedResponse, IdempotencyKey, IdempotencyLookup,
@@ -140,6 +145,84 @@ where
                 }
             }
 
+            // Stage 7b: Pluggable authorization engine (GATE)
+            if let Err(err_status) = check_engine_gate(&vexrs, &outcome).await {
+                return Ok(with_protocol_version(
+                    err_status.into_http::<tonic::body::Body>(),
+                ));
+            }
+
+            // Prepare AuthzHandle when stage includes RESOURCE (before Stage 8/handler).
+            let resource_guard = if outcome.engine_stage.includes_resource() {
+                let Some(state) = outcome.state.as_ref() else {
+                    let meta = PolicyMeta {
+                        surface: Some(outcome.surface),
+                        scope: Some(outcome.scope),
+                        required_role: outcome.required_role,
+                    };
+                    emit_security_event(
+                        &vexrs,
+                        SecurityEventArgs {
+                            decision: Decision::Deny,
+                            reason_code: Some(ReasonCode::EngineError),
+                            layer: "engine:resource",
+                            method: &outcome.method,
+                            meta,
+                            state: None,
+                            engine: EngineEventMeta::default(),
+                        },
+                    );
+                    return Ok(with_protocol_version(
+                        Status::internal("internal error").into_http::<tonic::body::Body>(),
+                    ));
+                };
+                let consulted = Arc::new(AtomicBool::new(false));
+                let declared_type = outcome
+                    .policy
+                    .engine
+                    .as_ref()
+                    .map(|e| e.resource_type.clone())
+                    .unwrap_or_default();
+                let Some(handle) = AuthzHandle::from_vexrs(
+                    vexrs.clone(),
+                    AuthzHandleContext {
+                        method: outcome.method.clone(),
+                        declared_resource_type: declared_type,
+                        state: state.clone(),
+                        surface: outcome.surface,
+                        scope: outcome.scope,
+                        required_role: outcome.required_role,
+                        read_only: outcome.policy.read_only,
+                    },
+                    consulted.clone(),
+                ) else {
+                    let meta = PolicyMeta {
+                        surface: Some(outcome.surface),
+                        scope: Some(outcome.scope),
+                        required_role: outcome.required_role,
+                    };
+                    emit_security_event(
+                        &vexrs,
+                        SecurityEventArgs {
+                            decision: Decision::Deny,
+                            reason_code: Some(ReasonCode::EngineError),
+                            layer: "engine:resource",
+                            method: &outcome.method,
+                            meta,
+                            state: Some(state),
+                            engine: EngineEventMeta::default(),
+                        },
+                    );
+                    return Ok(with_protocol_version(
+                        Status::internal("internal error").into_http::<tonic::body::Body>(),
+                    ));
+                };
+                req.extensions_mut().insert(handle);
+                Some(consulted)
+            } else {
+                None
+            };
+
             // Stage 8: Idempotency
             let raw_idem =
                 HeaderView::get(req.headers(), headers::IDEMPOTENCY_KEY).map(str::to_string);
@@ -212,6 +295,16 @@ where
 
             let Some(idem_key) = acquired_key else {
                 let Ok(resp) = inner.call(req).await;
+                if let Some(ref consulted) = resource_guard {
+                    if is_grpc_header_success(resp.status(), resp.headers())
+                        && !consulted.load(Ordering::SeqCst)
+                    {
+                        return Ok(with_protocol_version(
+                            handle_engine_not_consulted(&vexrs, &outcome)
+                                .into_http::<tonic::body::Body>(),
+                        ));
+                    }
+                }
                 return Ok(with_protocol_version(resp));
             };
 
@@ -231,6 +324,15 @@ where
             let body_bytes = collected.to_bytes();
 
             if is_cacheable_grpc_success(parts.status, &parts.headers, trailers.as_ref()) {
+                if let Some(ref consulted) = resource_guard {
+                    if !consulted.load(Ordering::SeqCst) {
+                        vexrs.idempotency_store().release(&idem_key).await;
+                        return Ok(with_protocol_version(
+                            handle_engine_not_consulted(&vexrs, &outcome)
+                                .into_http::<tonic::body::Body>(),
+                        ));
+                    }
+                }
                 let cached = CachedResponse {
                     status: parts.status.as_u16(),
                     headers: headers_to_pairs(&parts.headers),
@@ -315,25 +417,59 @@ fn headers_to_pairs(headers: &HeaderMap) -> Vec<(String, String)> {
         .collect()
 }
 
+fn is_grpc_header_success(status: StatusCode, headers: &HeaderMap) -> bool {
+    if !status.is_success() {
+        return false;
+    }
+    headers
+        .get("grpc-status")
+        .and_then(|v| v.to_str().ok())
+        .map(|v| v == "0")
+        .unwrap_or(true)
+}
+
 fn is_cacheable_grpc_success(
     status: StatusCode,
     headers: &HeaderMap,
     trailers: Option<&HeaderMap>,
 ) -> bool {
-    if !status.is_success() {
+    if !is_grpc_header_success(status, headers) {
         return false;
     }
-    let header_ok = headers
-        .get("grpc-status")
-        .and_then(|v| v.to_str().ok())
-        .map(|v| v == "0")
-        .unwrap_or(true);
-    let trailer_ok = trailers
+    trailers
         .and_then(|t| t.get("grpc-status"))
         .and_then(|v| v.to_str().ok())
         .map(|v| v == "0")
-        .unwrap_or(true);
-    header_ok && trailer_ok
+        .unwrap_or(true)
+}
+
+fn handle_engine_not_consulted(vexrs: &Vexrs, outcome: &AuthOutcome) -> Status {
+    tracing::error!(
+        event = "engine.not_consulted",
+        method = %outcome.method,
+        "handler com estágio RESOURCE retornou sucesso sem consultar AuthzHandle"
+    );
+    let meta = PolicyMeta {
+        surface: Some(outcome.surface),
+        scope: Some(outcome.scope),
+        required_role: outcome.required_role,
+    };
+    emit_security_event(
+        vexrs,
+        SecurityEventArgs {
+            decision: Decision::Deny,
+            reason_code: Some(ReasonCode::EngineNotConsulted),
+            layer: "engine:resource",
+            method: &outcome.method,
+            meta,
+            state: outcome.state.as_ref(),
+            engine: EngineEventMeta {
+                policy_hash: vexrs.engine().and_then(|e| e.policy_hash()),
+                determining: Vec::new(),
+            },
+        },
+    );
+    Status::internal("internal error")
 }
 
 fn build_replayed_response(cached: CachedResponse) -> Response<tonic::body::Body> {
@@ -413,6 +549,44 @@ struct PolicyMeta {
     required_role: Option<MinRole>,
 }
 
+#[derive(Default)]
+struct EngineEventMeta {
+    policy_hash: Option<String>,
+    determining: Vec<String>,
+}
+
+struct SecurityEventArgs<'a> {
+    decision: Decision,
+    reason_code: Option<ReasonCode>,
+    layer: &'static str,
+    method: &'a str,
+    meta: PolicyMeta,
+    state: Option<&'a AuthorizedState>,
+    engine: EngineEventMeta,
+}
+
+fn emit_security_event(vexrs: &Vexrs, args: SecurityEventArgs<'_>) {
+    let mut event = SecurityEvent {
+        decision: args.decision,
+        reason_code: args.reason_code,
+        layer: args.layer,
+        method: args.method.to_string(),
+        surface: args.meta.surface,
+        scope: args.meta.scope,
+        required_role: args.meta.required_role,
+        actor_kind: None,
+        actor_id: None,
+        tenant_id: None,
+        trace_id: None,
+        engine_policy_hash: args.engine.policy_hash,
+        engine_determining_policies: args.engine.determining,
+    };
+    if let Some(s) = args.state {
+        event = event.with_state(s);
+    }
+    vexrs.event_sink().emit(&event);
+}
+
 fn deny(
     vexrs: &Vexrs,
     method: &str,
@@ -422,23 +596,18 @@ fn deny(
     status: Status,
     state: Option<&AuthorizedState>,
 ) -> Status {
-    let mut event = SecurityEvent {
-        decision: Decision::Deny,
-        reason_code: Some(reason),
-        layer,
-        method: method.to_string(),
-        surface: meta.surface,
-        scope: meta.scope,
-        required_role: meta.required_role,
-        actor_kind: None,
-        actor_id: None,
-        tenant_id: None,
-        trace_id: None,
-    };
-    if let Some(s) = state {
-        event = event.with_state(s);
-    }
-    vexrs.event_sink().emit(&event);
+    emit_security_event(
+        vexrs,
+        SecurityEventArgs {
+            decision: Decision::Deny,
+            reason_code: Some(reason),
+            layer,
+            method,
+            meta,
+            state,
+            engine: EngineEventMeta::default(),
+        },
+    );
     status
 }
 
@@ -453,23 +622,22 @@ fn emit_allow(
     if !vexrs.emit_allow_events() {
         return;
     }
-    let mut event = SecurityEvent {
-        decision: Decision::Allow,
-        reason_code: None,
-        layer: "policy",
-        method: method.to_string(),
-        surface: Some(surface),
-        scope: Some(scope),
-        required_role,
-        actor_kind: None,
-        actor_id: None,
-        tenant_id: None,
-        trace_id: None,
-    };
-    if let Some(s) = state {
-        event = event.with_state(s);
-    }
-    vexrs.event_sink().emit(&event);
+    emit_security_event(
+        vexrs,
+        SecurityEventArgs {
+            decision: Decision::Allow,
+            reason_code: None,
+            layer: "policy",
+            method,
+            meta: PolicyMeta {
+                surface: Some(surface),
+                scope: Some(scope),
+                required_role,
+            },
+            state,
+            engine: EngineEventMeta::default(),
+        },
+    );
 }
 
 fn pick_from_headers<'a>(
@@ -595,6 +763,138 @@ struct AuthOutcome {
     scope: Scope,
     required_role: Option<MinRole>,
     policy: MethodPolicy,
+    engine_stage: EngineStage,
+}
+
+async fn check_engine_gate(vexrs: &Vexrs, outcome: &AuthOutcome) -> Result<(), Status> {
+    if !outcome.engine_stage.includes_gate() {
+        return Ok(());
+    }
+
+    let meta = PolicyMeta {
+        surface: Some(outcome.surface),
+        scope: Some(outcome.scope),
+        required_role: outcome.required_role,
+    };
+
+    let Some(engine) = vexrs.engine() else {
+        emit_security_event(
+            vexrs,
+            SecurityEventArgs {
+                decision: Decision::Deny,
+                reason_code: Some(ReasonCode::EngineError),
+                layer: "engine:gate",
+                method: &outcome.method,
+                meta,
+                state: outcome.state.as_ref(),
+                engine: EngineEventMeta::default(),
+            },
+        );
+        return Err(Status::internal("internal error"));
+    };
+
+    let Some(state) = outcome.state.as_ref() else {
+        emit_security_event(
+            vexrs,
+            SecurityEventArgs {
+                decision: Decision::Deny,
+                reason_code: Some(ReasonCode::EngineError),
+                layer: "engine:gate",
+                method: &outcome.method,
+                meta,
+                state: None,
+                engine: EngineEventMeta {
+                    policy_hash: engine.policy_hash(),
+                    determining: Vec::new(),
+                },
+            },
+        );
+        return Err(Status::internal("internal error"));
+    };
+
+    let query = EngineQuery::for_gate(
+        &outcome.method,
+        state.clone(),
+        outcome.surface,
+        outcome.scope,
+        outcome.policy.read_only,
+    );
+
+    let decision = engine.decide(&query).await;
+    let policy_hash = engine.policy_hash();
+    let shadow = engine.enforcement() == EngineEnforcement::Shadow;
+    let layer = if shadow {
+        "engine:shadow"
+    } else {
+        "engine:gate"
+    };
+
+    match decision {
+        Ok(EngineDecision::Allow { determining }) => {
+            if vexrs.emit_allow_events() {
+                emit_security_event(
+                    vexrs,
+                    SecurityEventArgs {
+                        decision: Decision::Allow,
+                        reason_code: None,
+                        layer,
+                        method: &outcome.method,
+                        meta,
+                        state: Some(state),
+                        engine: EngineEventMeta {
+                            policy_hash,
+                            determining,
+                        },
+                    },
+                );
+            }
+            Ok(())
+        }
+        Ok(EngineDecision::Deny { determining }) => {
+            emit_security_event(
+                vexrs,
+                SecurityEventArgs {
+                    decision: Decision::Deny,
+                    reason_code: Some(ReasonCode::EngineDenied),
+                    layer,
+                    method: &outcome.method,
+                    meta,
+                    state: Some(state),
+                    engine: EngineEventMeta {
+                        policy_hash,
+                        determining,
+                    },
+                },
+            );
+            if shadow {
+                Ok(())
+            } else {
+                Err(Status::permission_denied("operação não permitida"))
+            }
+        }
+        Err(_err) => {
+            emit_security_event(
+                vexrs,
+                SecurityEventArgs {
+                    decision: Decision::Deny,
+                    reason_code: Some(ReasonCode::EngineError),
+                    layer,
+                    method: &outcome.method,
+                    meta,
+                    state: Some(state),
+                    engine: EngineEventMeta {
+                        policy_hash,
+                        determining: Vec::new(),
+                    },
+                },
+            );
+            if shadow {
+                Ok(())
+            } else {
+                Err(Status::internal("internal error"))
+            }
+        }
+    }
 }
 
 /// Avalia uma requisição contra o modelo de política e os autenticadores configurados.
@@ -604,6 +904,7 @@ pub async fn authorize_request(
     headers_map: &HeaderMap,
 ) -> Result<Option<AuthorizedState>, Status> {
     let outcome = authorize_outcome(vexrs, path, headers_map).await?;
+    check_engine_gate(vexrs, &outcome).await?;
     emit_allow(
         vexrs,
         &outcome.method,
@@ -666,6 +967,7 @@ async fn authorize_outcome(
     } else {
         svc_policy.default_scope
     };
+    let engine_stage = effective_engine_stage(method_policy, Some(svc_policy));
     let anon_meta = PolicyMeta {
         surface: Some(surface),
         scope: Some(scope),
@@ -691,6 +993,7 @@ async fn authorize_outcome(
             scope,
             required_role: None,
             policy: method_policy.clone(),
+            engine_stage,
         });
     }
 
@@ -876,6 +1179,7 @@ async fn authorize_outcome(
         scope,
         required_role: req_role,
         policy: method_policy.clone(),
+        engine_stage,
     })
 }
 
@@ -976,6 +1280,7 @@ mod tests {
             policy: Some(ServicePolicy {
                 surface: Surface::Internal,
                 default_scope: Scope::Tenant,
+                ..ServicePolicy::default()
             }),
             methods: vec![MethodInfo {
                 name: "Run".to_string(),
@@ -987,6 +1292,7 @@ mod tests {
                     idempotent: false,
                     rate: None,
                     read_only: false,
+                    ..MethodPolicy::default()
                 }),
                 request_fields: vec![],
                 ..MethodInfo::default()
@@ -1441,5 +1747,303 @@ mod tests {
         let resp_bad = svc.call(req_bad).await.unwrap();
         assert_eq!(resp_bad.headers().get("grpc-status").unwrap(), "9");
         assert_eq!(resp_bad.headers().get(headers::VERSION).unwrap(), "1");
+    }
+
+    #[derive(Clone)]
+    enum MockEngineMode {
+        Allow(Vec<String>),
+        Deny(Vec<String>),
+        Error(String),
+    }
+
+    struct MockEngine {
+        mode: Arc<Mutex<MockEngineMode>>,
+        calls: Arc<std::sync::atomic::AtomicUsize>,
+        enforcement: EngineEnforcement,
+        hash: String,
+    }
+
+    impl crate::engine::AuthorizationEngine for MockEngine {
+        fn decide<'a>(
+            &'a self,
+            _query: &'a EngineQuery,
+        ) -> BoxFuture<'a, Result<EngineDecision, crate::engine::EngineError>> {
+            self.calls.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            let mode = self.mode.lock().unwrap().clone();
+            Box::pin(async move {
+                match mode {
+                    MockEngineMode::Allow(determining) => Ok(EngineDecision::Allow { determining }),
+                    MockEngineMode::Deny(determining) => Ok(EngineDecision::Deny { determining }),
+                    MockEngineMode::Error(msg) => Err(crate::engine::EngineError::new(msg)),
+                }
+            })
+        }
+
+        fn verify(&self, _model: &PolicyModel) -> Result<(), Vec<vexrs_policy::Violation>> {
+            Ok(())
+        }
+
+        fn policy_hash(&self) -> Option<String> {
+            Some(self.hash.clone())
+        }
+
+        fn enforcement(&self) -> EngineEnforcement {
+            self.enforcement
+        }
+    }
+
+    fn model_with_gate_engine() -> PolicyModel {
+        let mut model = demo::valid_model();
+        model.services[0]
+            .policy
+            .as_mut()
+            .unwrap()
+            .default_engine_stage = EngineStage::Off;
+        // NotesService/CreateNote: idempotent = true, api_key = Allowed, min_role = Member, engine = GATE
+        model.services[0].methods[1].policy.as_mut().unwrap().engine =
+            Some(vexrs_policy::EnginePolicy {
+                stage: EngineStage::Gate,
+                resource_type: String::new(),
+            });
+        // NotesService/DeleteNote: api_key = Denied, min_role = AdminRole, engine = GATE
+        model.services[0].methods[2].policy.as_mut().unwrap().engine =
+            Some(vexrs_policy::EnginePolicy {
+                stage: EngineStage::Gate,
+                resource_type: String::new(),
+            });
+        model
+    }
+
+    struct TestEngineHarness {
+        vexrs: Arc<Vexrs>,
+        events: Arc<Mutex<Vec<SecurityEvent>>>,
+        mode: Arc<Mutex<MockEngineMode>>,
+        engine_calls: Arc<std::sync::atomic::AtomicUsize>,
+    }
+
+    fn build_gate_with_engine(
+        mode: MockEngineMode,
+        enforcement: EngineEnforcement,
+        emit_allow: bool,
+    ) -> TestEngineHarness {
+        let events = Arc::new(Mutex::new(Vec::new()));
+        let mode_state = Arc::new(Mutex::new(mode));
+        let engine_calls = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let engine = MockEngine {
+            mode: mode_state.clone(),
+            calls: engine_calls.clone(),
+            enforcement,
+            hash: "deadbeef1234".to_string(),
+        };
+        let vexrs = Vexrs::builder()
+            .policy_model(model_with_gate_engine())
+            .authenticator(SecretAwareBearerAuth)
+            .authenticator(FakeAuthenticator::new(
+                CredentialKind::ApiKey,
+                headers::API_KEY,
+            ))
+            .context_resolver(TestResolver)
+            .event_sink(CollectingSink(events.clone()))
+            .emit_allow_events(emit_allow)
+            .engine(engine)
+            .build()
+            .unwrap();
+        TestEngineHarness {
+            vexrs: Arc::new(vexrs),
+            events,
+            mode: mode_state,
+            engine_calls,
+        }
+    }
+
+    #[tokio::test]
+    async fn stage_7b_allows_denies_errors_and_skips_on_static_deny() {
+        // 1) Allow: consulta motor e propaga ao handler, registrando hash/políticas determinantes.
+        let TestEngineHarness {
+            vexrs,
+            events,
+            mode,
+            engine_calls,
+        } = build_gate_with_engine(
+            MockEngineMode::Allow(vec!["notes.create.plan-ok".to_string()]),
+            EngineEnforcement::Enforce,
+            true,
+        );
+        let handler_calls = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let mut svc = VexrsGateLayer::new(vexrs).layer(CountingHandler {
+            calls: handler_calls.clone(),
+        });
+
+        let mut req = Request::new(tonic::body::Body::empty());
+        *req.uri_mut() = "/app.api.notes.v1.NotesService/CreateNote".parse().unwrap();
+        req.headers_mut()
+            .insert("authorization", "Bearer tok_member".parse().unwrap());
+        req.headers_mut()
+            .insert(headers::CONTEXT, "org_1/ten_1".parse().unwrap());
+        let resp = svc.call(req).await.unwrap();
+        assert_eq!(resp.headers().get("grpc-status").unwrap(), "0");
+        assert_eq!(handler_calls.load(std::sync::atomic::Ordering::SeqCst), 1);
+        assert_eq!(engine_calls.load(std::sync::atomic::Ordering::SeqCst), 1);
+        let gate_ev = events
+            .lock()
+            .unwrap()
+            .iter()
+            .find(|e| e.layer == "engine:gate")
+            .cloned()
+            .unwrap();
+        assert_eq!(gate_ev.decision, Decision::Allow);
+        assert_eq!(gate_ev.engine_policy_hash.as_deref(), Some("deadbeef1234"));
+        assert_eq!(
+            gate_ev.engine_determining_policies,
+            vec!["notes.create.plan-ok".to_string()]
+        );
+
+        // 2) C-012: gate estático nega (member em DeleteNote) -> motor NÃO é consultado.
+        let before_engine = engine_calls.load(std::sync::atomic::Ordering::SeqCst);
+        let mut req_static_deny = Request::new(tonic::body::Body::empty());
+        *req_static_deny.uri_mut() = "/app.api.notes.v1.NotesService/DeleteNote".parse().unwrap();
+        req_static_deny
+            .headers_mut()
+            .insert("authorization", "Bearer tok_member".parse().unwrap());
+        req_static_deny
+            .headers_mut()
+            .insert(headers::CONTEXT, "org_1/ten_1".parse().unwrap());
+        let resp_static = svc.call(req_static_deny).await.unwrap();
+        assert_eq!(resp_static.headers().get("grpc-status").unwrap(), "7"); // PermissionDenied
+        assert_eq!(
+            engine_calls.load(std::sync::atomic::Ordering::SeqCst),
+            before_engine
+        );
+
+        // 3) C-011 / C-019: motor nega -> PermissionDenied, mensagem literal fixa, sem vazar @id.
+        *mode.lock().unwrap() = MockEngineMode::Deny(vec!["secret.policy.id".to_string()]);
+        events.lock().unwrap().clear();
+        let mut req_deny = Request::new(tonic::body::Body::empty());
+        *req_deny.uri_mut() = "/app.api.notes.v1.NotesService/CreateNote".parse().unwrap();
+        req_deny
+            .headers_mut()
+            .insert("authorization", "Bearer tok_member".parse().unwrap());
+        req_deny
+            .headers_mut()
+            .insert(headers::CONTEXT, "org_1/ten_1".parse().unwrap());
+        let resp_deny = svc.call(req_deny).await.unwrap();
+        assert_eq!(resp_deny.headers().get("grpc-status").unwrap(), "7");
+        let msg_deny = resp_deny
+            .headers()
+            .get("grpc-message")
+            .and_then(|v| v.to_str().ok())
+            .unwrap_or("");
+        assert!(!msg_deny.contains("secret.policy.id"));
+        let deny_ev = events.lock().unwrap().last().cloned().unwrap();
+        assert_eq!(deny_ev.reason_code, Some(ReasonCode::EngineDenied));
+        assert_eq!(deny_ev.layer, "engine:gate");
+        assert_eq!(
+            deny_ev.engine_determining_policies,
+            vec!["secret.policy.id".to_string()]
+        );
+
+        // 4) Erro do motor -> falha fechada (Internal), mensagem fixa sem detalhes internos.
+        *mode.lock().unwrap() =
+            MockEngineMode::Error("SECRET_INTERNAL_CEDAR_DIAGNOSTIC".to_string());
+        events.lock().unwrap().clear();
+        let mut req_err = Request::new(tonic::body::Body::empty());
+        *req_err.uri_mut() = "/app.api.notes.v1.NotesService/CreateNote".parse().unwrap();
+        req_err
+            .headers_mut()
+            .insert("authorization", "Bearer tok_member".parse().unwrap());
+        req_err
+            .headers_mut()
+            .insert(headers::CONTEXT, "org_1/ten_1".parse().unwrap());
+        let resp_err = svc.call(req_err).await.unwrap();
+        assert_eq!(resp_err.headers().get("grpc-status").unwrap(), "13"); // Internal
+        let msg_err = resp_err
+            .headers()
+            .get("grpc-message")
+            .and_then(|v| v.to_str().ok())
+            .unwrap_or("");
+        assert_eq!(msg_err, "internal%20error");
+        let err_ev = events.lock().unwrap().last().cloned().unwrap();
+        assert_eq!(err_ev.reason_code, Some(ReasonCode::EngineError));
+        assert!(err_ev.engine_determining_policies.is_empty());
+    }
+
+    #[tokio::test]
+    async fn stage_7b_idempotency_replay_reconsults_gate_and_denies_after_policy_change() {
+        // C-016: replay idempotente passa de novo pelo estágio 7b.
+        let TestEngineHarness {
+            vexrs,
+            mode,
+            engine_calls,
+            ..
+        } = build_gate_with_engine(
+            MockEngineMode::Allow(vec!["notes.create.allow".to_string()]),
+            EngineEnforcement::Enforce,
+            false,
+        );
+        let handler_calls = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let mut svc = VexrsGateLayer::new(vexrs).layer(CountingHandler {
+            calls: handler_calls.clone(),
+        });
+
+        let make_idem_req = || {
+            let mut req = Request::new(tonic::body::Body::empty());
+            *req.uri_mut() = "/app.api.notes.v1.NotesService/CreateNote".parse().unwrap();
+            req.headers_mut()
+                .insert("authorization", "Bearer tok_member".parse().unwrap());
+            req.headers_mut()
+                .insert(headers::CONTEXT, "org_1/ten_1".parse().unwrap());
+            req.headers_mut()
+                .insert(headers::IDEMPOTENCY_KEY, "idem-key-12345".parse().unwrap());
+            req
+        };
+
+        let first = svc.call(make_idem_req()).await.unwrap();
+        assert_eq!(first.headers().get("grpc-status").unwrap(), "0");
+        assert_eq!(handler_calls.load(std::sync::atomic::Ordering::SeqCst), 1);
+
+        // Política passa a negar -> replay precisa ser reavaliado no 7b e negado.
+        *mode.lock().unwrap() = MockEngineMode::Deny(vec!["notes.create.revoked".to_string()]);
+        let replay = svc.call(make_idem_req()).await.unwrap();
+        assert_eq!(replay.headers().get("grpc-status").unwrap(), "7"); // PermissionDenied
+        assert_eq!(handler_calls.load(std::sync::atomic::Ordering::SeqCst), 1);
+        assert_eq!(engine_calls.load(std::sync::atomic::Ordering::SeqCst), 2);
+    }
+
+    #[tokio::test]
+    async fn stage_7b_shadow_mode_emits_shadow_event_without_blocking() {
+        let TestEngineHarness {
+            vexrs,
+            events,
+            engine_calls,
+            ..
+        } = build_gate_with_engine(
+            MockEngineMode::Deny(vec!["notes.create.would-deny".to_string()]),
+            EngineEnforcement::Shadow,
+            false,
+        );
+        let handler_calls = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let mut svc = VexrsGateLayer::new(vexrs).layer(CountingHandler {
+            calls: handler_calls.clone(),
+        });
+
+        let mut req = Request::new(tonic::body::Body::empty());
+        *req.uri_mut() = "/app.api.notes.v1.NotesService/CreateNote".parse().unwrap();
+        req.headers_mut()
+            .insert("authorization", "Bearer tok_member".parse().unwrap());
+        req.headers_mut()
+            .insert(headers::CONTEXT, "org_1/ten_1".parse().unwrap());
+        let resp = svc.call(req).await.unwrap();
+
+        assert_eq!(resp.headers().get("grpc-status").unwrap(), "0");
+        assert_eq!(handler_calls.load(std::sync::atomic::Ordering::SeqCst), 1);
+        assert_eq!(engine_calls.load(std::sync::atomic::Ordering::SeqCst), 1);
+        let ev = events.lock().unwrap().last().cloned().unwrap();
+        assert_eq!(ev.layer, "engine:shadow");
+        assert_eq!(ev.decision, Decision::Deny);
+        assert_eq!(ev.reason_code, Some(ReasonCode::EngineDenied));
+        assert_eq!(
+            ev.engine_determining_policies,
+            vec!["notes.create.would-deny".to_string()]
+        );
     }
 }

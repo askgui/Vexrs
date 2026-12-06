@@ -53,3 +53,63 @@ scenarios:
     nome: serviço INTERNAL fora da superfície pública
     quando: { credenciais: [usuario_A], metodo: servico_internal }
     entao: { codigo: PermissionDenied }
+
+  - id: C-011
+    nome: motor nega no estágio GATE por regra ABAC
+    dado: { engine_stage: GATE, tenant_plan: "free" }
+    quando: { credenciais: [usuario_admin], metodo: requer_plano_pago }
+    entao: { codigo: PermissionDenied, reason_code: ENGINE_DENIED }
+
+  - id: C-012
+    nome: regra estática do .proto nega antes de consultar o motor
+    dado: { engine_stage: GATE, politica_cedar_ampla: true }
+    quando: { credenciais: [usuario_member], metodo: exige_admin }
+    entao: { codigo: PermissionDenied, reason_code: INSUFFICIENT_ROLE, engine_consultado: false }
+
+  - id: C-013
+    nome: erro de avaliação em política Cedar falha fechado
+    dado: { engine_stage: GATE, politica_com_erro_em_runtime: true }
+    quando: { credenciais: [usuario_A], metodo: com_engine_gate }
+    entao: { codigo: Internal, reason_code: ENGINE_ERROR }
+
+  - id: C-014
+    nome: erro no EntityProvider falha fechado
+    dado: { engine_stage: GATE, entity_provider_com_falha: true }
+    quando: { credenciais: [usuario_A], metodo: com_engine_gate }
+    entao: { codigo: Internal, reason_code: ENGINE_ERROR }
+
+  - id: C-015
+    nome: forbid sempre vence permit no Cedar
+    dado: { engine_stage: GATE, permit: true, forbid: true }
+    quando: { credenciais: [usuario_A], metodo: com_forbid }
+    entao: { codigo: PermissionDenied, reason_code: ENGINE_DENIED }
+
+  - id: C-016
+    nome: isolamento de escopo é invariante (principal em tenant A não acessa tenant B)
+    dado: { recurso_do_tenant: B, engine_stage: RESOURCE, politica_cedar_permit: true }
+    quando: { credenciais: [usuario_do_tenant_A], contexto: "org_de_A/tenant_de_B" }
+    entao: { codigo: PermissionDenied, reason_code: NOT_A_MEMBER }
+
+  - id: C-017
+    nome: atributos controlados não aceitam override por payload nem nome reservado em recurso
+    dado: { engine_stage: RESOURCE, recurso_com_attr_reservado: "tenant" }
+    quando: { credenciais: [usuario_A], metodo: atualiza_recurso }
+    entao: { codigo: Internal, reason_code: ENGINE_ERROR }
+
+  - id: C-018
+    nome: handler com estágio RESOURCE que conclui sem consultar authz falha fechado
+    dado: { engine_stage: RESOURCE, handler_esquece_authz_check: true }
+    quando: { credenciais: [usuario_A], metodo: exige_check_recurso }
+    entao: { codigo: Internal, reason_code: ENGINE_NOT_CONSULTED, idempotency_nao_cacheada: true }
+
+  - id: C-019
+    nome: startup falha se método declara engine ativo sem motor ou sem política cobrindo action
+    dado: { engine_stage: GATE, sem_motor_ou_sem_politica: true }
+    quando: { build: Vexrs }
+    entao: { erro: BuildError, invariante: I15 }
+
+  - id: C-020
+    nome: modo sombra registra engine:shadow e não bloqueia a requisição
+    dado: { engine_stage: GATE, enforcement: Shadow, politica_nega: true }
+    quando: { credenciais: [usuario_A], metodo: com_shadow }
+    entao: { codigo: Ok, event_layer: "engine:shadow" }

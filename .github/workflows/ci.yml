@@ -87,7 +87,7 @@ jobs:
       - uses: Swatinem/rust-cache@v2
       - name: Check crate package file lists
         run: |
-          for p in vexrs-core vexrs-policy vexrs-errors-derive vexrs-errors vexrs-build vexrs-server vexrs-testing vexrs-outbox vexrs-store vexrs-store-postgres vexrs-cli; do
+          for p in vexrs-core vexrs-policy vexrs-errors-derive vexrs-errors vexrs-build vexrs-server vexrs-testing vexrs-outbox vexrs-store vexrs-store-postgres vexrs-cedar vexrs-cli; do
             cargo package --list -p "$p" --locked
           done
       - name: Package leaf crates offline
@@ -105,6 +105,10 @@ jobs:
           toolchain: "1.88.0"
       - uses: arduino/setup-protoc@v3
       - uses: Swatinem/rust-cache@v2
+      - run: cargo check --workspace --exclude vexrs-cedar --exclude vexrs-cli --locked --all-targets
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: "1.89.0"
       - run: cargo check --workspace --locked --all-targets
 
   postgres-rls:
