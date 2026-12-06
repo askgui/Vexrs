@@ -5,7 +5,8 @@ documentation = "https://docs.rs/vexrs-cli"
 readme = "README.md"
 version.workspace = true
 edition.workspace = true
-rust-version.workspace = true
+# Isolated MSRV bump: vexrs-cedar depends on cedar-policy 4.x (MSRV 1.89, see ADR-029).
+rust-version = "1.89"
 license.workspace = true
 repository.workspace = true
 homepage.workspace = true
@@ -23,5 +24,7 @@ path = "src/main.rs"
 
 [dependencies]
 vexrs-build.workspace = true
+vexrs-cedar.workspace = true
 vexrs-core.workspace = true
 vexrs-policy.workspace = true
+vexrs-server.workspace = true

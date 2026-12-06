@@ -4,23 +4,34 @@
 
 mod scaffold;
 
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode};
+use std::time::{SystemTime, UNIX_EPOCH};
 
+use vexrs_cedar::{
+    count_policies_for_action, load_and_validate_snapshot, verify_model_against_snapshot,
+    CedarEngine, CedarSchemaOptions, EngineLimits, OfflineExplainQuery, PolicySource, SchemaSource,
+};
+use vexrs_core::{Actor, AuthorizedState, OrganizationId, Role, TenantId, UserId};
 use vexrs_policy::{
-    analyze_report, demo, explain, format_explain, format_report, format_violations, report,
-    validate, ExplainRequest, MinRole, PolicyModel, ReportFormat, Scope, SimulatedActor,
-    ValidateOptions,
+    analyze_report, analyze_report_with_engine, demo, effective_engine_stage, effective_scope,
+    explain, format_explain, format_report, format_violations, report, validate, EngineStage,
+    ExplainRequest, ExplainStep, MethodInfo, MinRole, PolicyModel, ReportFormat, Scope,
+    ServiceInfo, SimulatedActor, StalePolicyReview, StepStatus, ValidateOptions,
+};
+use vexrs_server::{
+    EngineCredential, EngineDecision, EngineQueryStage, ResourceAttrValue, ResourceAttrs,
 };
 
 const HELP: &str = "\
 USO:
     vexrs new app <nome> [--dir <DIR>] [--force]
     vexrs new service <nome> --surface <api|portal|admin|internal> [--dir <DIR>] [--package <PKG>] [--force]
-    vexrs gen     [--proto <DIR>...] [--out <ARQUIVO>] [--descriptor-only]
-    vexrs check   [--proto <DIR>...] [--demo | --demo-ok] [--report] [--format <text|markdown|json>] [--strict-package]
+    vexrs gen     [--proto <DIR>...] [--out <ARQUIVO>] [--descriptor-only] [--cedar-schema] [--check] [--tenant-profile-type <TIPO>] [--user-profile-type <TIPO>]
+    vexrs check   [--proto <DIR>...] [--demo | --demo-ok] [--report] [--format <text|markdown|json>] [--strict-package] [--engine <cedar>] [--policies <DIR>] [--schema <DIR>] [--deny-warnings] [--review-days <N>]
     vexrs report  [--proto <DIR>...] [--demo | --demo-ok] [--format <text|markdown|json>] [--strict-package]
-    vexrs explain <Método> [--proto <DIR>...] [--demo | --demo-ok] [--as <ATOR>] [--scope <ESCOPO>] [--outsider]
+    vexrs explain <Método> [--proto <DIR>...] [--demo | --demo-ok] [--as <ATOR>] [--scope <ESCOPO>] [--outsider] [--engine <cedar>] [--policies <DIR>] [--schema <DIR>] [--resource-type <TIPO>] [--resource-attr <k=v>]...
     vexrs doctor  [--strict]
     vexrs help
     vexrs --version
@@ -31,6 +42,7 @@ NOTAS:
     --demo-ok  modelo válido em memória
     --as       ANONYMOUS | MEMBER | ADMIN_ROLE | PLATFORM_ADMIN | API_KEY | SERVICE | CONFLICT
     --scope    TENANT | ORGANIZATION | USER | RESOURCE | NONE
+    --engine   ativa verificação/simulação com motor plugável (`cedar`)
 ";
 
 fn banner() -> String {
@@ -124,26 +136,208 @@ fn parse_validate_options(args: &[String]) -> Result<ValidateOptions, String> {
     Ok(opts)
 }
 
-fn validate_check_args(args: &[String]) -> Result<(bool, ReportFormat, ValidateOptions), String> {
+#[derive(Debug, Clone)]
+struct CheckEngineConfig {
+    policies_dir: PathBuf,
+    schema_dir: PathBuf,
+    deny_warnings: bool,
+    review_days: u64,
+}
+
+fn collect_schema_files_recursive(dir: &Path, out: &mut Vec<PathBuf>) -> Result<(), String> {
+    let entries = std::fs::read_dir(dir).map_err(|e| {
+        format!(
+            "falha ao ler diretório de schema `{}`: {}",
+            dir.display(),
+            e
+        )
+    })?;
+    let mut paths = Vec::new();
+    for entry in entries {
+        let entry = entry.map_err(|e| {
+            format!(
+                "falha ao enumerar diretório de schema `{}`: {}",
+                dir.display(),
+                e
+            )
+        })?;
+        paths.push(entry.path());
+    }
+    paths.sort();
+    for p in paths {
+        if p.is_dir() {
+            collect_schema_files_recursive(&p, out)?;
+        } else if p.is_file() && p.extension().and_then(|e| e.to_str()) == Some("cedarschema") {
+            out.push(p);
+        }
+    }
+    Ok(())
+}
+
+fn collect_schema_files(dir: &Path) -> Result<Vec<PathBuf>, String> {
+    if !dir.is_dir() {
+        return Err(format!(
+            "diretório de schema `{}` não encontrado",
+            dir.display()
+        ));
+    }
+    let mut out = Vec::new();
+    collect_schema_files_recursive(dir, &mut out)?;
+    if out.is_empty() {
+        return Err(format!(
+            "nenhum arquivo `.cedarschema` encontrado em `{}`",
+            dir.display()
+        ));
+    }
+    Ok(out)
+}
+
+fn days_from_civil(y: i64, m: i64, d: i64) -> i64 {
+    let y = y - if m <= 2 { 1 } else { 0 };
+    let era = if y >= 0 { y } else { y - 399 } / 400;
+    let yoe = y - era * 400;
+    let doy = (153 * (m + if m > 2 { -3 } else { 9 }) + 2) / 5 + d - 1;
+    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    era * 146_097 + doe - 719_468
+}
+
+fn parse_civil_date_days(raw: &str) -> Option<i64> {
+    let mut parts = raw.trim().split('-');
+    let y: i64 = parts.next()?.parse().ok()?;
+    let m: i64 = parts.next()?.parse().ok()?;
+    let d: i64 = parts.next()?.parse().ok()?;
+    if parts.next().is_some() || !(1..=12).contains(&m) || !(1..=31).contains(&d) {
+        return None;
+    }
+    Some(days_from_civil(y, m, d))
+}
+
+fn today_epoch_days() -> i64 {
+    let secs = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_secs() as i64)
+        .unwrap_or(0);
+    secs / 86_400
+}
+
+fn collect_stale_reviews(
+    snapshot: &vexrs_cedar::PolicySnapshot,
+    review_days: u64,
+) -> Vec<StalePolicyReview> {
+    let today = today_epoch_days();
+    let max_age = i64::try_from(review_days).unwrap_or(i64::MAX);
+    let mut ids: Vec<String> = snapshot
+        .policies
+        .policies()
+        .map(|p| p.id().to_string())
+        .collect();
+    ids.sort();
+
+    let mut out = Vec::new();
+    for id in ids {
+        match snapshot.reviewed_dates.get(&id) {
+            None => out.push(StalePolicyReview {
+                policy_id: id,
+                reviewed_date: None,
+                detail: "sem anotação @vexrs_reviewed(\"YYYY-MM-DD\")".to_string(),
+            }),
+            Some(date_str) => match parse_civil_date_days(date_str) {
+                None => out.push(StalePolicyReview {
+                    policy_id: id,
+                    reviewed_date: Some(date_str.clone()),
+                    detail: "data inválida em @vexrs_reviewed".to_string(),
+                }),
+                Some(rev_days) => {
+                    let age = today - rev_days;
+                    if age > max_age {
+                        out.push(StalePolicyReview {
+                            policy_id: id,
+                            reviewed_date: Some(date_str.clone()),
+                            detail: format!("revisada há {} dias (limite: {})", age, review_days),
+                        });
+                    }
+                }
+            },
+        }
+    }
+    out
+}
+
+fn validate_check_args(
+    args: &[String],
+) -> Result<
+    (
+        bool,
+        ReportFormat,
+        ValidateOptions,
+        Option<CheckEngineConfig>,
+    ),
+    String,
+> {
     let want_report = args.iter().any(|a| a == "--report");
     let format = parse_format_arg(args)?;
-    let opts = parse_validate_options(args)?;
+    let mut opts = parse_validate_options(args)?;
+    let mut engine_name: Option<String> = None;
+    let mut policies_dir = PathBuf::from("policies");
+    let mut schema_dir = PathBuf::from("policies");
+    let mut deny_warnings = false;
+    let mut review_days: u64 = 90;
+
     let mut i = 0;
     while i < args.len() {
         match args[i].as_str() {
             "--demo" | "--demo-ok" | "--report" | "--strict-package" => {}
+            "--deny-warnings" => deny_warnings = true,
             "--proto" | "--format" | "--scan-depth" => {
                 i += 1;
+            }
+            "--engine" => {
+                i += 1;
+                let val = args.get(i).ok_or("falta valor após --engine")?;
+                if !val.eq_ignore_ascii_case("cedar") {
+                    return Err(format!("motor desconhecido `{}` (suportado: cedar)", val));
+                }
+                engine_name = Some("cedar".to_string());
+            }
+            "--policies" => {
+                i += 1;
+                let val = args.get(i).ok_or("falta caminho após --policies")?;
+                policies_dir = PathBuf::from(val);
+            }
+            "--schema" => {
+                i += 1;
+                let val = args.get(i).ok_or("falta caminho após --schema")?;
+                schema_dir = PathBuf::from(val);
+            }
+            "--review-days" => {
+                i += 1;
+                let raw = args.get(i).ok_or("falta número após --review-days")?;
+                review_days = raw
+                    .parse::<u64>()
+                    .map_err(|_| format!("valor inválido para --review-days: `{}`", raw))?;
             }
             other => return Err(format!("flag desconhecida `{}`", other)),
         }
         i += 1;
     }
-    Ok((want_report, format, opts))
+
+    let engine_cfg = if engine_name.is_some() {
+        opts.engine_required = true;
+        Some(CheckEngineConfig {
+            policies_dir,
+            schema_dir,
+            deny_warnings,
+            review_days,
+        })
+    } else {
+        None
+    };
+
+    Ok((want_report, format, opts, engine_cfg))
 }
 
 fn cmd_check(args: &[String]) -> ExitCode {
-    let (want_report, format, opts) = match validate_check_args(args) {
+    let (want_report, format, opts, engine_cfg) = match validate_check_args(args) {
         Ok(v) => v,
         Err(msg) => {
             eprintln!("vexrs check: {}", msg);
@@ -158,7 +352,76 @@ fn cmd_check(args: &[String]) -> ExitCode {
         }
     };
 
-    if want_report {
+    if let Some(cfg) = engine_cfg {
+        let schema_files = match collect_schema_files(&cfg.schema_dir) {
+            Ok(f) => f,
+            Err(msg) => {
+                eprintln!("vexrs check: {}", msg);
+                return ExitCode::from(1);
+            }
+        };
+        let snapshot = match load_and_validate_snapshot(
+            &SchemaSource::files(schema_files),
+            &PolicySource::dir(&cfg.policies_dir),
+            &EngineLimits::default(),
+            cfg.deny_warnings,
+        ) {
+            Ok(s) => s,
+            Err(e) => {
+                eprintln!("vexrs check: falha no motor Cedar: {}", e);
+                return ExitCode::from(1);
+            }
+        };
+
+        let mut counts: BTreeMap<String, (usize, usize)> = BTreeMap::new();
+        for svc in &model.services {
+            for m in &svc.methods {
+                let full = svc.method_full_name(m);
+                counts.insert(full.clone(), count_policies_for_action(&snapshot, &full));
+            }
+        }
+        let stale_reviews = collect_stale_reviews(&snapshot, cfg.review_days);
+        let engine_violations = match verify_model_against_snapshot(&snapshot, &model) {
+            Ok(()) => Vec::new(),
+            Err(vs) => vs,
+        };
+
+        if want_report {
+            let mut analyzed = analyze_report_with_engine(&model, &opts, &counts, stale_reviews);
+            analyzed.violations.extend(engine_violations);
+            print!("{}", format_report(&analyzed, format));
+            if analyzed.violations.is_empty() {
+                ExitCode::SUCCESS
+            } else {
+                ExitCode::from(1)
+            }
+        } else {
+            let mut violations = validate(&model, &opts);
+            violations.extend(engine_violations);
+            if violations.is_empty() {
+                if !snapshot.warnings.is_empty() {
+                    for w in &snapshot.warnings {
+                        eprintln!("vexrs check [aviso]: {}", w);
+                    }
+                }
+                for rev in &stale_reviews {
+                    eprintln!(
+                        "vexrs check [revisão]: `{}` ({})",
+                        rev.policy_id, rev.detail
+                    );
+                }
+                println!(
+                    "vexrs check: {} métodos verificados (motor Cedar, hash {}), nenhuma violação.",
+                    model.method_count(),
+                    &snapshot.policy_hash[..12.min(snapshot.policy_hash.len())]
+                );
+                ExitCode::SUCCESS
+            } else {
+                eprint!("{}", format_violations(&violations));
+                ExitCode::from(1)
+            }
+        }
+    } else if want_report {
         let analyzed = analyze_report(&model, &opts);
         print!("{}", format_report(&analyzed, format));
         if analyzed.violations.is_empty() {
@@ -244,7 +507,51 @@ fn parse_scope(raw: &str) -> Result<Scope, String> {
     }
 }
 
-fn parse_explain_args(args: &[String]) -> Result<(PolicyModel, ExplainRequest), String> {
+#[derive(Debug, Clone)]
+struct ExplainEngineConfig {
+    policies_dir: PathBuf,
+    schema_dir: PathBuf,
+    resource_type: Option<String>,
+    resource_attrs: Vec<(String, ResourceAttrValue)>,
+}
+
+fn parse_resource_attr_arg(raw: &str) -> Result<(String, ResourceAttrValue), String> {
+    let (k, v) = raw
+        .split_once('=')
+        .ok_or_else(|| format!("atributo inválido `{}` (esperado chave=valor)", raw))?;
+    let key = k.trim();
+    if key.is_empty() {
+        return Err("nome do atributo não pode ser vazio em --resource-attr".to_string());
+    }
+    let val = v.trim();
+    let parsed = if val == "true" {
+        ResourceAttrValue::Bool(true)
+    } else if val == "false" {
+        ResourceAttrValue::Bool(false)
+    } else if let Ok(n) = val.parse::<i64>() {
+        ResourceAttrValue::Long(n)
+    } else if let Some((ty, id_quoted)) = val.rsplit_once("::") {
+        if id_quoted.starts_with('"') && id_quoted.ends_with('"') && id_quoted.len() >= 2 {
+            ResourceAttrValue::EntityRef {
+                type_name: ty.to_string(),
+                id: id_quoted[1..id_quoted.len() - 1].to_string(),
+            }
+        } else {
+            ResourceAttrValue::String(val.to_string())
+        }
+    } else {
+        let unquoted = val
+            .strip_prefix('"')
+            .and_then(|s| s.strip_suffix('"'))
+            .unwrap_or(val);
+        ResourceAttrValue::String(unquoted.to_string())
+    };
+    Ok((key.to_string(), parsed))
+}
+
+fn parse_explain_args(
+    args: &[String],
+) -> Result<(PolicyModel, ExplainRequest, Option<ExplainEngineConfig>), String> {
     let model = load_model(args)?;
     let mut method: Option<String> = None;
     let mut actor = SimulatedActor::Bearer {
@@ -252,6 +559,11 @@ fn parse_explain_args(args: &[String]) -> Result<(PolicyModel, ExplainRequest), 
     };
     let mut scope: Option<Scope> = None;
     let mut is_member = true;
+    let mut engine_enabled = false;
+    let mut policies_dir = PathBuf::from("policies");
+    let mut schema_dir = PathBuf::from("policies");
+    let mut resource_type: Option<String> = None;
+    let mut resource_attrs = Vec::new();
 
     let mut i = 0;
     while i < args.len() {
@@ -271,6 +583,36 @@ fn parse_explain_args(args: &[String]) -> Result<(PolicyModel, ExplainRequest), 
                 let val = args.get(i).ok_or("falta valor após --scope")?;
                 scope = Some(parse_scope(val)?);
             }
+            "--engine" => {
+                i += 1;
+                let val = args.get(i).ok_or("falta valor após --engine")?;
+                if !val.eq_ignore_ascii_case("cedar") {
+                    return Err(format!("motor desconhecido `{}` (suportado: cedar)", val));
+                }
+                engine_enabled = true;
+            }
+            "--policies" => {
+                i += 1;
+                let val = args.get(i).ok_or("falta caminho após --policies")?;
+                policies_dir = PathBuf::from(val);
+            }
+            "--schema" => {
+                i += 1;
+                let val = args.get(i).ok_or("falta caminho após --schema")?;
+                schema_dir = PathBuf::from(val);
+            }
+            "--resource-type" => {
+                i += 1;
+                let val = args.get(i).ok_or("falta tipo após --resource-type")?;
+                resource_type = Some(val.clone());
+            }
+            "--resource-attr" => {
+                i += 1;
+                let val = args
+                    .get(i)
+                    .ok_or("falta chave=valor após --resource-attr")?;
+                resource_attrs.push(parse_resource_attr_arg(val)?);
+            }
             flag if flag.starts_with('-') => {
                 return Err(format!("flag desconhecida `{}`", flag));
             }
@@ -281,6 +623,17 @@ fn parse_explain_args(args: &[String]) -> Result<(PolicyModel, ExplainRequest), 
     }
 
     let method = method.ok_or("informe o método (ex.: NotesService/DeleteNote)")?;
+    let engine_cfg = if engine_enabled {
+        Some(ExplainEngineConfig {
+            policies_dir,
+            schema_dir,
+            resource_type,
+            resource_attrs,
+        })
+    } else {
+        None
+    };
+
     Ok((
         model,
         ExplainRequest {
@@ -289,13 +642,297 @@ fn parse_explain_args(args: &[String]) -> Result<(PolicyModel, ExplainRequest), 
             scope,
             is_member,
         },
+        engine_cfg,
     ))
+}
+
+fn find_model_method<'a>(
+    model: &'a PolicyModel,
+    target: &str,
+) -> Option<(&'a ServiceInfo, &'a MethodInfo)> {
+    let target = target.trim_start_matches('/');
+    for svc in &model.services {
+        let short_prefix = format!("{}/", svc.name);
+        let full_prefix = format!("{}/", svc.full_name());
+        for m in &svc.methods {
+            if target == format!("{}{}", full_prefix, m.name)
+                || target == format!("{}{}", short_prefix, m.name)
+            {
+                return Some((svc, m));
+            }
+        }
+    }
+    None
+}
+
+fn to_core_role(role: MinRole) -> Result<Role, String> {
+    match role {
+        MinRole::Member => Ok(Role::Member),
+        MinRole::AdminRole => Ok(Role::Admin),
+        MinRole::PlatformAdmin => Ok(Role::PlatformAdmin),
+        MinRole::Unspecified => Err("min_role UNSPECIFIED não mapeável para simulação".to_string()),
+    }
+}
+
+fn build_simulated_state(
+    actor: &SimulatedActor,
+    scope: Scope,
+) -> Result<(AuthorizedState, EngineCredential), String> {
+    let org = OrganizationId::from_proto("sim-org").map_err(|e| e.to_string())?;
+    let tenant = TenantId::from_proto("sim-tenant").map_err(|e| e.to_string())?;
+    let user = UserId::from_proto("sim-user").map_err(|e| e.to_string())?;
+
+    let (core_actor, role, cred) = match actor {
+        SimulatedActor::Bearer { role } => (
+            Actor::User(user.clone()),
+            to_core_role(*role)?,
+            EngineCredential::Bearer,
+        ),
+        SimulatedActor::ApiKey { role } => (
+            Actor::ApiKey {
+                id: "sim-key".to_string(),
+            },
+            to_core_role(*role)?,
+            EngineCredential::ApiKey,
+        ),
+        SimulatedActor::Service => (
+            Actor::Service {
+                name: "sim-service".to_string(),
+            },
+            Role::Member,
+            EngineCredential::Service,
+        ),
+        SimulatedActor::Anonymous => {
+            return Err("ator ANONYMOUS não possui principal no motor Cedar (I16)".to_string());
+        }
+        SimulatedActor::CredentialConflict => {
+            return Err("credencial em conflito não chega ao motor Cedar".to_string());
+        }
+    };
+
+    let state = match scope {
+        Scope::Tenant => AuthorizedState::Tenant {
+            tenant,
+            organization: org,
+            actor: core_actor,
+            role,
+        },
+        Scope::Organization => AuthorizedState::Organization {
+            organization: org,
+            user,
+            role,
+        },
+        Scope::User => AuthorizedState::User { user },
+        Scope::Resource => AuthorizedState::Resource {
+            resource: "sim-resource".to_string(),
+        },
+        Scope::None => match actor {
+            SimulatedActor::Service => AuthorizedState::Service {
+                name: "sim-service".to_string(),
+            },
+            _ => AuthorizedState::User { user },
+        },
+        Scope::Unspecified => {
+            return Err("escopo UNSPECIFIED não mapeável para o motor".to_string());
+        }
+    };
+
+    Ok((state, cred))
+}
+
+fn build_simulated_attrs(pairs: &[(String, ResourceAttrValue)]) -> ResourceAttrs {
+    let mut attrs = ResourceAttrs::new();
+    for (k, v) in pairs {
+        attrs = match v {
+            ResourceAttrValue::String(s) => attrs.string(k, s),
+            ResourceAttrValue::Long(n) => attrs.long(k, *n),
+            ResourceAttrValue::Bool(b) => attrs.bool(k, *b),
+            ResourceAttrValue::EntityRef { type_name, id } => attrs.entity_ref(k, type_name, id),
+            ResourceAttrValue::Set(items) => attrs.set(k, items.clone()),
+            ResourceAttrValue::Record(fields) => attrs.record(k, fields.clone()),
+        };
+    }
+    attrs
+}
+
+fn run_engine_explain(
+    model: &PolicyModel,
+    req: &ExplainRequest,
+    cfg: &ExplainEngineConfig,
+    res: &mut vexrs_policy::ExplainResult,
+) -> Result<(), String> {
+    let schema_files = collect_schema_files(&cfg.schema_dir)?;
+    let engine = CedarEngine::builder()
+        .schema(SchemaSource::files(schema_files))
+        .policies(PolicySource::dir(&cfg.policies_dir))
+        .build()
+        .map_err(|e| format!("falha ao carregar motor Cedar: {}", e))?;
+
+    let (svc, method) = find_model_method(model, &req.method)
+        .ok_or_else(|| format!("método `{}` não encontrado", req.method))?;
+    let svc_policy = svc.policy.as_ref().ok_or("serviço sem ServicePolicy")?;
+    let method_policy = method.policy.as_ref().ok_or("método sem MethodPolicy")?;
+    let full_method = svc.method_full_name(method);
+    let stage = effective_engine_stage(method_policy, Some(svc_policy));
+
+    if stage == EngineStage::Off {
+        res.steps.push(ExplainStep {
+            status: StepStatus::Skip,
+            stage: "Motor (GATE)",
+            detail: "estágio OFF para este método".to_string(),
+        });
+        return Ok(());
+    }
+    if stage == EngineStage::Unspecified {
+        res.steps.push(ExplainStep {
+            status: StepStatus::Fail,
+            stage: "Motor (GATE)",
+            detail: "engine stage está ENGINE_STAGE_UNSPECIFIED (I14)".to_string(),
+        });
+        res.allowed = false;
+        res.reason_code = Some("ENGINE_ERROR");
+        return Ok(());
+    }
+
+    let scope = effective_scope(method_policy, Some(svc_policy));
+    let (state, credential) = build_simulated_state(&req.actor, scope)?;
+
+    if res
+        .steps
+        .last()
+        .is_some_and(|s| s.status == StepStatus::Skip && s.stage == "Autorização do recurso")
+    {
+        res.steps.pop();
+    }
+
+    if stage.includes_gate() {
+        let gate_query = OfflineExplainQuery {
+            method: full_method.clone(),
+            state: state.clone(),
+            surface: svc_policy.surface,
+            scope,
+            credential,
+            read_only: method_policy.read_only,
+            stage: EngineQueryStage::Gate,
+            resource: None,
+        };
+
+        match engine.explain_offline(&gate_query) {
+            Ok(EngineDecision::Allow { determining }) => {
+                let det = if determining.is_empty() {
+                    "-".to_string()
+                } else {
+                    determining.join(", ")
+                };
+                res.steps.push(ExplainStep {
+                    status: StepStatus::Pass,
+                    stage: "Motor (GATE)",
+                    detail: format!("ALLOW (políticas: {})", det),
+                });
+            }
+            Ok(EngineDecision::Deny { determining }) => {
+                let det = if determining.is_empty() {
+                    "nenhum permit aplicável".to_string()
+                } else {
+                    determining.join(", ")
+                };
+                res.steps.push(ExplainStep {
+                    status: StepStatus::Fail,
+                    stage: "Motor (GATE)",
+                    detail: format!("DENY ({})", det),
+                });
+                res.allowed = false;
+                res.reason_code = Some("ENGINE_DENIED");
+                return Ok(());
+            }
+            Err(e) => {
+                res.steps.push(ExplainStep {
+                    status: StepStatus::Fail,
+                    stage: "Motor (GATE)",
+                    detail: format!("erro de avaliação: {}", e),
+                });
+                res.allowed = false;
+                res.reason_code = Some("ENGINE_ERROR");
+                return Ok(());
+            }
+        }
+    }
+
+    if stage.includes_resource() {
+        if let Some(ref res_type) = cfg.resource_type {
+            let attrs = build_simulated_attrs(&cfg.resource_attrs);
+            let res_query = OfflineExplainQuery {
+                method: full_method,
+                state,
+                surface: svc_policy.surface,
+                scope,
+                credential,
+                read_only: method_policy.read_only,
+                stage: EngineQueryStage::Resource,
+                resource: Some((res_type.clone(), "sim-resource".to_string(), attrs)),
+            };
+            match engine.explain_offline(&res_query) {
+                Ok(EngineDecision::Allow { determining }) => {
+                    let det = if determining.is_empty() {
+                        "-".to_string()
+                    } else {
+                        determining.join(", ")
+                    };
+                    res.steps.push(ExplainStep {
+                        status: StepStatus::Pass,
+                        stage: "Motor (RESOURCE)",
+                        detail: format!("ALLOW em `{}` (políticas: {})", res_type, det),
+                    });
+                }
+                Ok(EngineDecision::Deny { determining }) => {
+                    let det = if determining.is_empty() {
+                        "nenhum permit aplicável".to_string()
+                    } else {
+                        determining.join(", ")
+                    };
+                    res.steps.push(ExplainStep {
+                        status: StepStatus::Fail,
+                        stage: "Motor (RESOURCE)",
+                        detail: format!("DENY em `{}` ({})", res_type, det),
+                    });
+                    res.allowed = false;
+                    res.reason_code = Some("ENGINE_DENIED");
+                }
+                Err(e) => {
+                    res.steps.push(ExplainStep {
+                        status: StepStatus::Fail,
+                        stage: "Motor (RESOURCE)",
+                        detail: format!("erro de avaliação: {}", e),
+                    });
+                    res.allowed = false;
+                    res.reason_code = Some("ENGINE_ERROR");
+                }
+            }
+        } else {
+            res.steps.push(ExplainStep {
+                status: StepStatus::Skip,
+                stage: "Motor (RESOURCE)",
+                detail: "informe --resource-type <TIPO> [--resource-attr k=v...] para avaliar"
+                    .to_string(),
+            });
+        }
+    }
+
+    Ok(())
 }
 
 fn cmd_explain(args: &[String]) -> ExitCode {
     match parse_explain_args(args) {
-        Ok((model, req)) => {
-            let res = explain(&model, &req);
+        Ok((model, req, engine_cfg)) => {
+            let mut res = explain(&model, &req);
+            if res.allowed {
+                if let Some(ref cfg) = engine_cfg {
+                    if let Err(msg) = run_engine_explain(&model, &req, cfg, &mut res) {
+                        eprintln!("vexrs explain: {}", msg);
+                        return ExitCode::from(2);
+                    }
+                }
+            }
             print!("{}", format_explain(&res));
             if res.allowed {
                 ExitCode::SUCCESS
@@ -604,12 +1241,19 @@ fn cmd_gen(args: &[String]) -> ExitCode {
             return ExitCode::from(2);
         }
     };
-    let mut out_path = PathBuf::from("target/vexrs/vexrs_descriptor.bin");
+    let mut out_path: Option<PathBuf> = None;
     let mut descriptor_only = false;
+    let mut cedar_schema = false;
+    let mut check_only = false;
+    let mut tenant_profile_type: Option<String> = None;
+    let mut user_profile_type: Option<String> = None;
+
     let mut i = 0;
     while i < args.len() {
         match args[i].as_str() {
             "--descriptor-only" => descriptor_only = true,
+            "--cedar-schema" => cedar_schema = true,
+            "--check" => check_only = true,
             "--proto" => {
                 i += 1;
             }
@@ -619,7 +1263,23 @@ fn cmd_gen(args: &[String]) -> ExitCode {
                     eprintln!("vexrs gen: falta caminho após --out");
                     return ExitCode::from(2);
                 };
-                out_path = PathBuf::from(val);
+                out_path = Some(PathBuf::from(val));
+            }
+            "--tenant-profile-type" => {
+                i += 1;
+                let Some(val) = args.get(i) else {
+                    eprintln!("vexrs gen: falta tipo após --tenant-profile-type");
+                    return ExitCode::from(2);
+                };
+                tenant_profile_type = Some(val.clone());
+            }
+            "--user-profile-type" => {
+                i += 1;
+                let Some(val) = args.get(i) else {
+                    eprintln!("vexrs gen: falta tipo após --user-profile-type");
+                    return ExitCode::from(2);
+                };
+                user_profile_type = Some(val.clone());
             }
             other => {
                 eprintln!("vexrs gen: flag desconhecida `{}`", other);
@@ -640,12 +1300,45 @@ fn cmd_gen(args: &[String]) -> ExitCode {
     }
 
     let refs: Vec<&Path> = proto_dirs.iter().map(PathBuf::as_path).collect();
-    match scaffold::run_gen(&refs, &out_path, descriptor_only) {
+    if cedar_schema {
+        let resolved_out =
+            out_path.unwrap_or_else(|| PathBuf::from("policies/generated/vexrs.cedarschema"));
+        let schema_opts = CedarSchemaOptions {
+            tenant_profile_type,
+            user_profile_type,
+        };
+        match scaffold::run_gen_cedar_schema(&refs, &resolved_out, check_only, &schema_opts) {
+            Ok(methods) => {
+                if check_only {
+                    println!(
+                        "vexrs gen: schema Cedar em {} atualizado ({} métodos).",
+                        resolved_out.display(),
+                        methods
+                    );
+                } else {
+                    println!(
+                        "vexrs gen: schema Cedar gerado ({} métodos) em {}",
+                        methods,
+                        resolved_out.display()
+                    );
+                }
+                return ExitCode::SUCCESS;
+            }
+            Err(msg) => {
+                eprintln!("vexrs gen: {}", msg);
+                return ExitCode::from(1);
+            }
+        }
+    }
+
+    let resolved_out =
+        out_path.unwrap_or_else(|| PathBuf::from("target/vexrs/vexrs_descriptor.bin"));
+    match scaffold::run_gen(&refs, &resolved_out, descriptor_only) {
         Ok(methods) => {
             println!(
                 "vexrs gen: descriptor validado ({} métodos) e gravado em {}",
                 methods,
-                out_path.display()
+                resolved_out.display()
             );
             ExitCode::SUCCESS
         }
@@ -700,7 +1393,8 @@ mod tests {
             "--scope".into(),
             "TENANT".into(),
         ];
-        let (model, req) = parse_explain_args(&args).unwrap();
+        let (model, req, engine_cfg) = parse_explain_args(&args).unwrap();
+        assert!(engine_cfg.is_none());
         let res = explain(&model, &req);
         assert!(!res.allowed);
         assert_eq!(res.reason_code, Some("INSUFFICIENT_ROLE"));
@@ -715,10 +1409,11 @@ mod tests {
             "json".into(),
             "--strict-package".into(),
         ];
-        let (want_report, format, opts) = validate_check_args(&args).unwrap();
+        let (want_report, format, opts, engine_cfg) = validate_check_args(&args).unwrap();
         assert!(want_report);
         assert_eq!(format, ReportFormat::Json);
         assert!(opts.check_package_surface);
+        assert!(engine_cfg.is_none());
         assert_eq!(cmd_check(&args), ExitCode::from(1));
 
         let ok_args: Vec<String> = vec![
@@ -804,6 +1499,175 @@ mod tests {
         let count = scaffold::run_gen(&[proto_dir.as_path()], &desc_out, true).unwrap();
         assert_eq!(count, 2);
         assert!(desc_out.exists());
+
+        let policy_skeleton = app.root.join("policies/invoices.cedar");
+        assert!(policy_skeleton.exists());
+        let cedar_text = std::fs::read_to_string(&policy_skeleton).unwrap();
+        assert!(cedar_text.contains("@id(\"invoices.todo\")"));
+        assert!(cedar_text.contains("@vexrs_todo"));
+
+        let _ = std::fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn cedar_schema_gen_check_and_explain_end_to_end() {
+        let tmp = temp_workspace("cedar_cli");
+        let app = scaffold::scaffold_new_app("cedar-app", &tmp, false).unwrap();
+        let svc = scaffold::scaffold_new_service(
+            "notes",
+            vexrs_policy::Surface::Api,
+            &app.root,
+            "app",
+            false,
+        )
+        .unwrap();
+
+        let proto_fixed = r#"syntax = "proto3";
+package app.api.notes.v1;
+import "vexrs/policy/v1/policy.proto";
+
+service NotesService {
+  option (vexrs.policy.v1.service) = {
+    surface: API
+    default_scope: TENANT
+    default_engine_stage: ENGINE_GATE
+  };
+
+  rpc ListNotes(ListNotesRequest) returns (ListNotesResponse) {
+    option (vexrs.policy.v1.method) = {
+      auth: REQUIRED
+      scope: TENANT
+      min_role: MEMBER
+      api_key: DENIED
+      read_only: true
+    };
+  }
+
+  rpc CreateNote(CreateNoteRequest) returns (CreateNoteResponse) {
+    option (vexrs.policy.v1.method) = {
+      auth: REQUIRED
+      scope: TENANT
+      min_role: MEMBER
+      api_key: DENIED
+    };
+  }
+}
+
+message ListNotesRequest {}
+message ListNotesResponse {}
+message CreateNoteRequest {}
+message CreateNoteResponse {}
+"#;
+        std::fs::write(&svc.proto_file, proto_fixed).unwrap();
+
+        let proto_dir = app.root.join("proto");
+        let schema_out = app.root.join("policies/generated/vexrs.cedarschema");
+        let schema_opts = CedarSchemaOptions::default();
+
+        // --check falha antes de gerar o arquivo.
+        assert!(scaffold::run_gen_cedar_schema(
+            &[proto_dir.as_path()],
+            &schema_out,
+            true,
+            &schema_opts
+        )
+        .is_err());
+
+        let count = scaffold::run_gen_cedar_schema(
+            &[proto_dir.as_path()],
+            &schema_out,
+            false,
+            &schema_opts,
+        )
+        .unwrap();
+        assert_eq!(count, 2);
+        assert!(schema_out.exists());
+
+        // --check passa após gerar.
+        scaffold::run_gen_cedar_schema(&[proto_dir.as_path()], &schema_out, true, &schema_opts)
+            .unwrap();
+
+        // Políticas cobrindo apenas ListNotes -> CreateNote fica descoberto.
+        let policies_dir = app.root.join("policies");
+        let _ = std::fs::remove_file(policies_dir.join("notes.cedar"));
+        let partial_policy = r#"
+@id("notes.list")
+@vexrs_reviewed("2026-12-01")
+permit (
+  principal is Vexrs::User,
+  action == Vexrs::Action::"app.api.notes.v1.NotesService/ListNotes",
+  resource
+) when {
+  principal.role == "ADMIN_ROLE"
+};
+"#;
+        std::fs::write(policies_dir.join("notes.cedar"), partial_policy).unwrap();
+
+        let check_partial_args: Vec<String> = vec![
+            "--proto".into(),
+            proto_dir.display().to_string(),
+            "--engine".into(),
+            "cedar".into(),
+            "--policies".into(),
+            policies_dir.display().to_string(),
+            "--schema".into(),
+            policies_dir.display().to_string(),
+        ];
+        assert_eq!(cmd_check(&check_partial_args), ExitCode::from(1));
+
+        // Cobre também CreateNote -> check --engine cedar passa!
+        let full_policy = format!(
+            "{partial_policy}\n\
+             @id(\"notes.create\")\n\
+             @vexrs_reviewed(\"2026-12-01\")\n\
+             permit (\n\
+               principal is Vexrs::User,\n\
+               action == Vexrs::Action::\"app.api.notes.v1.NotesService/CreateNote\",\n\
+               resource\n\
+             );\n"
+        );
+        std::fs::write(policies_dir.join("notes.cedar"), full_policy).unwrap();
+        assert_eq!(cmd_check(&check_partial_args), ExitCode::SUCCESS);
+
+        // explain --engine cedar: MEMBER é negado por Cedar em ListNotes (ENGINE_DENIED); ADMIN_ROLE passa.
+        let member_explain: Vec<String> = vec![
+            "NotesService/ListNotes".into(),
+            "--proto".into(),
+            proto_dir.display().to_string(),
+            "--as".into(),
+            "MEMBER".into(),
+            "--engine".into(),
+            "cedar".into(),
+            "--policies".into(),
+            policies_dir.display().to_string(),
+            "--schema".into(),
+            policies_dir.display().to_string(),
+        ];
+        let (model, req, cfg) = parse_explain_args(&member_explain).unwrap();
+        let mut res_member = explain(&model, &req);
+        run_engine_explain(&model, &req, &cfg.unwrap(), &mut res_member).unwrap();
+        assert!(!res_member.allowed);
+        assert_eq!(res_member.reason_code, Some("ENGINE_DENIED"));
+        assert!(format_explain(&res_member).contains("[FAIL] Motor (GATE)"));
+
+        let admin_explain: Vec<String> = vec![
+            "NotesService/ListNotes".into(),
+            "--proto".into(),
+            proto_dir.display().to_string(),
+            "--as".into(),
+            "ADMIN_ROLE".into(),
+            "--engine".into(),
+            "cedar".into(),
+            "--policies".into(),
+            policies_dir.display().to_string(),
+            "--schema".into(),
+            policies_dir.display().to_string(),
+        ];
+        let (model, req, cfg) = parse_explain_args(&admin_explain).unwrap();
+        let mut res_admin = explain(&model, &req);
+        run_engine_explain(&model, &req, &cfg.unwrap(), &mut res_admin).unwrap();
+        assert!(res_admin.allowed);
+        assert!(format_explain(&res_admin).contains("[PASS] Motor (GATE)"));
 
         let _ = std::fs::remove_dir_all(&tmp);
     }

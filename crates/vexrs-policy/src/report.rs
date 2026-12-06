@@ -1,14 +1,16 @@
 //! Policy report and per-method authorization matrix. Shows declared policies; does not prove runtime behavior.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
 
 use crate::model::PolicyModel;
 use crate::types::{ApiKeyAccess, Auth, MinRole};
-use crate::validate::{effective_scope, validate, ValidateOptions, Violation};
+use crate::validate::{
+    effective_engine_stage, effective_scope, validate, ValidateOptions, Violation,
+};
 
-const HEADER: [&str; 7] = [
-    "MÉTODO", "AUTH", "PAPEL", "ESCOPO", "API KEY", "RATE", "IDEMP.",
+const HEADER: [&str; 8] = [
+    "MÉTODO", "AUTH", "PAPEL", "ESCOPO", "API KEY", "RATE", "IDEMP.", "ENGINE",
 ];
 
 /// Limite padrão acima do qual um método `ANONYMOUS` recebe aviso no relatório (req/min).
@@ -60,6 +62,15 @@ pub struct MethodReportRow {
     pub api_key: String,
     pub rate: String,
     pub idempotent: Option<bool>,
+    pub engine: String,
+    pub policy_count: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StalePolicyReview {
+    pub policy_id: String,
+    pub reviewed_date: Option<String>,
+    pub detail: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -71,6 +82,7 @@ pub struct PolicyReport {
     pub violations: Vec<Violation>,
     pub warnings: Vec<ReportWarning>,
     pub target_exceptions: Vec<TargetException>,
+    pub unreviewed_policies: Vec<StalePolicyReview>,
 }
 
 fn dash() -> String {
@@ -92,9 +104,12 @@ pub fn build_rows(model: &PolicyModel) -> Vec<MethodReportRow> {
                     api_key: dash(),
                     rate: dash(),
                     idempotent: None,
+                    engine: dash(),
+                    policy_count: None,
                 }),
                 Some(p) => {
                     let scope = effective_scope(p, service.policy.as_ref());
+                    let engine_stage = effective_engine_stage(p, service.policy.as_ref());
                     let role = if p.min_role == MinRole::Unspecified {
                         dash()
                     } else {
@@ -113,6 +128,8 @@ pub fn build_rows(model: &PolicyModel) -> Vec<MethodReportRow> {
                         api_key: p.api_key.as_str().to_string(),
                         rate,
                         idempotent: Some(p.idempotent),
+                        engine: engine_stage.as_str().to_string(),
+                        policy_count: None,
                     });
                 }
             }
@@ -204,10 +221,29 @@ fn count_error_methods(model: &PolicyModel, violations: &[Violation]) -> usize {
 }
 
 pub fn analyze(model: &PolicyModel, opts: &ValidateOptions) -> PolicyReport {
+    analyze_with_engine(model, opts, &BTreeMap::new(), Vec::new())
+}
+
+/// Analisa o modelo incluindo contagens de políticas do motor por método (`permit`/`forbid`) e revisões pendentes.
+pub fn analyze_with_engine(
+    model: &PolicyModel,
+    opts: &ValidateOptions,
+    policy_counts: &BTreeMap<String, (usize, usize)>,
+    unreviewed_policies: Vec<StalePolicyReview>,
+) -> PolicyReport {
     let violations = validate(model, opts);
     let warnings = collect_warnings(model);
     let target_exceptions = collect_target_exceptions(model);
-    let rows = build_rows(model);
+    let mut rows = build_rows(model);
+    if !policy_counts.is_empty() {
+        for row in &mut rows {
+            if let Some(&(permits, forbids)) = policy_counts.get(&row.method) {
+                row.policy_count = Some(format!("{}P/{}F", permits, forbids));
+            } else {
+                row.policy_count = Some(dash());
+            }
+        }
+    }
     let total_methods = rows.len();
     let error_methods = count_error_methods(model, &violations);
     let valid_methods = total_methods.saturating_sub(error_methods);
@@ -220,11 +256,18 @@ pub fn analyze(model: &PolicyModel, opts: &ValidateOptions) -> PolicyReport {
         violations,
         warnings,
         target_exceptions,
+        unreviewed_policies,
     }
 }
 
 fn render_text_matrix(rows: &[MethodReportRow]) -> String {
-    let table_rows: Vec<[String; 7]> = rows
+    let show_policies = rows.iter().any(|r| r.policy_count.is_some());
+    let mut headers: Vec<&str> = HEADER.to_vec();
+    if show_policies {
+        headers.push("POLÍTICAS");
+    }
+
+    let table_rows: Vec<Vec<String>> = rows
         .iter()
         .map(|r| {
             let idemp = match r.idempotent {
@@ -232,7 +275,7 @@ fn render_text_matrix(rows: &[MethodReportRow]) -> String {
                 Some(false) => "não".to_string(),
                 None => dash(),
             };
-            [
+            let mut cells = vec![
                 r.method.clone(),
                 r.auth.clone(),
                 r.role.clone(),
@@ -240,12 +283,17 @@ fn render_text_matrix(rows: &[MethodReportRow]) -> String {
                 r.api_key.clone(),
                 r.rate.clone(),
                 idemp,
-            ]
+                r.engine.clone(),
+            ];
+            if show_policies {
+                cells.push(r.policy_count.clone().unwrap_or_else(dash));
+            }
+            cells
         })
         .collect();
 
-    let mut widths = [0usize; 7];
-    for (i, h) in HEADER.iter().enumerate() {
+    let mut widths = vec![0usize; headers.len()];
+    for (i, h) in headers.iter().enumerate() {
         widths[i] = h.chars().count();
     }
     for row in &table_rows {
@@ -266,7 +314,7 @@ fn render_text_matrix(rows: &[MethodReportRow]) -> String {
     };
 
     let mut out = String::new();
-    out.push_str(&render(HEADER.to_vec()));
+    out.push_str(&render(headers));
     out.push('\n');
     for row in &table_rows {
         out.push_str(&render(row.iter().map(|s| s.as_str()).collect()));
@@ -309,7 +357,11 @@ fn format_text(r: &PolicyReport) -> String {
     let mut out = format!("{}\n\n", format_summary_line(r));
     out.push_str(&render_text_matrix(&r.rows));
 
-    if !r.violations.is_empty() || !r.warnings.is_empty() || !r.target_exceptions.is_empty() {
+    if !r.violations.is_empty()
+        || !r.warnings.is_empty()
+        || !r.target_exceptions.is_empty()
+        || !r.unreviewed_policies.is_empty()
+    {
         out.push('\n');
     }
 
@@ -328,26 +380,54 @@ fn format_text(r: &PolicyReport) -> String {
     for t in &r.target_exceptions {
         let _ = writeln!(out, "ALVO   {}.{}  motivo: {}", t.method, t.field, t.reason);
     }
+    for p in &r.unreviewed_policies {
+        let _ = writeln!(out, "REVISÃO {}  {}", p.policy_id, p.detail);
+    }
     out
 }
 
 fn format_markdown(r: &PolicyReport) -> String {
+    let show_policies = r.rows.iter().any(|row| row.policy_count.is_some());
     let mut out = String::new();
     let _ = writeln!(out, "## {}", format_summary_line(r));
     out.push('\n');
-    out.push_str("| Método | Auth | Papel | Escopo | API key | Rate | Idemp. |\n");
-    out.push_str("|---|---|---|---|---|---|---|\n");
+    if show_policies {
+        out.push_str(
+            "| Método | Auth | Papel | Escopo | API key | Rate | Idemp. | Engine | Políticas |\n",
+        );
+        out.push_str("|---|---|---|---|---|---|---|---|---|\n");
+    } else {
+        out.push_str("| Método | Auth | Papel | Escopo | API key | Rate | Idemp. | Engine |\n");
+        out.push_str("|---|---|---|---|---|---|---|---|\n");
+    }
     for row in &r.rows {
         let idemp = match row.idempotent {
             Some(true) => "sim",
             Some(false) => "não",
             None => "—",
         };
-        let _ = writeln!(
-            out,
-            "| `{}` | {} | {} | {} | {} | {} | {} |",
-            row.method, row.auth, row.role, row.scope, row.api_key, row.rate, idemp
-        );
+        if show_policies {
+            let pol = row.policy_count.as_deref().unwrap_or("—");
+            let _ = writeln!(
+                out,
+                "| `{}` | {} | {} | {} | {} | {} | {} | {} | {} |",
+                row.method,
+                row.auth,
+                row.role,
+                row.scope,
+                row.api_key,
+                row.rate,
+                idemp,
+                row.engine,
+                pol
+            );
+        } else {
+            let _ = writeln!(
+                out,
+                "| `{}` | {} | {} | {} | {} | {} | {} | {} |",
+                row.method, row.auth, row.role, row.scope, row.api_key, row.rate, idemp, row.engine
+            );
+        }
     }
 
     if !r.violations.is_empty() {
@@ -372,6 +452,12 @@ fn format_markdown(r: &PolicyReport) -> String {
         out.push_str("\n### Exceções `target`\n\n");
         for t in &r.target_exceptions {
             let _ = writeln!(out, "- `{}.{}` — {}", t.method, t.field, t.reason);
+        }
+    }
+    if !r.unreviewed_policies.is_empty() {
+        out.push_str("\n### Políticas sem revisão recente\n\n");
+        for p in &r.unreviewed_policies {
+            let _ = writeln!(out, "- `{}` — {}", p.policy_id, p.detail);
         }
     }
     out
@@ -423,7 +509,7 @@ fn format_json(r: &PolicyReport) -> String {
         };
         let _ = write!(
             out,
-            "\n    {{\"method\":{},\"has_policy\":{},\"auth\":{},\"role\":{},\"scope\":{},\"api_key\":{},\"rate\":{},\"idempotent\":{}}}",
+            "\n    {{\"method\":{},\"has_policy\":{},\"auth\":{},\"role\":{},\"scope\":{},\"api_key\":{},\"rate\":{},\"idempotent\":{},\"engine\":{},\"policies\":{}}}",
             json_escape(&row.method),
             row.has_policy,
             json_escape(&row.auth),
@@ -431,7 +517,12 @@ fn format_json(r: &PolicyReport) -> String {
             json_escape(&row.scope),
             json_escape(&row.api_key),
             json_escape(&row.rate),
-            idemp
+            idemp,
+            json_escape(&row.engine),
+            row.policy_count
+                .as_deref()
+                .map(json_escape)
+                .unwrap_or_else(|| "null".to_string())
         );
     }
     if !r.rows.is_empty() {
@@ -521,6 +612,7 @@ mod tests {
     #[test]
     fn matrix_lists_every_method() {
         let text = matrix(&demo::valid_model());
+        assert!(text.contains("ENGINE"));
         assert!(text.contains("NotesService/ListNotes"));
         assert!(text.contains("NotesService/DeleteNote"));
         assert!(text.contains("ADMIN_ROLE"));

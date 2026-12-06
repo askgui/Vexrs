@@ -440,6 +440,24 @@ pub fn scaffold_new_service(
     let err_path = app_root.join(format!("server/src/services/{}/error.rs", feature));
     let svc_path = app_root.join(format!("server/src/services/{}/service.rs", feature));
     let hook_path = app_root.join(format!("web/src/hooks/use{}.ts", pascal));
+    let policy_path = app_root.join(format!("policies/{}.cedar", feature));
+
+    let cedar_content = format!(
+        "// Vexrs: {tagline}.\n\
+         // Esqueleto gerado por `vexrs new service`: substitua o TODO antes de usar em produção.\n\
+         @id(\"{feature}.todo\")\n\
+         @vexrs_todo(\"defina quem pode chamar os métodos de {pascal}Service\")\n\
+         permit (\n\
+         \x20 principal is Vexrs::User,\n\
+         \x20 action == Vexrs::Action::\"{package}.{pascal}Service/List{pascal}\",\n\
+         \x20 resource\n\
+         )\n\
+         when {{ false }};\n",
+        tagline = vexrs_core::TAGLINE,
+        feature = feature,
+        pascal = pascal,
+        package = package,
+    );
 
     let files = vec![
         (proto_path.clone(), proto_content),
@@ -447,6 +465,7 @@ pub fn scaffold_new_service(
         (err_path, error_rs),
         (svc_path, service_rs),
         (hook_path, hook_ts),
+        (policy_path, cedar_content),
     ];
 
     let mut created_files = Vec::with_capacity(files.len());
@@ -500,5 +519,47 @@ pub fn run_gen(
         }
     }
 
+    Ok(model.method_count())
+}
+
+pub fn run_gen_cedar_schema(
+    proto_dirs: &[&Path],
+    out_path: &Path,
+    check_only: bool,
+    opts: &vexrs_cedar::CedarSchemaOptions,
+) -> Result<usize, String> {
+    let model = vexrs_build::check(proto_dirs).map_err(|e| e.to_string())?;
+    let expected = vexrs_cedar::generate_cedar_schema(&model, opts).map_err(|e| e.to_string())?;
+
+    if check_only {
+        let actual = fs::read_to_string(out_path).map_err(|e| {
+            format!(
+                "schema Cedar em `{}` não encontrado ou ilegível ({}); rode `vexrs gen --cedar-schema`",
+                out_path.display(),
+                e
+            )
+        })?;
+        let norm_actual = actual.replace("\r\n", "\n");
+        let norm_expected = expected.replace("\r\n", "\n");
+        if norm_actual != norm_expected {
+            return Err(format!(
+                "schema Cedar em `{}` está desatualizado em relação ao `.proto`; rode `vexrs gen --cedar-schema`",
+                out_path.display()
+            ));
+        }
+        return Ok(model.method_count());
+    }
+
+    if let Some(parent) = out_path.parent() {
+        fs::create_dir_all(parent)
+            .map_err(|e| format!("falha ao criar diretório `{}`: {}", parent.display(), e))?;
+    }
+    fs::write(out_path, expected.as_bytes()).map_err(|e| {
+        format!(
+            "falha ao gravar schema Cedar em `{}`: {}",
+            out_path.display(),
+            e
+        )
+    })?;
     Ok(model.method_count())
 }
