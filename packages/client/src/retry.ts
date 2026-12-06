@@ -3,7 +3,7 @@ import { VEXRS_HEADERS } from "./headers.js";
 import { resolveMethodPolicy, type MethodPolicyResolver } from "./policy.js";
 
 export interface RetryInterceptorOptions {
-  /** Resolve metadados de política por método (spec §9.5). */
+  /** Resolve metadados de política por método. */
   getMethodPolicy?: MethodPolicyResolver;
   /** Número máximo de tentativas (incluindo a inicial). Padrão: 3. */
   maxAttempts?: number;
@@ -32,7 +32,7 @@ function retryAfterMs(error: ConnectError): number | undefined {
 }
 
 /**
- * Retentativa com backoff **apenas** para métodos `idempotent` ou `readOnly` (spec §9.2, §9.5).
+ * Retentativa com backoff **apenas** para métodos `idempotent` ou `readOnly`.
  * Mutações não idempotentes nunca são repetidas automaticamente.
  */
 export function retryInterceptor(options: RetryInterceptorOptions = {}): Interceptor {

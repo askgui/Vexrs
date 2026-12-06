@@ -3,7 +3,7 @@ import { VEXRS_HEADERS } from "./headers.js";
 import { resolveMethodPolicy, type MethodPolicyResolver } from "./policy.js";
 
 export interface IdempotencyInterceptorOptions {
-  /** Resolve metadados de política por método (spec §9.5). */
+  /** Resolve metadados de política por método. */
   getMethodPolicy?: MethodPolicyResolver;
   /** Gerador customizado de chave (8 a 64 caracteres). Padrão: `crypto.randomUUID()`. */
   generateKey?: () => string;
@@ -18,7 +18,7 @@ function defaultKey(): string {
 
 /**
  * Anexa `idempotency-key` em métodos `idempotent` (quando ainda ausente) e a
- * preserva entre retentativas sobre a mesma requisição (spec §9.2).
+ * preserva entre retentativas sobre a mesma requisição.
  */
 export function idempotencyInterceptor(
   options: IdempotencyInterceptorOptions = {},

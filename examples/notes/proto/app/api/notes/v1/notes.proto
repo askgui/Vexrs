@@ -1,4 +1,4 @@
-// Exemplo mínimo: serviço de notas com política declarada (spec §6.3).
+// Exemplo mínimo: serviço de notas com política declarada.
 // Repare: nenhuma requisição carrega tenant_id/user_id (I7).
 syntax = "proto3";
 

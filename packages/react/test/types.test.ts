@@ -45,7 +45,7 @@ export function TestCases() {
   // 1. Com campos: passar input compila
   useQuery(listNotesSchema, { pageSize: 20 });
 
-  // 2. Com campos: omitir input DEVE falhar na compilação (spec §13.4)
+  // 2. Com campos: omitir input DEVE falhar na compilação
   // @ts-expect-error input obrigatório quando a requisição tem campos
   useQuery(listNotesSchema);
 

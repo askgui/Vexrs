@@ -1,6 +1,6 @@
 # Protocolo de fio do Vexrs (Wire Protocol v1)
 
-Especificação normativa da camada de transporte independente de linguagem (origem histórica: [`docs/archive/SPEC.md` §11](../archive/SPEC.md#11-protocolo-de-fio-wire)).
+Especificação normativa da camada de transporte independente de linguagem.
 
 Qualquer cliente ou servidor que implemente as regras abaixo é interoperável com o ecossistema Vexrs.
 
@@ -35,7 +35,7 @@ Ordem canônica de precedência:
 - **Modo opcional (`first_wins`):** escolhe a primeira credencial segundo a ordem acima.
 - Clientes oficiais enviam no máximo **uma** credencial por requisição.
 
-## 4. Mapeamento de códigos de erro (§11.3)
+## 4. Mapeamento de códigos de erro
 
 | Situação | gRPC | HTTP equivalente | Observação |
 |---|---|---|---|

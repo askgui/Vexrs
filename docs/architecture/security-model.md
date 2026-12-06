@@ -39,7 +39,7 @@ See [`docs/spec/wire-protocol.md`](../spec/wire-protocol.md) for the full normat
 
 ## 4. Baseline Benchmarks
 
-Reproducible local offline benchmarks (`cargo bench -p vexrs-server --bench gate_bench --offline`) measured on 2026-12-04 (`--release`, demo model, in-memory stores):
+Reproducible local offline benchmarks (`cargo bench -p vexrs-server --bench gate_bench`) measured on 2026-12-04 (`--release`, demo model, in-memory stores):
 
 | Benchmark | Mean (ns) | p50 (ns) | p99 (ns) | Throughput (ops/s) |
 |---|---:|---:|---:|---:|

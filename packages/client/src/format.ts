@@ -1,4 +1,4 @@
-/** Contexto pedido pelo cliente. O servidor sempre valida contra a credencial (spec §2.6). */
+/** Contexto pedido pelo cliente. O servidor sempre valida contra a credencial. */
 export interface VexrsContext {
   org?: string;
   tenant?: string;

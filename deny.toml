@@ -1,4 +1,4 @@
-# Configuração do cargo-deny (H5.5)
+# Configuração do cargo-deny
 
 [graph]
 all-features = false

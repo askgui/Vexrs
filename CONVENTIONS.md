@@ -1,7 +1,7 @@
 # Convenções do Vexrs
 
 Regras normativas. Exceções só via ADR, com teste cobrindo o ponto excepcional e comentário
-referenciando o ADR no código. Origem: spec §3 e Apêndice A.
+referenciando o ADR no código.
 
 ## DEVE
 - Declarar `surface` em todo serviço e `MethodPolicy` em todo método.

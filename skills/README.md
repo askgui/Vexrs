@@ -1,6 +1,6 @@
 # Skills oficiais do Vexrs (`ADR-021`)
 
-Pacote opcional de instruções para agentes de IA, organizado por fluxo de trabalho (spec §14.1).
+Pacote opcional de instruções para agentes de IA, organizado por fluxo de trabalho.
 
 > **Regra fundamental:** o framework (`vexrs check`, `vexrs-build`, `VexrsGateLayer`, `TestApp::sweep_policy`) é a autoridade de segurança. Skills são orientação e **nunca** duplicam as regras de [`CONVENTIONS.md`](../CONVENTIONS.md).
 

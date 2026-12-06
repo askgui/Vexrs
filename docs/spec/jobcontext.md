@@ -28,7 +28,7 @@ Quando emitido via `JobContext::new` / `JobContext::from_state`, assinado por `J
 - **Confidencialidade:** o envelope `v2` é codificado em ASCII/hex, **não cifrado**. Nunca coloque segredos ou PII sensível em `correlation_id` ou `purpose`.
 - **Anti-replay entre múltiplos processos sem backend compartilhado:** `InMemoryReplayGuard` protege apenas o processo atual; trabalhadores distribuídos devem fornecer um `ReplayGuard` respaldado por Redis ou Postgres.
 - **Revogação instantânea sem consulta:** a revogação só acontece se um `RevocationChecker` estiver plugado e sincronizado com o estado atual de usuários/chaves.
-- **Criptografia auditada antes de H1.2:** até a substituição das funções internas `sha256`/`hmac_sha256` pelos crates `sha2`/`hmac`/`zeroize`, não usar em produção.
+- **Revisão criptográfica externa:** as primitivas vêm dos crates `sha2`/`hmac`/`zeroize` (RustCrypto) e há vetores FIPS 180-4 / RFC 4231 nos testes, mas o protocolo do envelope ainda não passou por revisão externa; trate o `JobContext` como experimental.
 
 ## 3. Formato do envelope `v2`
 

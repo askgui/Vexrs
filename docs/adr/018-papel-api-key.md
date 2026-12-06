@@ -11,7 +11,7 @@ Chaves de API operam sempre no escopo `TENANT` (invariante I9), mas diferentes s
 2. **Definido pelo `ApiKeyVerifier`**, usando `Role::Member` como padrão quando o verificador não informar papel.
 
 ## Decisão
-Adotar a alternativa **2** (spec §6.2.1 regra 5):
+Adotar a alternativa **2**:
 - `ApiKeyVerifier::verify` retorna `ApiKeyIdentity { id, role: Option<Role> }`.
 - `ApiKeyAuthenticator` aplica `identity.role.unwrap_or(Role::Member)` ao construir o `Principal`.
 - Métodos com `api_key: DENIED` continuam bloqueando qualquer API key na camada de política (I2 / `VexrsGateLayer`).

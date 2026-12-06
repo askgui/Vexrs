@@ -16,7 +16,7 @@ Use [`CONVENTIONS.md`](../../CONVENTIONS.md) e [`docs/spec/wire-protocol.md`](..
 2. **Revisão manual do diff:**
    - Confira mudanças de política nos `.proto` (`min_role`, `api_key`, `auth`, `scope`) como alterações críticas de autorização.
    - Verifique se handlers novos obtêm identidade/escopo exclusivamente via `RequestExt` / `TenantScope` e nunca leem `tenant_id`, `organization_id` ou `user_id` do request body.
-   - Verifique se acessos cruzados entre tenants retornam `NotFound` (§11.3) e se mensagens `#[public("...")]` e logs não expõem detalhes internos nem credenciais (`SecretString`, `vexrs-outbox`, `SecurityEventSink`).
+   - Verifique se acessos cruzados entre tenants retornam `NotFound` e se mensagens `#[public("...")]` e logs não expõem detalhes internos nem credenciais (`SecretString`, `vexrs-outbox`, `SecurityEventSink`).
    - Confirme que não houve enfraquecimento de CI (`#[allow]` amplo, testes ignorados, remoção de invariantes).
 3. **Validação:**
    - Execute `cargo clippy --workspace --all-targets -- -D warnings`, `cargo test --workspace`, `pnpm -r typecheck` e `pnpm -r test`.

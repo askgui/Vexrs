@@ -15,7 +15,7 @@ Para publicar as crates Rust e os pacotes TypeScript sem atrito em projetos corp
 Adotar a alternativa **2**:
 - Todos os pacotes do workspace (`crates/*`, `cli`, `packages/*`) passam a declarar licença SPDX **`MIT OR Apache-2.0`**.
 - Contribuições externas utilizam **DCO 1.1** (*Developer Certificate of Origin*), exigindo `git commit -s` (`Signed-off-by`) em pull requests, documentado em [`CONTRIBUTING.md`](../../CONTRIBUTING.md).
-- `publish = false` permanece ativo nas crates até a preparação de lançamento da v1.0 (ver ADR-009; para reserva antecipada de nomes em `0.0.x`, ver [ADR-030](030-reserva-de-nomes-em-registros.md)).
+- A publicação em registros públicos só ocorre a partir da preparação de lançamento da `v1.0`, salvo a reserva antecipada de nomes em `0.0.x` ([ADR-031](031-reserva-de-nomes-em-registros.md)); `examples/notes/server` permanece com `publish = false`.
 
 ## Consequências
 - Adoção sem atrito tanto para quem prefere `MIT` quanto para empresas que exigem proteção de patentes da `Apache-2.0`.

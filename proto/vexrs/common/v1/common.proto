@@ -1,4 +1,4 @@
-// Tipos comuns (spec §10.2). Decimais e dinheiro nunca usam double.
+// Tipos comuns. Decimais e dinheiro nunca usam double.
 syntax = "proto3";
 
 package vexrs.common.v1;

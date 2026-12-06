@@ -8,10 +8,10 @@ Uma requisição pode chegar com mais de um header de autenticação ao mesmo te
 
 ## Alternativas
 1. **Rejeitar por padrão (`strict`)** com `Unauthenticated` quando mais de um autenticador reconhecer credencial na mesma chamada.
-2. **Primeira credencial vence (`first_wins`)** seguindo a ordem fixa da spec §11.2 (`x-api-key` → `x-vexrs-token` → `Authorization: Bearer`).
+2. **Primeira credencial vence (`first_wins`)** seguindo a ordem fixa da [especificação do protocolo](../spec/wire-protocol.md) (`x-api-key` → `x-vexrs-token` → `Authorization: Bearer`).
 
 ## Decisão
-O padrão do servidor é **`CredentialMode::Strict`**: se mais de um `Authenticator` der `matches(headers) == true`, a requisição é rejeitada com `AuthError::Unauthenticated` (`Unauthenticated` no gRPC). O modo **`CredentialMode::FirstWins`** existe como opção explícita na configuração do servidor, aplicando a ordem da §11.2. Clientes oficiais Vexrs enviam sempre no máximo uma credencial por chamada.
+O padrão do servidor é **`CredentialMode::Strict`**: se mais de um `Authenticator` der `matches(headers) == true`, a requisição é rejeitada com `AuthError::Unauthenticated` (`Unauthenticated` no gRPC). O modo **`CredentialMode::FirstWins`** existe como opção explícita na configuração do servidor, aplicando essa mesma ordem. Clientes oficiais Vexrs enviam sempre no máximo uma credencial por chamada.
 
 ## Consequências
 - Comportamento previsível e seguro por padrão, já implementado e testado em `vexrs-server::auth`.

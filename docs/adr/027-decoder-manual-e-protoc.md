@@ -4,7 +4,7 @@
 - **Data:** 2026-12-04
 
 ## Problema
-O `vexrs-build` decodifica `FileDescriptorSet` manualmente via `prost::encoding` (ADR-011) e chama o binário `protoc` externo (H2.4 / H2.5). Era necessário definir:
+O `vexrs-build` decodifica `FileDescriptorSet` manualmente via `prost::encoding` (ADR-011) e chama o binário `protoc` externo. Era necessário definir:
 1. O papel do decoder manual frente a uma eventual adoção de `prost-reflect` / `protox`.
 2. Se o `protoc` continua sendo exigido instalado no sistema ou embutido via `protoc-bin-vendored`.
 
@@ -15,8 +15,8 @@ O `vexrs-build` decodifica `FileDescriptorSet` manualmente via `prost::encoding`
 
 ## Decisão
 Escolhida a **alternativa 1**:
-- O decoder manual via `prost::encoding` permanece como **implementação padrão** do `vexrs-build`, protegido pela suíte de matriz (H2.2), testes de entradas hostis (H2.3) e limites de tamanho/profundidade.
-- `prost-reflect` será adicionado apenas como dependência de teste/oráculo diferencial (H2.5) assim que o ambiente tiver acesso ao `crates.io`, garantindo equivalência semântica em todas as fixtures.
+- O decoder manual via `prost::encoding` permanece como **implementação padrão** do `vexrs-build`, protegido pela suíte de matriz de fixtures, testes de entradas hostis e limites de tamanho/profundidade.
+- `prost-reflect` poderá ser adicionado apenas como dependência de teste/oráculo diferencial, garantindo equivalência semântica em todas as fixtures.
 - O `protoc` instalado no ambiente (`>= 3.15`, para suportar `proto3 optional` sem flag experimental) continua sendo obrigatório e verificado em tempo de build via `check_protoc_version`, sem embutir binários via `protoc-bin-vendored`.
 
 ## Consequências

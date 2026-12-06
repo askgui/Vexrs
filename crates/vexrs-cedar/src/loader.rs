@@ -251,7 +251,7 @@ pub fn load_and_validate_snapshot(
                 detail: e.to_string(),
             })?;
 
-        // Rejeição de templates na v1 (§10.2 passo 6)
+        // Rejeição de templates na v1
         if let Some(tpl) = pset.templates().next() {
             return Err(CedarBuildError::TemplateNotAllowed(tpl.id().to_string()));
         }
@@ -317,7 +317,7 @@ pub fn load_and_validate_snapshot(
         )));
     }
 
-    // 5. Validação estrita do Cedar contra o schema (§10.2 passo 3)
+    // 5. Validação estrita do Cedar contra o schema
     let validator = Validator::new(schema.clone());
     let validation = validator.validate(&combined, ValidationMode::Strict);
     if !validation.validation_passed() {

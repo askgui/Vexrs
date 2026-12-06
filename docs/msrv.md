@@ -2,7 +2,7 @@
 
 Policy defined in [ADR 029](adr/029-politica-msrv.md): the official workspace MSRV is the **highest real minimum required by locked dependencies** (`--locked`). It may only be raised in a minor release, with this table updated and recorded in [`CHANGELOG.md`](../CHANGELOG.md).
 
-> **Current status:** `Cargo.toml` declares workspace `rust-version = "1.88"`, derived from inspecting `rust-version` across core locked dependencies (`tonic 0.14.6` requires `1.88`; `prost 0.14.6` requires `1.85`; `zeroize 1.9.2` requires `1.85`). The opt-in Cedar plugin crate `vexrs-cedar` and `vexrs-cli` isolate `rust-version = "1.89"` due to `cedar-policy = "=4.15.0"` (see [ADR 030](adr/030-motor-cedar-plugavel.md)). Actual compilation under `rustc 1.88.0` and `1.89.0` is configured in CI (`.github/workflows/ci.yml` `msrv` job) and awaits CI execution (local toolchain install was blocked by host TLS `UnknownIssuer`). Verified locally with `rustc 1.95.0` and `rustc 1.96.1`.
+> **Current status:** `Cargo.toml` declares workspace `rust-version = "1.88"`, derived from the `rust-version` of locked dependencies (`tonic 0.14.6` requires `1.88`; `prost 0.14.6` requires `1.85`; `zeroize 1.9.2` requires `1.85`). The opt-in Cedar plugin crate `vexrs-cedar` and `vexrs-cli` isolate `rust-version = "1.89"` due to `cedar-policy = "=4.15.0"` (see [ADR 030](adr/030-motor-cedar-plugavel.md)). Compilation under `rustc 1.88.0` and `1.89.0` is configured in the CI `msrv` job (`.github/workflows/ci.yml`) and **has not run yet**; the table below stays marked as pending until it does.
 
 ## How to Verify Locally
 

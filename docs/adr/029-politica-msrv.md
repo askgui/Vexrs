@@ -1,4 +1,4 @@
-# ADR 029: Política de MSRV (Minimum Supported Rust Version) (H5.2)
+# ADR 029: Política de MSRV (Minimum Supported Rust Version)
 
 - **Status:** aceita
 - **Data:** 2026-12-04
@@ -12,10 +12,10 @@ O `Cargo.toml` raiz declara `rust-version = "1.75"`, mas essa versão nunca foi 
 
 ## Decisão
 Escolhida a **alternativa 1**:
-- O MSRV oficial do workspace é o **maior mínimo real exigido pelas dependências** (medido com `--locked` na tarefa H5.1 e documentado por crate em `docs/msrv.md`).
-- Enquanto a medição em toolchain `1.75.0` / `crates.io` não for executada, `rust-version = "1.75"` permanece marcado como **não verificado** em `docs/msrv.md`.
+- O MSRV oficial do workspace é o **maior mínimo real exigido pelas dependências** (medido com `--locked` e documentado por crate em `docs/msrv.md`).
+- Enquanto o job `msrv` do CI não rodar com sucesso, o `rust-version` do workspace (`1.88`; `1.89` para `vexrs-cedar` e `vexrs-cli`) permanece marcado como **não verificado** em `docs/msrv.md`.
 - Após medido e coberto pelo job `msrv` no CI, o `rust-version` do workspace só pode ser elevado em lançamento de versão menor, nunca em patch, com nota no `CHANGELOG.md`.
 
 ## Consequências
 - Evita que usuários recebam erro de compilação por `rust-version` mentiroso no `Cargo.toml`.
-- A tarefa H5.1 (instalar o toolchain alvo / rodar `cargo +<msrv> check --workspace --locked --all-targets`) permanece obrigatória antes da publicação `v1.0`.
+- A verificação (instalar o toolchain alvo e rodar `cargo +<msrv> check --workspace --locked --all-targets`) permanece obrigatória antes da publicação `v1.0`.

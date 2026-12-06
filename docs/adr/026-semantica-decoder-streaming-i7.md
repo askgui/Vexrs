@@ -4,9 +4,9 @@
 - **Data:** 2026-12-04
 
 ## Problema
-A leitura dos contratos `.proto` em `vexrs-build` e a validação em `vexrs-policy` precisavam de regras explícitas para quatro casos descobertos na matriz de fixtures (H2.2 / §3.4 / §11 de `docs/HARDENING.md`):
+A leitura dos contratos `.proto` em `vexrs-build` e a validação em `vexrs-policy` precisavam de regras explícitas para quatro casos descobertos na matriz de fixtures de `vexrs-build`:
 1. Métodos com streaming (`client_streaming`, `server_streaming`, bidi).
-2. Campos de escopo proibidos (I7, ex.: `tenant_id`, `user_id`) em mensagens aninhadas (achado E4).
+2. Campos de escopo proibidos (I7, ex.: `tenant_id`, `user_id`) em mensagens aninhadas.
 3. Serviços declarados em `.proto` sem diretiva `package`.
 4. Arquivos `.proto` com `syntax = "proto2"`.
 

@@ -1,7 +1,7 @@
 //! Benchmarks locais reproduzíveis do pipeline de política e portão do Vexrs.
 //!
 //! Execute offline em modo release:
-//!   cargo bench -p vexrs-server --offline
+//!   cargo bench -p vexrs-server
 
 use std::convert::Infallible;
 use std::hint::black_box;

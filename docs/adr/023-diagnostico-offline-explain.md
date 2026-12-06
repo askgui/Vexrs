@@ -11,7 +11,7 @@ Desenvolvedores precisam simular por que uma chamada seria permitida ou negada s
 2. Diagnóstico estritamente **offline** disponível apenas na CLI (`vexrs explain`) e no harness de testes (`TestApp::explain`).
 
 ## Decisão
-Adotar a alternativa **2** (spec §14.2): `vexrs_policy::explain` compartilha a mesma lógica de avaliação de política e inclui explicitamente a etapa `[SKIP] Autorização do recurso` para evidenciar o que cabe ao domínio. Nunca é exposto em `vexrs-server` como endpoint.
+Adotar a alternativa **2**: `vexrs_policy::explain` compartilha a mesma lógica de avaliação de política e inclui explicitamente a etapa `[SKIP] Autorização do recurso` para evidenciar o que cabe ao domínio. Nunca é exposto em `vexrs-server` como endpoint.
 
 ## Consequências
 - Zero risco de exposição de regras internas em produção.

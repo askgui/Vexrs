@@ -1,4 +1,4 @@
-# ADR 030: Reserva antecipada de nomes em registros públicos (`0.0.x`)
+# ADR 031: Reserva antecipada de nomes em registros públicos (`0.0.x`)
 
 - **Status:** aceita
 - **Data:** 2026-12-05

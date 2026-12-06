@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# Publicação ordenada das crates Vexrs no crates.io (ADR-030).
+# Publicação ordenada das crates Vexrs no crates.io (ADR-031).
 # Modo padrão: --dry-run (simulado). Use --execute para publicar de verdade.
 
 MODE="dry-run"
@@ -20,6 +20,7 @@ CRATES=(
   vexrs-server
   vexrs-testing
   vexrs-store-postgres
+  vexrs-cedar
   vexrs-cli
   vexrs
 )
@@ -190,7 +191,7 @@ if [[ "$MODE" == "dry-run" ]]; then
       PUBLISHED+=("$crate (simulado)")
     done
   elif grep -qiE "failed to update registry|SEC_E_UNTRUSTED_ROOT|Could not resolve|SSL|curl failed" <<<"$dry_out"; then
-    echo "[dry-run] AVISO: índice do crates.io inacessível neste ambiente; validando crates-folha offline com cargo package..." >&2
+    echo "[dry-run] AVISO: índice do crates.io inacessível; validando apenas as crates-folha offline com cargo package (a árvore completa NÃO foi validada)..." >&2
     for leaf in vexrs-core vexrs-policy vexrs-errors-derive; do
       echo "[dry-run] cargo package -p $leaf --locked --offline"
       cargo package -p "$leaf" --locked --offline >/dev/null

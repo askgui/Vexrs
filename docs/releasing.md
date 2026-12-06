@@ -1,6 +1,6 @@
 # Guia de Publicação (`releasing`)
 
-Este documento descreve o procedimento manual para reservar nomes (`0.0.x`, [ADR-030](adr/030-reserva-de-nomes-em-registros.md)) e publicar artefatos do Vexrs no **crates.io**, **npm** e **Buf Schema Registry (BSR)**.
+Este documento descreve o procedimento manual para reservar nomes (`0.0.x`, [ADR-031](adr/031-reserva-de-nomes-em-registros.md)) e publicar artefatos do Vexrs no **crates.io**, **npm** e **Buf Schema Registry (BSR)**.
 
 > **Nota de segurança:** nunca grave, imprima ou commite tokens (`CARGO_REGISTRY_TOKEN`, `NPM_TOKEN`, `BUF_TOKEN`). Forneça-os apenas via variáveis de ambiente ou sessões locais autenticadas na hora de publicar.
 
@@ -50,14 +50,17 @@ Ordem aplicada pelo script:
 8. `vexrs-server`
 9. `vexrs-testing`
 10. `vexrs-store-postgres`
-11. `vexrs-cli`
-12. `vexrs`
+11. `vexrs-cedar`
+12. `vexrs-cli`
+13. `vexrs`
 
 Em caso de limite de taxa (HTTP 429), o script aguarda e tenta novamente automaticamente. Se interromper em algum crate, retome do ponto exato com:
 
 ```bash
 bash scripts/publish-crates.sh --execute --from <nome-do-crate>
 ```
+
+> **Dicas:** o crates.io costuma limitar a criação de crates novas em sequência (HTTP 429). O script espera e tenta de novo, mas pode ser preciso retomar com `--from`. No Windows, rode os scripts pelo Git Bash ou WSL (são `bash` e usam `python`).
 
 > **Atenção:** nomes no crates.io não podem ser removidos depois de publicados (apenas marcados como *yank* via `cargo yank`). A crate `examples/notes/server` (`notes-server`) permanece com `publish = false`.
 

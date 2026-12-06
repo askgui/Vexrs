@@ -1,6 +1,6 @@
 # Especificação de RLS em Postgres (`vexrs-store` / `vexrs-store-postgres`)
 
-> **Status:** API neutra (`PostgresRls`, `TenantScope`, `RlsSessionAdapter`) implementada e testada em memória em `crates/vexrs-store`. O adaptador real `vexrs-store-postgres` com `sqlx` (ADR-028) e a suíte adversarial contra Postgres em container (H3.2–H3.7) seguem pendentes de Docker + `crates.io`.
+> **Status:** API neutra (`PostgresRls`, `TenantScope`, `RlsSessionAdapter`) implementada e testada em memória em `crates/vexrs-store`. O adaptador `vexrs-store-postgres` (`sqlx`, ADR-028) e a suíte adversarial contra Postgres real (`tests/rls_live.rs`, ativada por `VEXRS_TEST_POSTGRES_URL`) estão implementados; a primeira execução no CI (job `postgres-rls`) ainda está pendente.
 
 Veja também [ADR-020](../adr/020-isolamento-persistencia.md) e [ADR-028](../adr/028-driver-postgres-vexrs-store.md).
 
