@@ -39,8 +39,9 @@ pub use auth::{
 pub use builder::{BuildError, Vexrs, VexrsBuilder};
 pub use context::{ContextParseError, RequestedContext};
 pub use engine::{
-    AuthorizationEngine, DenyAs, EngineCredential, EngineDecision, EngineEnforcement, EngineError,
-    EngineQuery, EngineQueryStage,
+    Allowed, AuthorizationEngine, AuthzError, AuthzHandle, DenyAs, EngineCredential,
+    EngineDecision, EngineEnforcement, EngineError, EngineQuery, EngineQueryStage,
+    EngineResourceData, PolicyResource, ResourceAttrValue, ResourceAttrs,
 };
 pub use error_layer::{StripSourceDetailsLayer, StripSourceDetailsService};
 pub use events::{

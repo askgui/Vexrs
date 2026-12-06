@@ -8,6 +8,8 @@ use vexrs_core::{
     Actor, AuthorizedState, OrganizationId, Role, ScopeError, TenantId, TenantScope, UserId,
 };
 
+use crate::engine::AuthzHandle;
+
 fn map_scope_err(err: ScopeError) -> Status {
     Status::permission_denied(err.to_string())
 }
@@ -28,6 +30,7 @@ pub trait RequestExt {
     fn role(&self) -> Result<Role, Status>;
     fn resource(&self) -> Result<&str, Status>;
     fn require_role(&self, min: Role) -> Result<(), Status>;
+    fn authz(&self) -> Result<AuthzHandle, Status>;
 }
 
 impl<T> RequestExt for Request<T> {
@@ -76,6 +79,14 @@ impl<T> RequestExt for Request<T> {
         } else {
             Err(Status::permission_denied("papel insuficiente"))
         }
+    }
+
+    fn authz(&self) -> Result<AuthzHandle, Status> {
+        let _ = state_from(self)?;
+        self.extensions()
+            .get::<AuthzHandle>()
+            .cloned()
+            .ok_or_else(|| Status::internal("internal error"))
     }
 }
 

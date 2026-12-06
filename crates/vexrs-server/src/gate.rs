@@ -6,6 +6,7 @@
 use std::convert::Infallible;
 use std::future::Future;
 use std::pin::Pin;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::task::{Context, Poll};
 
@@ -26,7 +27,9 @@ use vexrs_policy::{
 use crate::auth::{matching_authenticators, AuthError, CredentialKind, CredentialMode, HeaderView};
 use crate::builder::Vexrs;
 use crate::context::RequestedContext;
-use crate::engine::{EngineDecision, EngineEnforcement, EngineQuery};
+use crate::engine::{
+    AuthzHandle, AuthzHandleContext, EngineDecision, EngineEnforcement, EngineQuery,
+};
 use crate::events::{Decision, ReasonCode, SecurityEvent};
 use crate::idempotency::{
     validate_idempotency_key, CachedResponse, IdempotencyKey, IdempotencyLookup,
@@ -149,6 +152,77 @@ where
                 ));
             }
 
+            // Prepare AuthzHandle when stage includes RESOURCE (before Stage 8/handler).
+            let resource_guard = if outcome.engine_stage.includes_resource() {
+                let Some(state) = outcome.state.as_ref() else {
+                    let meta = PolicyMeta {
+                        surface: Some(outcome.surface),
+                        scope: Some(outcome.scope),
+                        required_role: outcome.required_role,
+                    };
+                    emit_security_event(
+                        &vexrs,
+                        SecurityEventArgs {
+                            decision: Decision::Deny,
+                            reason_code: Some(ReasonCode::EngineError),
+                            layer: "engine:resource",
+                            method: &outcome.method,
+                            meta,
+                            state: None,
+                            engine: EngineEventMeta::default(),
+                        },
+                    );
+                    return Ok(with_protocol_version(
+                        Status::internal("internal error").into_http::<tonic::body::Body>(),
+                    ));
+                };
+                let consulted = Arc::new(AtomicBool::new(false));
+                let declared_type = outcome
+                    .policy
+                    .engine
+                    .as_ref()
+                    .map(|e| e.resource_type.clone())
+                    .unwrap_or_default();
+                let Some(handle) = AuthzHandle::from_vexrs(
+                    vexrs.clone(),
+                    AuthzHandleContext {
+                        method: outcome.method.clone(),
+                        declared_resource_type: declared_type,
+                        state: state.clone(),
+                        surface: outcome.surface,
+                        scope: outcome.scope,
+                        required_role: outcome.required_role,
+                        read_only: outcome.policy.read_only,
+                    },
+                    consulted.clone(),
+                ) else {
+                    let meta = PolicyMeta {
+                        surface: Some(outcome.surface),
+                        scope: Some(outcome.scope),
+                        required_role: outcome.required_role,
+                    };
+                    emit_security_event(
+                        &vexrs,
+                        SecurityEventArgs {
+                            decision: Decision::Deny,
+                            reason_code: Some(ReasonCode::EngineError),
+                            layer: "engine:resource",
+                            method: &outcome.method,
+                            meta,
+                            state: Some(state),
+                            engine: EngineEventMeta::default(),
+                        },
+                    );
+                    return Ok(with_protocol_version(
+                        Status::internal("internal error").into_http::<tonic::body::Body>(),
+                    ));
+                };
+                req.extensions_mut().insert(handle);
+                Some(consulted)
+            } else {
+                None
+            };
+
             // Stage 8: Idempotency
             let raw_idem =
                 HeaderView::get(req.headers(), headers::IDEMPOTENCY_KEY).map(str::to_string);
@@ -221,6 +295,16 @@ where
 
             let Some(idem_key) = acquired_key else {
                 let Ok(resp) = inner.call(req).await;
+                if let Some(ref consulted) = resource_guard {
+                    if is_grpc_header_success(resp.status(), resp.headers())
+                        && !consulted.load(Ordering::SeqCst)
+                    {
+                        return Ok(with_protocol_version(
+                            handle_engine_not_consulted(&vexrs, &outcome)
+                                .into_http::<tonic::body::Body>(),
+                        ));
+                    }
+                }
                 return Ok(with_protocol_version(resp));
             };
 
@@ -240,6 +324,15 @@ where
             let body_bytes = collected.to_bytes();
 
             if is_cacheable_grpc_success(parts.status, &parts.headers, trailers.as_ref()) {
+                if let Some(ref consulted) = resource_guard {
+                    if !consulted.load(Ordering::SeqCst) {
+                        vexrs.idempotency_store().release(&idem_key).await;
+                        return Ok(with_protocol_version(
+                            handle_engine_not_consulted(&vexrs, &outcome)
+                                .into_http::<tonic::body::Body>(),
+                        ));
+                    }
+                }
                 let cached = CachedResponse {
                     status: parts.status.as_u16(),
                     headers: headers_to_pairs(&parts.headers),
@@ -324,25 +417,59 @@ fn headers_to_pairs(headers: &HeaderMap) -> Vec<(String, String)> {
         .collect()
 }
 
+fn is_grpc_header_success(status: StatusCode, headers: &HeaderMap) -> bool {
+    if !status.is_success() {
+        return false;
+    }
+    headers
+        .get("grpc-status")
+        .and_then(|v| v.to_str().ok())
+        .map(|v| v == "0")
+        .unwrap_or(true)
+}
+
 fn is_cacheable_grpc_success(
     status: StatusCode,
     headers: &HeaderMap,
     trailers: Option<&HeaderMap>,
 ) -> bool {
-    if !status.is_success() {
+    if !is_grpc_header_success(status, headers) {
         return false;
     }
-    let header_ok = headers
-        .get("grpc-status")
-        .and_then(|v| v.to_str().ok())
-        .map(|v| v == "0")
-        .unwrap_or(true);
-    let trailer_ok = trailers
+    trailers
         .and_then(|t| t.get("grpc-status"))
         .and_then(|v| v.to_str().ok())
         .map(|v| v == "0")
-        .unwrap_or(true);
-    header_ok && trailer_ok
+        .unwrap_or(true)
+}
+
+fn handle_engine_not_consulted(vexrs: &Vexrs, outcome: &AuthOutcome) -> Status {
+    tracing::error!(
+        event = "engine.not_consulted",
+        method = %outcome.method,
+        "handler com estágio RESOURCE retornou sucesso sem consultar AuthzHandle"
+    );
+    let meta = PolicyMeta {
+        surface: Some(outcome.surface),
+        scope: Some(outcome.scope),
+        required_role: outcome.required_role,
+    };
+    emit_security_event(
+        vexrs,
+        SecurityEventArgs {
+            decision: Decision::Deny,
+            reason_code: Some(ReasonCode::EngineNotConsulted),
+            layer: "engine:resource",
+            method: &outcome.method,
+            meta,
+            state: outcome.state.as_ref(),
+            engine: EngineEventMeta {
+                policy_hash: vexrs.engine().and_then(|e| e.policy_hash()),
+                determining: Vec::new(),
+            },
+        },
+    );
+    Status::internal("internal error")
 }
 
 fn build_replayed_response(cached: CachedResponse) -> Response<tonic::body::Body> {
