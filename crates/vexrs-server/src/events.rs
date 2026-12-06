@@ -38,6 +38,9 @@ pub enum ReasonCode {
     RateLimited,
     IdempotencyConflict,
     PolicyMissing,
+    EngineDenied,
+    EngineError,
+    EngineNotConsulted,
 }
 
 impl ReasonCode {
@@ -52,6 +55,9 @@ impl ReasonCode {
             ReasonCode::RateLimited => "RATE_LIMITED",
             ReasonCode::IdempotencyConflict => "IDEMPOTENCY_CONFLICT",
             ReasonCode::PolicyMissing => "POLICY_MISSING",
+            ReasonCode::EngineDenied => "ENGINE_DENIED",
+            ReasonCode::EngineError => "ENGINE_ERROR",
+            ReasonCode::EngineNotConsulted => "ENGINE_NOT_CONSULTED",
         }
     }
 }
@@ -69,6 +75,8 @@ pub struct SecurityEvent {
     pub actor_id: Option<String>,
     pub tenant_id: Option<String>,
     pub trace_id: Option<String>,
+    pub engine_policy_hash: Option<String>,
+    pub engine_determining_policies: Vec<String>,
 }
 
 impl SecurityEvent {
@@ -112,6 +120,8 @@ impl SecurityEventSink for TracingSecurityEventSink {
                 actor_id = event.actor_id.as_deref().unwrap_or(""),
                 tenant_id = event.tenant_id.as_deref().unwrap_or(""),
                 trace_id = event.trace_id.as_deref().unwrap_or(""),
+                engine_policy_hash = event.engine_policy_hash.as_deref().unwrap_or(""),
+                engine_determining_policies = ?event.engine_determining_policies,
                 "requisição negada pelo portão"
             ),
             Decision::Allow => tracing::info!(
@@ -125,6 +135,8 @@ impl SecurityEventSink for TracingSecurityEventSink {
                 actor_id = event.actor_id.as_deref().unwrap_or(""),
                 tenant_id = event.tenant_id.as_deref().unwrap_or(""),
                 trace_id = event.trace_id.as_deref().unwrap_or(""),
+                engine_policy_hash = event.engine_policy_hash.as_deref().unwrap_or(""),
+                engine_determining_policies = ?event.engine_determining_policies,
                 "requisição autorizada pelo portão"
             ),
         }
@@ -249,6 +261,8 @@ mod tests {
             actor_id: Some(actor.to_string()),
             tenant_id: Some("ten_1".to_string()),
             trace_id: None,
+            engine_policy_hash: None,
+            engine_determining_policies: Vec::new(),
         }
     }
 

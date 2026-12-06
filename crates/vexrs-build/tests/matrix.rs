@@ -4,7 +4,10 @@ use vexrs_build::{
     check, check_with_options, compile_descriptor_bytes, load_policy_model,
     policy_model_from_descriptor_bytes, BuildCheckError,
 };
-use vexrs_policy::{Auth, Invariant, MinRole, Surface, ValidateOptions};
+use vexrs_policy::{
+    effective_engine_stage, Auth, EngineStage, Invariant, MinRole, PolicyModel, Surface,
+    ValidateOptions,
+};
 
 fn repo_root() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR"))
@@ -332,5 +335,140 @@ fn hostile_nested_message_depth_over_limit_returns_decode_error() {
         matches!(err, BuildCheckError::Decode(ref m) if m.contains("profundidade")),
         "esperado Decode por profundidade, obtido: {:?}",
         err
+    );
+}
+
+#[test]
+fn matrix_engine_unknown_field_reflects_stages_and_rejects_legacy_decoder() {
+    let root = repo_root();
+    let proto = root.join("proto");
+    let fx = fixture_dir("engine_unknown_field");
+    let opts = ValidateOptions {
+        engine_required: true,
+        ..ValidateOptions::default()
+    };
+
+    let model = check_with_options(&[proto.as_path(), fx.as_path()], &opts)
+        .expect("fixture engine_unknown_field deve compilar e passar I14–I18");
+
+    assert_eq!(model.schema_version, PolicyModel::CURRENT_SCHEMA_VERSION);
+    let svc = &model.services[0];
+    let svc_policy = svc.policy.as_ref().unwrap();
+    assert_eq!(svc_policy.default_engine_stage, EngineStage::Off);
+
+    let read_default = svc.methods[0].policy.as_ref().unwrap();
+    assert!(read_default.engine.is_none());
+    assert_eq!(
+        effective_engine_stage(read_default, Some(svc_policy)),
+        EngineStage::Off
+    );
+
+    let export_gate = svc.methods[1].policy.as_ref().unwrap();
+    assert_eq!(
+        export_gate.engine.as_ref().unwrap().stage,
+        EngineStage::Gate
+    );
+
+    let update_resource = svc.methods[2].policy.as_ref().unwrap();
+    assert_eq!(
+        update_resource.engine.as_ref().unwrap().stage,
+        EngineStage::Resource
+    );
+    assert_eq!(
+        update_resource.engine.as_ref().unwrap().resource_type,
+        "App::Note"
+    );
+
+    let both_stages = svc.methods[3].policy.as_ref().unwrap();
+    assert_eq!(
+        both_stages.engine.as_ref().unwrap().stage,
+        EngineStage::GateAndResource
+    );
+    assert_eq!(
+        both_stages.engine.as_ref().unwrap().resource_type,
+        "App::Document"
+    );
+
+    // Simula um decoder antigo que ignora campo 3 (ServicePolicy) e campo 8 (MethodPolicy):
+    // com opt-in de motor, a falta do estágio falha com I14 em vez de virar ENGINE_OFF silenciosamente.
+    let mut legacy_model = model.clone();
+    legacy_model.schema_version = 1;
+    legacy_model.services[0]
+        .policy
+        .as_mut()
+        .unwrap()
+        .default_engine_stage = EngineStage::Unspecified;
+    for m in &mut legacy_model.services[0].methods {
+        m.policy.as_mut().unwrap().engine = None;
+    }
+    let vs = vexrs_policy::validate(&legacy_model, &opts);
+    assert_eq!(vs.len(), 4);
+    assert!(vs.iter().all(|v| v.invariant == Invariant::I14));
+}
+
+#[test]
+fn matrix_unknown_engine_stage_numeric_value_fails_closed() {
+    // ServicePolicy { surface: API (1), default_scope: TENANT (1) }
+    let mut sp = Vec::new();
+    encode_varint_field(1, 1, &mut sp);
+    encode_varint_field(2, 1, &mut sp);
+    let mut svc_opts = Vec::new();
+    encode_ld(50100, &sp, &mut svc_opts);
+
+    // EnginePolicy { stage: 99 (desconhecido) }
+    let mut ep = Vec::new();
+    encode_varint_field(1, 99, &mut ep);
+
+    // MethodPolicy { auth: REQUIRED (1), min_role: MEMBER (1), api_key: DENIED (2), engine: ep }
+    let mut mp = Vec::new();
+    encode_varint_field(1, 1, &mut mp);
+    encode_varint_field(3, 1, &mut mp);
+    encode_varint_field(4, 2, &mut mp);
+    encode_ld(8, &ep, &mut mp);
+    let mut m_opts = Vec::new();
+    encode_ld(50101, &mp, &mut m_opts);
+
+    let mut req_msg = Vec::new();
+    encode_ld(1, b"Req", &mut req_msg);
+
+    let mut method = Vec::new();
+    encode_ld(1, b"Call", &mut method);
+    encode_ld(2, b".app.api.unkeng.v1.Req", &mut method);
+    encode_ld(4, &m_opts, &mut method);
+
+    let mut service = Vec::new();
+    encode_ld(1, b"UnkEngService", &mut service);
+    encode_ld(2, &method, &mut service);
+    encode_ld(3, &svc_opts, &mut service);
+
+    let mut file = Vec::new();
+    encode_ld(2, b"app.api.unkeng.v1", &mut file);
+    encode_ld(4, &req_msg, &mut file);
+    encode_ld(6, &service, &mut file);
+    encode_ld(12, b"proto3", &mut file);
+
+    let mut fds = Vec::new();
+    encode_ld(1, &file, &mut fds);
+
+    let model = policy_model_from_descriptor_bytes(&fds).unwrap();
+    assert_eq!(
+        model.services[0].methods[0]
+            .policy
+            .as_ref()
+            .unwrap()
+            .engine
+            .as_ref()
+            .unwrap()
+            .stage,
+        EngineStage::Unspecified
+    );
+    let opts = ValidateOptions {
+        engine_required: true,
+        ..ValidateOptions::default()
+    };
+    let vs = vexrs_policy::validate(&model, &opts);
+    assert_eq!(
+        vs.iter().map(|v| v.invariant).collect::<Vec<_>>(),
+        vec![Invariant::I14]
     );
 }

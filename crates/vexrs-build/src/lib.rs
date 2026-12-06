@@ -26,9 +26,9 @@ use bytes::Buf;
 use prost::encoding::{decode_key, decode_varint, skip_field, DecodeContext, WireType};
 use prost::DecodeError;
 use vexrs_policy::{
-    format_violations, validate, ApiKeyAccess, Auth, FieldInfo, FieldPolicy, MethodInfo,
-    MethodPolicy, MinRole, PolicyModel, RateKey, RateLimit, Scope, ServiceInfo, ServicePolicy,
-    Surface, ValidateOptions, Violation,
+    format_violations, validate, ApiKeyAccess, Auth, EnginePolicy, EngineStage, FieldInfo,
+    FieldPolicy, MethodInfo, MethodPolicy, MinRole, PolicyModel, RateKey, RateLimit, Scope,
+    ServiceInfo, ServicePolicy, Surface, ValidateOptions, Violation,
 };
 
 const EXT_SERVICE_POLICY: u32 = 50100;
@@ -395,7 +395,10 @@ pub fn policy_model_from_descriptor_bytes(bytes: &[u8]) -> Result<PolicyModel, B
         return Err(BuildCheckError::MissingExtensions);
     }
 
-    Ok(PolicyModel { services })
+    Ok(PolicyModel {
+        schema_version: PolicyModel::CURRENT_SCHEMA_VERSION,
+        services,
+    })
 }
 
 fn resolve_fields(
@@ -663,6 +666,9 @@ fn decode_service_policy_into(
             (2, WireType::Varint) => {
                 sp.default_scope = scope_from_i32(decode_varint(&mut buf)? as i32);
             }
+            (3, WireType::Varint) => {
+                sp.default_engine_stage = engine_stage_from_i32(decode_varint(&mut buf)? as i32);
+            }
             _ => skip(wire, tag, &mut buf)?,
         }
     }
@@ -728,6 +734,24 @@ fn decode_method_policy_into(mut buf: &[u8], mp: &mut MethodPolicy) -> Result<()
                 mp.rate = Some(decode_rate_limit(read_len_delimited(&mut buf)?)?);
             }
             (7, WireType::Varint) => mp.read_only = decode_varint(&mut buf)? != 0,
+            (8, WireType::LengthDelimited) => {
+                let ep = mp.engine.get_or_insert_with(EnginePolicy::default);
+                decode_engine_policy_into(read_len_delimited(&mut buf)?, ep)?;
+            }
+            _ => skip(wire, tag, &mut buf)?,
+        }
+    }
+    Ok(())
+}
+
+fn decode_engine_policy_into(mut buf: &[u8], ep: &mut EnginePolicy) -> Result<(), BuildCheckError> {
+    while buf.has_remaining() {
+        let (tag, wire) = decode_key(&mut buf)?;
+        match (tag, wire) {
+            (1, WireType::Varint) => {
+                ep.stage = engine_stage_from_i32(decode_varint(&mut buf)? as i32);
+            }
+            (2, WireType::LengthDelimited) => ep.resource_type = read_string(&mut buf)?,
             _ => skip(wire, tag, &mut buf)?,
         }
     }
@@ -803,6 +827,16 @@ fn rate_key_from_i32(v: i32) -> RateKey {
     }
 }
 
+fn engine_stage_from_i32(v: i32) -> EngineStage {
+    match v {
+        1 => EngineStage::Off,
+        2 => EngineStage::Gate,
+        3 => EngineStage::Resource,
+        4 => EngineStage::GateAndResource,
+        _ => EngineStage::Unspecified,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -835,6 +869,7 @@ mod tests {
             Some(ServicePolicy {
                 surface: Surface::Api,
                 default_scope: Scope::Tenant,
+                ..ServicePolicy::default()
             })
         );
         assert_eq!(svc.methods.len(), 3);

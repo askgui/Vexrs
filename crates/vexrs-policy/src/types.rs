@@ -125,6 +125,44 @@ pub enum RateKey {
     ByTenant,
 }
 
+/// Em quais pontos o motor de autorização plugável é consultado (ADR-030).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+pub enum EngineStage {
+    #[default]
+    Unspecified,
+    Off,
+    Gate,
+    Resource,
+    GateAndResource,
+}
+
+impl EngineStage {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            EngineStage::Unspecified => "UNSPECIFIED",
+            EngineStage::Off => "OFF",
+            EngineStage::Gate => "GATE",
+            EngineStage::Resource => "RESOURCE",
+            EngineStage::GateAndResource => "GATE_AND_RESOURCE",
+        }
+    }
+
+    pub fn includes_gate(self) -> bool {
+        matches!(self, EngineStage::Gate | EngineStage::GateAndResource)
+    }
+
+    pub fn includes_resource(self) -> bool {
+        matches!(self, EngineStage::Resource | EngineStage::GateAndResource)
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct EnginePolicy {
+    pub stage: EngineStage,
+    /// Tipo Cedar do recurso, ex.: `"App::Note"`. Obrigatório quando inclui `RESOURCE` (I14).
+    pub resource_type: String,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct RateLimit {
     pub requests: u32,
@@ -137,6 +175,8 @@ pub struct ServicePolicy {
     pub surface: Surface,
     /// Inherited by methods that omit `scope`.
     pub default_scope: Scope,
+    /// Inherited by methods that omit `engine`.
+    pub default_engine_stage: EngineStage,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
@@ -149,6 +189,7 @@ pub struct MethodPolicy {
     pub rate: Option<RateLimit>,
     /// Metadado para retry/cache no cliente. NÃO dispensa `min_role`.
     pub read_only: bool,
+    pub engine: Option<EnginePolicy>,
 }
 
 /// Marks a request field as an operation target rather than caller identity.

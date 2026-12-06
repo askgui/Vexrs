@@ -5,13 +5,15 @@
 //! - I10: existe `Authenticator` para cada credencial que a política exige.
 
 use std::fmt;
+use std::sync::Arc;
 
 use vexrs_policy::{
-    format_violations, validate, ApiKeyAccess, Auth, Invariant, PolicyModel, Surface,
-    ValidateOptions, Violation,
+    effective_engine_stage, format_violations, validate, ApiKeyAccess, Auth, EngineStage,
+    Invariant, PolicyModel, Surface, ValidateOptions, Violation,
 };
 
 use crate::auth::{Authenticator, ContextResolver, CredentialKind, CredentialMode};
+use crate::engine::AuthorizationEngine;
 use crate::events::{SecurityEventSink, TracingSecurityEventSink};
 use crate::idempotency::{IdempotencyStore, InMemoryIdempotencyStore};
 use crate::rate_limit::{InMemoryRateLimiter, RateLimiter};
@@ -22,6 +24,8 @@ pub enum BuildError {
     Missing(&'static str),
     /// Uma ou mais invariantes foram violadas. Todas são listadas.
     Violations(Vec<Violation>),
+    /// Modelo de política incompatível (decoder de versão diferente da esperada).
+    IncompatibleModelVersion { expected: u32, found: u32 },
 }
 
 impl fmt::Display for BuildError {
@@ -31,6 +35,11 @@ impl fmt::Display for BuildError {
                 write!(f, "vexrs: configuração incompleta: falta {}", what)
             }
             BuildError::Violations(vs) => write!(f, "{}", format_violations(vs)),
+            BuildError::IncompatibleModelVersion { expected, found } => write!(
+                f,
+                "vexrs: versão incompatível do modelo de política (esperado v{}, encontrado v{}; recompile o descriptor com a versão atual de `vexrs-build`)",
+                expected, found
+            ),
         }
     }
 }
@@ -46,6 +55,7 @@ pub struct Vexrs {
     emit_allow_events: bool,
     idempotency_store: Box<dyn IdempotencyStore>,
     rate_limiter: Box<dyn RateLimiter>,
+    engine: Option<Arc<dyn AuthorizationEngine>>,
 }
 
 impl Vexrs {
@@ -84,6 +94,10 @@ impl Vexrs {
     pub fn rate_limiter(&self) -> &dyn RateLimiter {
         self.rate_limiter.as_ref()
     }
+
+    pub fn engine(&self) -> Option<&Arc<dyn AuthorizationEngine>> {
+        self.engine.as_ref()
+    }
 }
 
 #[derive(Default)]
@@ -98,6 +112,7 @@ pub struct VexrsBuilder {
     emit_allow_events: bool,
     idempotency_store: Option<Box<dyn IdempotencyStore>>,
     rate_limiter: Option<Box<dyn RateLimiter>>,
+    engine: Option<Arc<dyn AuthorizationEngine>>,
 }
 
 impl VexrsBuilder {
@@ -153,12 +168,29 @@ impl VexrsBuilder {
         self
     }
 
+    /// Registra o motor de autorização plugável e ativa as invariantes opt-in I14–I18.
+    pub fn engine(mut self, engine: impl AuthorizationEngine + 'static) -> Self {
+        self.engine = Some(Arc::new(engine));
+        self
+    }
+
     pub fn build(self) -> Result<Vexrs, BuildError> {
         let model = self
             .model
             .ok_or(BuildError::Missing("o modelo de política"))?;
 
-        let mut violations = validate(&model, &self.options);
+        if model.schema_version != PolicyModel::CURRENT_SCHEMA_VERSION {
+            return Err(BuildError::IncompatibleModelVersion {
+                expected: PolicyModel::CURRENT_SCHEMA_VERSION,
+                found: model.schema_version,
+            });
+        }
+
+        let mut options = self.options;
+        if self.engine.is_some() {
+            options.engine_required = true;
+        }
+        let mut violations = validate(&model, &options);
 
         // I1 (boot): serviço registrado precisa existir no descriptor.
         for name in &self.registered_services {
@@ -173,6 +205,16 @@ impl VexrsBuilder {
 
         // I10: autenticador para cada credencial exigida pela política.
         check_authenticators(&model, &self.authenticators, &mut violations);
+
+        // I15: método com estágio ativo exige motor registrado e verificação do motor.
+        match &self.engine {
+            Some(engine) => {
+                if let Err(engine_violations) = engine.verify(&model) {
+                    violations.extend(engine_violations);
+                }
+            }
+            None => check_no_active_engine_stage(&model, &mut violations),
+        }
 
         if !violations.is_empty() {
             return Err(BuildError::Violations(violations));
@@ -197,7 +239,29 @@ impl VexrsBuilder {
             rate_limiter: self
                 .rate_limiter
                 .unwrap_or_else(|| Box::new(InMemoryRateLimiter::default())),
+            engine: self.engine,
         })
+    }
+}
+
+fn check_no_active_engine_stage(model: &PolicyModel, out: &mut Vec<Violation>) {
+    for service in &model.services {
+        for method in &service.methods {
+            let Some(policy) = &method.policy else {
+                continue;
+            };
+            let stage = effective_engine_stage(policy, service.policy.as_ref());
+            if stage != EngineStage::Unspecified && stage != EngineStage::Off {
+                out.push(Violation {
+                    invariant: Invariant::I15,
+                    target: service.method_full_name(method),
+                    message: format!(
+                        "método declara estágio `{}` mas nenhum `AuthorizationEngine` foi registrado",
+                        stage.as_str()
+                    ),
+                });
+            }
+        }
     }
 }
 
@@ -351,5 +415,138 @@ mod tests {
             .err()
             .unwrap();
         assert!(matches!(err, BuildError::Missing(_)));
+    }
+
+    #[test]
+    fn refuses_to_boot_with_incompatible_model_schema_version() {
+        let mut stale = demo::valid_model();
+        stale.schema_version = 1;
+        let err = Vexrs::builder()
+            .policy_model(stale)
+            .authenticator(bearer())
+            .authenticator(api_key())
+            .context_resolver(DenyAllResolver)
+            .build()
+            .err()
+            .unwrap();
+        assert!(matches!(
+            err,
+            BuildError::IncompatibleModelVersion {
+                expected: PolicyModel::CURRENT_SCHEMA_VERSION,
+                found: 1,
+            }
+        ));
+    }
+
+    struct StubEngine {
+        fail_verify: bool,
+    }
+
+    impl AuthorizationEngine for StubEngine {
+        fn decide<'a>(
+            &'a self,
+            _query: &'a crate::engine::EngineQuery,
+        ) -> crate::auth::BoxFuture<
+            'a,
+            Result<crate::engine::EngineDecision, crate::engine::EngineError>,
+        > {
+            Box::pin(async {
+                Ok(crate::engine::EngineDecision::Allow {
+                    determining: vec!["stub.allow".to_string()],
+                })
+            })
+        }
+
+        fn verify(&self, _model: &PolicyModel) -> Result<(), Vec<Violation>> {
+            if self.fail_verify {
+                Err(vec![Violation {
+                    invariant: Invariant::I15,
+                    target: "app.api.notes.v1.NotesService/ListNotes".to_string(),
+                    message: "nenhuma política permit cobre o método".to_string(),
+                }])
+            } else {
+                Ok(())
+            }
+        }
+    }
+
+    #[test]
+    fn i15_active_engine_stage_without_registered_engine_fails_boot() {
+        let mut model = demo::valid_model();
+        model.services[0].methods[0].policy.as_mut().unwrap().engine =
+            Some(vexrs_policy::EnginePolicy {
+                stage: EngineStage::Gate,
+                resource_type: String::new(),
+            });
+
+        let err = Vexrs::builder()
+            .policy_model(model)
+            .authenticator(bearer())
+            .authenticator(api_key())
+            .context_resolver(DenyAllResolver)
+            .build()
+            .err()
+            .unwrap();
+
+        match err {
+            BuildError::Violations(vs) => {
+                assert!(vs.iter().any(|v| v.invariant == Invariant::I15));
+            }
+            other => panic!("esperava Violations(I15), veio {:?}", other),
+        }
+    }
+
+    #[test]
+    fn registered_engine_enables_opt_in_invariants_and_runs_verify() {
+        // `demo::valid_model()` não declara estágios de motor, então com engine ligado falha I14.
+        let err = Vexrs::builder()
+            .policy_model(demo::valid_model())
+            .authenticator(bearer())
+            .authenticator(api_key())
+            .context_resolver(DenyAllResolver)
+            .engine(StubEngine { fail_verify: false })
+            .build()
+            .err()
+            .unwrap();
+        match err {
+            BuildError::Violations(vs) => {
+                assert!(vs.iter().any(|v| v.invariant == Invariant::I14));
+            }
+            other => panic!("esperava Violations(I14), veio {:?}", other),
+        }
+
+        // Com default_engine_stage = Off, engine.verify que falha ainda bloqueia o boot (I15).
+        let mut model = demo::valid_model();
+        model.services[0]
+            .policy
+            .as_mut()
+            .unwrap()
+            .default_engine_stage = EngineStage::Off;
+        let err = Vexrs::builder()
+            .policy_model(model.clone())
+            .authenticator(bearer())
+            .authenticator(api_key())
+            .context_resolver(DenyAllResolver)
+            .engine(StubEngine { fail_verify: true })
+            .build()
+            .err()
+            .unwrap();
+        match err {
+            BuildError::Violations(vs) => {
+                assert!(vs.iter().any(|v| v.invariant == Invariant::I15));
+            }
+            other => panic!("esperava Violations(I15), veio {:?}", other),
+        }
+
+        // Com verify OK, sobe normalmente e expõe o motor.
+        let ok = Vexrs::builder()
+            .policy_model(model)
+            .authenticator(bearer())
+            .authenticator(api_key())
+            .context_resolver(DenyAllResolver)
+            .engine(StubEngine { fail_verify: false })
+            .build()
+            .unwrap();
+        assert!(ok.engine().is_some());
     }
 }

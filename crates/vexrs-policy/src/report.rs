@@ -545,6 +545,7 @@ mod tests {
                 policy: Some(ServicePolicy {
                     surface: Surface::Api,
                     default_scope: Scope::Tenant,
+                    ..ServicePolicy::default()
                 }),
                 methods: vec![
                     MethodInfo {
@@ -587,6 +588,7 @@ mod tests {
                     },
                 ],
             }],
+            ..PolicyModel::default()
         };
 
         let analyzed = analyze(&model, &ValidateOptions::default());
@@ -611,6 +613,7 @@ mod tests {
                 policy: Some(ServicePolicy {
                     surface: Surface::Api,
                     default_scope: Scope::Tenant,
+                    ..ServicePolicy::default()
                 }),
                 methods: vec![MethodInfo {
                     name: "TransferNote".to_string(),
@@ -632,6 +635,7 @@ mod tests {
                     ..MethodInfo::default()
                 }],
             }],
+            ..PolicyModel::default()
         };
 
         let analyzed = analyze(&model, &ValidateOptions::default());

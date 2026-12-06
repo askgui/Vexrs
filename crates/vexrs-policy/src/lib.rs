@@ -22,9 +22,10 @@ pub use report::{
     ReportWarning, TargetException,
 };
 pub use types::{
-    ApiKeyAccess, Auth, FieldPolicy, MethodPolicy, MinRole, RateKey, RateLimit, Scope,
-    ServicePolicy, Surface,
+    ApiKeyAccess, Auth, EnginePolicy, EngineStage, FieldPolicy, MethodPolicy, MinRole, RateKey,
+    RateLimit, Scope, ServicePolicy, Surface,
 };
 pub use validate::{
-    effective_scope, format_violations, validate, Invariant, ValidateOptions, Violation,
+    effective_engine_stage, effective_scope, format_violations, is_valid_cedar_type_name, validate,
+    Invariant, ValidateOptions, Violation,
 };
