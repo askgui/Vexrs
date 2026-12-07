@@ -12,6 +12,7 @@ referenciando o ADR no código.
 - Usar `#[code(...)]` e `#[public("...")]` em toda variante de erro (exceto `Internal`).
 - Cobrir cada serviço novo com `TestApp::sweep(...).await.assert_clean()` e `TestApp::prove_isolation(...).await.assert_clean()`.
 - Passar `vexrs check`, `buf lint`, `buf breaking`, `cargo clippy`, `tsc --noEmit` no CI.
+- Passar `vexrs diff` no CI de PR, sem aberturas não revisadas.
 
 ## NÃO DEVE
 - Aceitar `tenant_id`, `organization_id` ou `user_id` do corpo para decidir autorização.

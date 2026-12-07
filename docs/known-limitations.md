@@ -26,3 +26,8 @@ The default server stores in `vexrs-server` are **in-memory and process-local**:
 - `TestApp::sweep_policy` and `TestApp::assert_isolated` are kept as legacy APIs until `0.1.0` (`sweep_policy` stops at the first mismatch without `reason_code` checks; `assert_isolated` only runs the user closure).
 - New suites should use `TestApp::sweep(&SweepOptions::default())` and `TestApp::prove_isolation`, which provide causal culprit classification (`Culprit`), `Stage` traces (under the `diagnostics` feature), counterfactuals/`ddmin`, canary isolation, and domain origin tracking; see [`docs/spec/diagnostico-causal.md`](spec/diagnostico-causal.md) ([ADR 032](adr/032-diagnostico-causal-em-testes.md)).
 - The live Postgres store probe in `tests/rls_live.rs` requires `VEXRS_TEST_POSTGRES_URL` (CI job `postgres-rls`); when unset, it records `"não executada"` without failing or using `#[ignore]`.
+
+## 5. Diff de políticas Cedar (`vexrs diff --engine cedar`)
+
+- **Sem prova de equivalência semântica:** `vexrs diff --engine cedar` normaliza cada política estática via `Policy::to_json()` (insensível a formatação e comentários) e aplica regras estruturais conservadoras por `@id` ([ADR 034](adr/034-diff-ref-git-protoc-e-cedar.md)). Sem provador SMT, qualquer alteração cuja monotonicidade não decorra da estrutura (como troca no corpo de uma expressão `when`/`unless`, combinações de alargamento e estreitamento ou referências a grupos de ação) é classificada como `REVISAR` (exit `1` apenas com `--fail-on review`).
+- **`Enforcement::Shadow` e opções de runtime invisíveis:** alternar entre imposição e `Enforcement::Shadow { until }` ou alterar `EntityProvider` / `EngineLimits` no builder do servidor não é visível aos contratos `.proto`/`.cedar` comparados pelo `vexrs diff`.

@@ -40,6 +40,10 @@ Enabled automatically when `.engine(...)` is registered on `Vexrs::builder()` or
    vexrs explain NotesService/ListNotes --as MEMBER --engine cedar
    vexrs explain NotesService/UpdateNote --as MEMBER --engine cedar --resource-type App::Note --resource-attr archived=false
    ```
+5. Compare `.proto` and `.cedar` changes on pull requests with `vexrs diff --engine cedar` (see [`docs/ci-diff.md`](../ci-diff.md)):
+   ```bash
+   vexrs diff --base-ref origin/main --engine cedar --policies-path policies --format markdown --fail-on opening
+   ```
 
 ## Runtime Hardening in `vexrs-cedar`
 

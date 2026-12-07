@@ -21,6 +21,7 @@ use std::fmt;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use bytes::Buf;
 use prost::encoding::{decode_key, decode_varint, skip_field, DecodeContext, WireType};
@@ -152,6 +153,67 @@ pub fn resolve_protoc() -> String {
     "protoc".to_string()
 }
 
+pub fn protoc_env_ignored() -> Option<String> {
+    let p = std::env::var("PROTOC").ok()?;
+    let trimmed = p.trim();
+    if !trimmed.is_empty() && !Path::new(trimmed).exists() {
+        Some(trimmed.to_string())
+    } else {
+        None
+    }
+}
+
+static TEMP_DIR_SEQ: AtomicU64 = AtomicU64::new(0);
+
+struct PrivateTempDir {
+    path: PathBuf,
+}
+
+impl PrivateTempDir {
+    fn new(prefix: &str) -> std::io::Result<Self> {
+        let base = std::env::temp_dir();
+        let pid = std::process::id();
+        for _ in 0..16 {
+            let nanos = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_nanos())
+                .unwrap_or(0);
+            let seq = TEMP_DIR_SEQ.fetch_add(1, Ordering::Relaxed);
+            let path = base.join(format!("{}_{}_{}_{}", prefix, pid, nanos, seq));
+            match create_private_dir(&path) {
+                Ok(()) => return Ok(Self { path }),
+                Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
+                Err(e) => return Err(e),
+            }
+        }
+        Err(std::io::Error::new(
+            std::io::ErrorKind::AlreadyExists,
+            "não foi possível criar diretório temporário exclusivo",
+        ))
+    }
+
+    fn path(&self) -> &Path {
+        &self.path
+    }
+}
+
+impl Drop for PrivateTempDir {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.path);
+    }
+}
+
+#[cfg(unix)]
+fn create_private_dir(path: &Path) -> std::io::Result<()> {
+    use std::os::unix::fs::DirBuilderExt;
+    fs::DirBuilder::new().mode(0o700).create(path)
+}
+
+#[cfg(not(unix))]
+fn create_private_dir(path: &Path) -> std::io::Result<()> {
+    fs::create_dir(path)
+}
+
 pub fn parse_protoc_version(output: &str) -> Option<(u32, u32)> {
     let ver_token = output
         .split_whitespace()
@@ -222,16 +284,8 @@ pub fn compile_descriptor_bytes_with_protoc(
 
     check_protoc_version(protoc_bin)?;
 
-    let tmp_dir = std::env::temp_dir();
-    let unique = format!(
-        "vexrs_desc_{}_{}.bin",
-        std::process::id(),
-        std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .map(|d| d.as_nanos())
-            .unwrap_or(0)
-    );
-    let out_file = tmp_dir.join(unique);
+    let temp = PrivateTempDir::new("vexrs_desc")?;
+    let out_file = temp.path().join("descriptor.bin");
 
     let mut cmd = Command::new(protoc_bin);
     for dir in proto_dirs {
@@ -251,21 +305,28 @@ pub fn compile_descriptor_bytes_with_protoc(
     })?;
 
     if !output.status.success() {
-        let _ = fs::remove_file(&out_file);
         return Err(BuildCheckError::ProtocFailed(
             String::from_utf8_lossy(&output.stderr).into_owned(),
         ));
     }
 
     let bytes = fs::read(&out_file)?;
-    let _ = fs::remove_file(&out_file);
     Ok(bytes)
+}
+
+/// Compila os `.proto` usando o binário `protoc` informado e retorna o [`PolicyModel`].
+pub fn load_policy_model_with_protoc(
+    proto_dirs: &[&Path],
+    protoc_bin: &str,
+) -> Result<PolicyModel, BuildCheckError> {
+    let bytes = compile_descriptor_bytes_with_protoc(proto_dirs, protoc_bin)?;
+    policy_model_from_descriptor_bytes(&bytes)
 }
 
 /// Compila os `.proto` e retorna o [`PolicyModel`] extraído dos bytes brutos.
 pub fn load_policy_model(proto_dirs: &[&Path]) -> Result<PolicyModel, BuildCheckError> {
-    let bytes = compile_descriptor_bytes(proto_dirs)?;
-    policy_model_from_descriptor_bytes(&bytes)
+    let protoc_bin = resolve_protoc();
+    load_policy_model_with_protoc(proto_dirs, &protoc_bin)
 }
 
 /// Compila, valida as invariantes estáticas (I1–I9, I11, I12) e falha se houver violações.
@@ -1107,5 +1168,77 @@ message FilterResponse {}
             "esperado ProtocTooOld, obtido: {:?}",
             old_err
         );
+    }
+
+    #[test]
+    fn load_with_protoc_missing_binary_is_actionable() {
+        let root = repo_root();
+        let vexrs_proto = root.join("proto");
+        let err =
+            load_policy_model_with_protoc(&[vexrs_proto.as_path()], "/caminho/inexistente/protoc")
+                .unwrap_err();
+        assert!(
+            matches!(err, BuildCheckError::ProtocMissing(ref msg) if msg.contains("PROTOC")),
+            "esperado ProtocMissing, obtido: {:?}",
+            err
+        );
+    }
+
+    #[test]
+    fn temp_dir_is_removed_on_success_and_on_failure() {
+        let dir_ok = {
+            let guard = PrivateTempDir::new("vexrs_test_ok").unwrap();
+            let p = guard.path().to_path_buf();
+            assert!(p.is_dir());
+            p
+        };
+        assert!(
+            !dir_ok.exists(),
+            "temp dir deveria ser removido no Drop em sucesso: {}",
+            dir_ok.display()
+        );
+
+        let dir_err = {
+            let res: Result<PathBuf, &'static str> = (|| {
+                let guard = PrivateTempDir::new("vexrs_test_err").unwrap();
+                let p = guard.path().to_path_buf();
+                let _ = p;
+                if true {
+                    return Err("erro simulado");
+                }
+                Ok(guard.path().to_path_buf())
+            })();
+            assert!(res.is_err());
+            let candidates: Vec<PathBuf> = fs::read_dir(std::env::temp_dir())
+                .unwrap()
+                .flatten()
+                .map(|e| e.path())
+                .filter(|p| {
+                    p.file_name().and_then(|n| n.to_str()).is_some_and(|n| {
+                        n.starts_with(&format!("vexrs_test_err_{}_", std::process::id()))
+                    })
+                })
+                .collect();
+            candidates
+        };
+        assert!(
+            dir_err.is_empty(),
+            "temp dir deveria ser removido no Drop em erro: {:?}",
+            dir_err
+        );
+    }
+
+    #[test]
+    fn protoc_env_ignored_reports_stale_env() {
+        static ENV_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+        let _lock = ENV_LOCK.lock().unwrap();
+        let prev = std::env::var_os("PROTOC");
+        std::env::set_var("PROTOC", "/caminho/inexistente/protoc");
+        let ignored = protoc_env_ignored();
+        match prev {
+            Some(v) => std::env::set_var("PROTOC", v),
+            None => std::env::remove_var("PROTOC"),
+        }
+        assert_eq!(ignored.as_deref(), Some("/caminho/inexistente/protoc"));
     }
 }
