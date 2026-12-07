@@ -6,7 +6,7 @@
 
 | Area | Status | What remains |
 |---|---|---|
-| **Name reservation (`0.0.x`)** | Ready ([ADR 031](adr/031-reserva-de-nomes-em-registros.md)) | Run `scripts/publish-crates.sh --execute`, `scripts/publish-npm.sh --execute`, and `buf push --exclude-unnamed` ([releasing guide](releasing.md)) |
+| **Pre-release packaging (`0.0.x`)** | Ready | Run `scripts/publish-crates.sh --execute`, `scripts/publish-npm.sh --execute`, and `buf push --exclude-unnamed` ([releasing guide](releasing.md)) |
 | **`JobContext` cryptography (`vexrs-outbox`)** | Implemented | Uses RustCrypto (`sha2`, `hmac`, `zeroize`) with FIPS 180-4 and RFC 4231 test vectors; external review pending |
 | **Postgres RLS adapter (`vexrs-store-postgres`)** | Implemented, *CI pending* | Run the live adversarial suite (`tests/rls_live.rs`, `VEXRS_TEST_POSTGRES_URL`) in the CI `postgres-rls` job |
 | **Browser end-to-end (`examples/notes/web`)** | Implemented, *CI pending* | Run the Playwright flow in the CI `browser-e2e` job |

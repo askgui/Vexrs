@@ -1,6 +1,6 @@
 # Guia de Publicação (`releasing`)
 
-Este documento descreve o procedimento manual para reservar nomes (`0.0.x`, [ADR-031](adr/031-reserva-de-nomes-em-registros.md)) e publicar artefatos do Vexrs no **crates.io**, **npm** e **Buf Schema Registry (BSR)**.
+Este documento descreve o procedimento manual para publicar artefatos (`0.0.x` e futuros releases) do Vexrs no **crates.io**, **npm** e **Buf Schema Registry (BSR)**.
 
 > **Nota de segurança:** nunca grave, imprima ou commite tokens (`CARGO_REGISTRY_TOKEN`, `NPM_TOKEN`, `BUF_TOKEN`). Forneça-os apenas via variáveis de ambiente ou sessões locais autenticadas na hora de publicar.
 

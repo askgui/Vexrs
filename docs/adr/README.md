@@ -61,4 +61,4 @@ To propose a new decision, copy [`TEMPLATE.md`](TEMPLATE.md) to `NNN-short-title
 | [014](014-transporte-navegador.md) | Browser transport via `tonic-web` and gRPC-Web | Accepted |
 | [021](021-skills-agentes-ia.md) | Official AI coding agent skills in `skills/` | Accepted |
 | [029](029-politica-msrv.md) | Workspace MSRV verification policy | Accepted |
-| [031](031-reserva-de-nomes-em-registros.md) | Reserve v0.0.x package names in registries | Accepted |
+| [032](032-diagnostico-causal-em-testes.md) | Diagnóstico causal no harness de testes | Accepted |
