@@ -154,13 +154,13 @@ plugins:
          tonic-prost = \"0.14\"\n\
          tonic-web = \"0.14\"\n\
          tower-http = {{ version = \"0.6\", features = [\"cors\"] }}\n\
-         vexrs-build = \"0.0.1\"\n\
-         vexrs-core = \"0.0.1\"\n\
-         vexrs-errors = \"0.0.1\"\n\
-         vexrs-server = \"0.0.1\"\n\n\
+         vexrs-build = \"0.1.0\"\n\
+         vexrs-core = \"0.1.0\"\n\
+         vexrs-errors = \"0.1.0\"\n\
+         vexrs-server = \"0.1.0\"\n\n\
          [build-dependencies]\n\
          tonic-prost-build = \"0.14\"\n\
-         vexrs-build = \"0.0.1\"\n",
+         vexrs-build = \"0.1.0\"\n",
         app_kebab
     );
 
@@ -200,8 +200,8 @@ pub const DESCRIPTOR_BYTES: &[u8] =
          \x20 \"dependencies\": {{\n\
          \x20   \"@connectrpc/connect\": \"^2.0.0\",\n\
          \x20   \"@connectrpc/connect-web\": \"^2.0.0\",\n\
-         \x20   \"@vexrs/client\": \"^0.0.1\",\n\
-         \x20   \"@vexrs/react\": \"^0.0.1\",\n\
+         \x20   \"@vexrs/client\": \"^0.1.0\",\n\
+         \x20   \"@vexrs/react\": \"^0.1.0\",\n\
          \x20   \"react\": \"^19.0.0\"\n\
          \x20 }},\n\
          \x20 \"devDependencies\": {{\n\
