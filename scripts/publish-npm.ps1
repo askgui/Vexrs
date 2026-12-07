@@ -11,7 +11,8 @@ Use -DryRun para apenas simular sem publicar.
 param(
     [switch]$DryRun,
     [switch]$Execute,
-    [string]$From = ""
+    [string]$From = "",
+    [string]$Otp = ""
 )
 
 $ErrorActionPreference = "Stop"
@@ -146,7 +147,21 @@ try {
             continue
         }
 
-        $pubRes = Invoke-QuietExit { pnpm publish $p.Dir --access public --no-git-checks }
+        $pubRes = Invoke-QuietExit {
+            if ([string]::IsNullOrWhiteSpace($Otp)) {
+                pnpm publish $p.Dir --access public --no-git-checks
+            } else {
+                pnpm publish $p.Dir --access public --no-git-checks --otp $Otp
+            }
+        }
+        if ($pubRes.ExitCode -ne 0 -and ($pubRes.Output -match "EOTP|Two-factor authentication|one-time password")) {
+            $promptOtp = (Read-Host "2FA exigido pelo npm. Digite o código OTP do autenticador (ou Enter para cancelar)").Trim()
+            if (-not [string]::IsNullOrWhiteSpace($promptOtp)) {
+                $pubRes = Invoke-QuietExit {
+                    pnpm publish $p.Dir --access public --no-git-checks --otp $promptOtp
+                }
+            }
+        }
         if ($pubRes.ExitCode -eq 0) {
             Write-Host $pubRes.Output
             $Published.Add($p.Name)
