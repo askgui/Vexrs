@@ -14,10 +14,14 @@ use std::future::Ready;
 use std::sync::{Arc, Mutex};
 use std::task::{Context, Poll};
 
+use bytes::Bytes;
 use http::{HeaderMap, HeaderName, HeaderValue, Request, Response};
+use http_body_util::{BodyExt, Full};
 use tower_layer::Layer;
 use tower_service::Service;
-use vexrs_core::{headers, Actor, AuthorizedState, OrganizationId, Role, TenantId, UserId};
+use vexrs_core::{
+    headers, Actor, AuthorizedState, OrganizationId, Role, TenantId, TenantScope, UserId,
+};
 use vexrs_errors::Code;
 use vexrs_policy::{
     explain, ApiKeyAccess, Auth, ExplainRequest, ExplainResult, MethodPolicy, MinRole, PolicyModel,
@@ -30,8 +34,13 @@ use vexrs_server::{
     VexrsGateLayer, VexrsGateService,
 };
 
+mod isolation;
 mod sweep;
 
+pub use isolation::{
+    IsolationCell, IsolationLeak, IsolationOptions, IsolationReport, LeakChannel, LeakKind,
+    SeededIds, StoreIsolationProbe, StoreProbeStatus, TenantSeeder,
+};
 pub use sweep::{
     classify, Culprit, Finding, Note, Probe, ReasonCheck, SweepCell, SweepOptions, SweepReport,
 };
@@ -68,13 +77,26 @@ fn code_from_grpc_i32(raw: i32) -> Code {
 pub struct TestResponse {
     pub status: http::StatusCode,
     pub headers: HeaderMap,
+    trailers: HeaderMap,
+    body: Vec<u8>,
 }
 
 impl TestResponse {
+    /// Corpo bruto capturado da resposta do pipeline.
+    pub fn body_bytes(&self) -> &[u8] {
+        &self.body
+    }
+
+    /// Trailers gRPC capturados da resposta.
+    pub fn trailers(&self) -> &HeaderMap {
+        &self.trailers
+    }
+
     pub fn code(&self) -> Code {
         match self
             .headers
             .get("grpc-status")
+            .or_else(|| self.trailers.get("grpc-status"))
             .and_then(|v| v.to_str().ok())
             .and_then(|s| s.parse::<i32>().ok())
         {
@@ -99,6 +121,7 @@ impl TestResponse {
 
     pub fn has_source_details(&self) -> bool {
         self.headers.contains_key(headers::SOURCE_DETAILS_BIN)
+            || self.trailers.contains_key(headers::SOURCE_DETAILS_BIN)
     }
 
     pub fn assert_code(&self, expected: Code) -> &Self {
@@ -491,7 +514,11 @@ where
         }
     }
 
-    /// Runs a cross-tenant isolation check between two tenant fixtures.
+    /// Executa apenas a closure fornecida com duas fixtures de tenant.
+    ///
+    /// Este método **não** semeia dados, **não** inspeciona respostas nem toca no store;
+    /// toda a garantia depende do que a closure testar. Prefira [`TestApp::prove_isolation`]
+    /// para prova automática de isolamento com canários e verificação de `NotFound`.
     pub async fn assert_isolated<'a, F, Fut>(
         &'a self,
         t1: TenantFixture,
@@ -536,6 +563,7 @@ where
             method: full_method.to_string(),
             identity: TestIdentity::Anonymous,
             headers: HeaderMap::new(),
+            body: None,
         }
     }
 
@@ -627,6 +655,18 @@ impl TenantFixture {
             context: Some(self.context()),
         }
     }
+
+    /// Constrói um [`TenantScope`] de teste correspondente a este tenant.
+    pub fn tenant_scope(&self) -> TenantScope {
+        AuthorizedState::Tenant {
+            organization: OrganizationId::from_proto(&self.org).expect("org de fixture válida"),
+            tenant: TenantId::from_proto(&self.tenant).expect("tenant de fixture válido"),
+            actor: Actor::User(UserId::from_proto("usr_fixture").unwrap()),
+            role: Role::Member,
+        }
+        .tenant_scope()
+        .unwrap()
+    }
 }
 
 impl TestApp<OkService> {
@@ -656,6 +696,7 @@ pub struct CallBuilder<'a, S> {
     method: String,
     identity: TestIdentity,
     headers: HeaderMap,
+    body: Option<Vec<u8>>,
 }
 
 impl<'a, S> CallBuilder<'a, S>
@@ -727,6 +768,26 @@ where
         self
     }
 
+    /// Define o corpo bruto da requisição.
+    pub fn body(mut self, bytes: impl Into<Vec<u8>>) -> Self {
+        self.body = Some(bytes.into());
+        self
+    }
+
+    /// Codifica um payload protobuf dentro de um frame gRPC de 5 bytes e ajusta `content-type`.
+    pub fn grpc_frame(mut self, payload: &[u8]) -> Self {
+        let mut frame = Vec::with_capacity(5 + payload.len());
+        frame.push(0);
+        frame.extend_from_slice(&(payload.len() as u32).to_be_bytes());
+        frame.extend_from_slice(payload);
+        self.body = Some(frame);
+        if !self.headers.contains_key("content-type") {
+            self.headers
+                .insert("content-type", HeaderValue::from_static("application/grpc"));
+        }
+        self
+    }
+
     pub async fn send(mut self) -> TestResponse {
         match self.identity {
             TestIdentity::Anonymous => {}
@@ -772,7 +833,21 @@ where
             }
         }
 
-        let mut req = Request::new(tonic::body::Body::empty());
+        let body_bytes = match self.body {
+            Some(bytes) => Bytes::from(bytes),
+            None => {
+                if !self.headers.contains_key("content-type") {
+                    self.headers
+                        .insert("content-type", HeaderValue::from_static("application/grpc"));
+                }
+                Bytes::from_static(&[0, 0, 0, 0, 0])
+            }
+        };
+        let body = tonic::body::Body::new(
+            Full::new(body_bytes).map_err(|never: Infallible| -> tonic::Status { match never {} }),
+        );
+
+        let mut req = Request::new(body);
         let path = if self.method.starts_with('/') {
             self.method
         } else {
@@ -786,9 +861,15 @@ where
             svc.call(req)
         };
         let resp = fut.await.unwrap();
+        let (parts, resp_body) = resp.into_parts();
+        let collected = resp_body.collect().await.unwrap();
+        let trailers = collected.trailers().cloned().unwrap_or_default();
+        let bytes = collected.to_bytes().to_vec();
         TestResponse {
-            status: resp.status(),
-            headers: resp.headers().clone(),
+            status: parts.status,
+            headers: parts.headers,
+            trailers,
+            body: bytes,
         }
     }
 }

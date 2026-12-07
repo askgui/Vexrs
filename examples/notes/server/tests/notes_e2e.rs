@@ -6,15 +6,17 @@ use bytes::{BufMut, Bytes, BytesMut};
 use http::{Method, Request, Version};
 use http_body_util::BodyExt;
 use notes_server::proto::{
-    notes_service_server::NotesServiceServer, CreateNoteRequest, DeleteNoteRequest,
-    ListNotesRequest, ListNotesResponse, NoteInput,
+    notes_service_server::NotesServiceServer, CreateNoteRequest, CreateNoteResponse,
+    DeleteNoteRequest, ListNotesRequest, ListNotesResponse, NoteInput,
 };
 use notes_server::{NotesStore, DESCRIPTOR_BYTES};
+use prost::Message as _;
 use tonic::server::NamedService;
 use tower::Service;
-use vexrs_core::headers;
+use vexrs_core::{headers, Role};
 use vexrs_errors::Code;
-use vexrs_testing::TestApp;
+use vexrs_server::BoxFuture;
+use vexrs_testing::{IsolationOptions, SeededIds, TenantFixture, TenantSeeder, TestApp};
 
 fn grpc_frame<M: prost::Message>(msg: &M) -> tonic::body::Body {
     let payload = msg.encode_to_vec();
@@ -58,6 +60,64 @@ async fn sweep_policy_passes_against_real_tonic_notes_service() {
     let svc = notes_server::build_notes_service(NotesStore::default());
     let app = TestApp::with_model_and_service(model, svc).unwrap();
     app.sweep_policy().await;
+}
+
+struct NotesIsolationSeeder;
+
+impl<S> TenantSeeder<S> for NotesIsolationSeeder
+where
+    S: Service<
+            Request<tonic::body::Body>,
+            Response = http::Response<tonic::body::Body>,
+            Error = std::convert::Infallible,
+        > + Clone
+        + Send
+        + 'static,
+    S::Future: Send + 'static,
+{
+    fn seed<'a>(
+        &'a self,
+        app: &'a TestApp<S>,
+        tenant: &'a TenantFixture,
+        canary: &'a str,
+    ) -> BoxFuture<'a, SeededIds> {
+        Box::pin(async move {
+            let payload = CreateNoteRequest {
+                data: Some(NoteInput {
+                    title: format!("Nota {}", canary),
+                    body: format!("corpo secreto {}", canary),
+                }),
+            }
+            .encode_to_vec();
+            let resp = app
+                .call("app.api.notes.v1.NotesService/CreateNote")
+                .with_identity(tenant.user(Role::Member))
+                .idempotency_key(&format!("seed_{}", canary))
+                .grpc_frame(&payload)
+                .send()
+                .await;
+            resp.assert_code(Code::Ok);
+            let created: CreateNoteResponse = decode_grpc_frame(resp.body_bytes());
+            let mut ids = SeededIds::new();
+            ids.push(
+                "app.api.notes.v1.NotesService/DeleteNote",
+                created.note.expect("nota criada").id,
+            );
+            ids
+        })
+    }
+}
+
+#[tokio::test]
+async fn prove_isolation_passes_against_real_tonic_notes_service() {
+    let model = vexrs_build::policy_model_from_descriptor_bytes(DESCRIPTOR_BYTES).unwrap();
+    let svc = notes_server::build_notes_service(NotesStore::default());
+    let app = TestApp::with_model_and_service(model, svc).unwrap();
+    let report = app
+        .prove_isolation(&NotesIsolationSeeder, &IsolationOptions::default())
+        .await;
+    report.assert_clean();
+    assert!(!report.cells.is_empty());
 }
 
 fn post_grpc<M: prost::Message>(
