@@ -1,6 +1,6 @@
 {
   "name": "@vexrs/react",
-  "version": "0.0.1",
+  "version": "0.1.0",
   "description": "React hooks for Vexrs, Verified EXposure Rules for Services: VexrsProvider, useQuery, and useMutation.",
   "license": "MIT OR Apache-2.0",
   "repository": {

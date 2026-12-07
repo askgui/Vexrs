@@ -18,7 +18,7 @@ members = [
 ]
 
 [workspace.package]
-version = "0.0.1"
+version = "0.1.0"
 edition = "2021"
 rust-version = "1.88"
 license = "MIT OR Apache-2.0"
@@ -26,21 +26,21 @@ repository = "https://github.com/askgui/Vexrs"
 homepage = "https://github.com/askgui/Vexrs"
 keywords = ["grpc", "authorization", "protobuf", "multi-tenant", "security"]
 categories = ["network-programming", "authentication", "web-programming"]
-publish = true # 0.0.x pre-release; API unstable until v1.0
+publish = true # 0.1.0 pre-release; API unstable until v1.0
 
 [workspace.dependencies]
-vexrs               = { version = "0.0.1", path = "crates/vexrs" }
-vexrs-core          = { version = "0.0.1", path = "crates/vexrs-core" }
-vexrs-policy        = { version = "0.0.1", path = "crates/vexrs-policy" }
-vexrs-errors        = { version = "0.0.1", path = "crates/vexrs-errors" }
-vexrs-errors-derive = { version = "0.0.1", path = "crates/vexrs-errors-derive" }
-vexrs-server        = { version = "0.0.1", path = "crates/vexrs-server" }
-vexrs-testing       = { version = "0.0.1", path = "crates/vexrs-testing" }
-vexrs-build         = { version = "0.0.1", path = "crates/vexrs-build" }
-vexrs-outbox        = { version = "0.0.1", path = "crates/vexrs-outbox" }
-vexrs-store         = { version = "0.0.1", path = "crates/vexrs-store" }
-vexrs-store-postgres = { version = "0.0.1", path = "crates/vexrs-store-postgres" }
-vexrs-cedar         = { version = "0.0.1", path = "crates/vexrs-cedar" }
+vexrs               = { version = "0.1.0", path = "crates/vexrs" }
+vexrs-core          = { version = "0.1.0", path = "crates/vexrs-core" }
+vexrs-policy        = { version = "0.1.0", path = "crates/vexrs-policy" }
+vexrs-errors        = { version = "0.1.0", path = "crates/vexrs-errors" }
+vexrs-errors-derive = { version = "0.1.0", path = "crates/vexrs-errors-derive" }
+vexrs-server        = { version = "0.1.0", path = "crates/vexrs-server" }
+vexrs-testing       = { version = "0.1.0", path = "crates/vexrs-testing" }
+vexrs-build         = { version = "0.1.0", path = "crates/vexrs-build" }
+vexrs-outbox        = { version = "0.1.0", path = "crates/vexrs-outbox" }
+vexrs-store         = { version = "0.1.0", path = "crates/vexrs-store" }
+vexrs-store-postgres = { version = "0.1.0", path = "crates/vexrs-store-postgres" }
+vexrs-cedar         = { version = "0.1.0", path = "crates/vexrs-cedar" }
 
 [workspace.lints.rust]
 unsafe_code = "forbid"
