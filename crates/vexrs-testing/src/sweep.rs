@@ -829,4 +829,36 @@ mod tests {
         });
         assert!(admin_delete_allowed, "{}", report);
     }
+
+    #[tokio::test]
+    async fn sweep_is_strictly_clean_on_internal_service() {
+        use vexrs_policy::{MethodInfo, MethodPolicy, PolicyModel, ServiceInfo, ServicePolicy};
+        let model = PolicyModel {
+            services: vec![ServiceInfo {
+                package: "app.internal.sync.v1".to_string(),
+                name: "SyncService".to_string(),
+                policy: Some(ServicePolicy {
+                    surface: Surface::Internal,
+                    default_scope: Scope::Tenant,
+                    ..ServicePolicy::default()
+                }),
+                methods: vec![MethodInfo {
+                    name: "Push".to_string(),
+                    policy: Some(MethodPolicy {
+                        auth: Auth::Required,
+                        min_role: MinRole::Member,
+                        api_key: ApiKeyAccess::Denied,
+                        ..MethodPolicy::default()
+                    }),
+                    ..MethodInfo::default()
+                }],
+            }],
+            ..PolicyModel::default()
+        };
+        let app = TestApp::with_model(model).unwrap();
+        let report = app.sweep(&SweepOptions::default()).await;
+        // Antes do alinhamento do `explain` com o gate, outsider e API key davam ReasonMismatch.
+        report.assert_clean();
+        assert!(report.warnings().is_empty(), "{}", report);
+    }
 }

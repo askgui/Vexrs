@@ -11,7 +11,7 @@ Siga os requisitos de [testes e modelo de segurança](../../docs/architecture/se
 
 1. **Varredura que coleta (`TestApp::sweep`), preferida para serviços novos:**
    - `app.sweep(&SweepOptions::default()).await.assert_clean()` roda todas as sondas, compara cada uma com o `explain` (código e `reason_code`), inclui o caminho positivo e falha no fim com a tabela completa.
-   - Em serviços `INTERNAL`, use `ReasonCheck::Lenient` (divergência conhecida de ordem, ver `docs/spec/diagnostico-causal.md`).
+   - Mantenha `ReasonCheck::Strict` (padrão). Um `ReasonMismatch` indica que o gate e o `explain` discordam sobre o motivo: corrija a ordem em um dos dois, não rebaixe o modo.
    - Verifique `report.reason_codes_missing()` para achar caminhos de negação sem prova.
 2. **Varredura automática de política (`TestApp::sweep_policy`):**
    - Garanta que todos os métodos registrados passam pela varredura (sem credencial -> `Unauthenticated`, papel inferior -> `PermissionDenied`, outsider fora da organização/tenant -> `PermissionDenied`, `x-api-key` quando `DENIED` -> `PermissionDenied`).

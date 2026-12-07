@@ -26,6 +26,6 @@ The default server stores in `vexrs-server` are **in-memory and process-local**:
 - `TestApp::sweep_policy` stops at the first mismatch, compares gRPC codes only (not `reason_code`), does not exercise the positive path, and skips the lower-role check for `Member` and `PlatformAdmin` methods (`Role::below` returns `None`).
 - `TestApp::assert_isolated` only runs the supplied closure; it does not seed data or search responses for another tenant's data.
 - A failing test reports the observed code, not the layer that produced it.
-- `TestApp::sweep` (phase 1) addresses the sweep limits above; `vexrs explain` still checks the `INTERNAL` surface before API key and membership, unlike the gate, so strict reason checks flag those probes on `INTERNAL` services.
+- `TestApp::sweep` (phase 1) addresses the sweep limits above. `vexrs explain` now evaluates checks in the same order as the gate, so strict `reason_code` checks hold on every surface.
 
 Planned evolution: [`docs/spec/diagnostico-causal.md`](spec/diagnostico-causal.md) ([ADR 032](adr/032-diagnostico-causal-em-testes.md)).

@@ -280,7 +280,14 @@ Métodos com escopo `RESOURCE`/`NONE` recebem só a sonda anônima e aparecem em
 
 `ReasonCheck::Strict` (padrão) reprova motivo divergente; `Lenient` o rebaixa a aviso; `Off` reproduz o comportamento de `sweep_policy`. `SweepReport::reason_codes_missing()` lista os `ReasonCode` nunca exercitados (seção 8.5).
 
-**Divergência conhecida.** O gate checa API key e pertencimento **antes** da superfície `INTERNAL`; o `explain` checa a superfície primeiro. Em serviços `INTERNAL`, as sondas outsider e API key negadas reportam `ReasonMismatch` (`SURFACE_MISMATCH` previsto, `NOT_A_MEMBER` ou `API_KEY_DENIED` observado). O código público é o mesmo. Até o `explain` seguir a ordem do gate, use `ReasonCheck::Lenient` nesses projetos.
+**Ordem de avaliação.** O `explain` segue a mesma ordem do gate, para que `ReasonCheck::Strict` funcione em qualquer superfície:
+
+```text
+auth (anônimo, conflito) → API key → pertencimento → superfície INTERNAL / escopo
+  → min_role declarado → superfície ADMIN → papel mínimo
+```
+
+A primeira versão do `explain` checava a superfície `INTERNAL` antes de API key e pertencimento, o que gerava `ReasonMismatch` em serviços `INTERNAL`. A varredura que coleta expôs a divergência e o `explain` foi alinhado. Qualquer mudança de ordem no gate deve ser refletida no `explain`; o teste `sweep_is_strictly_clean_on_internal_service` protege esse acordo.
 
 ### 8.2 `vexrs diff`
 `vexrs diff <ref-base> <ref-alvo>` compara as matrizes de permissão de dois commits e lista mudanças (ex.: método passou a aceitar API key, `min_role` caiu). Saída em texto e JSON para comentário em PR.

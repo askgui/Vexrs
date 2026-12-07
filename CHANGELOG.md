@@ -22,6 +22,7 @@ Todas as mudanças relevantes deste repositório pré-`v1.0` são documentadas a
   - Subcomandos CLI `vexrs gen --cedar-schema [--check]`, `vexrs check --engine cedar [--deny-warnings] [--review-days N]`, `vexrs explain --engine cedar [--resource-type ...]`, esqueleto `.cedar` em `vexrs new service`, helpers de motor em `vexrs-testing` e suíte de conformidade `C-011`–`C-020`.
 
 ### Corrigido
+- **`explain` fora de ordem em relação ao gate:** `vexrs explain` / `TestApp::explain` passam a avaliar API key e pertencimento antes da superfície `INTERNAL`, e aplicam a regra da superfície `ADMIN` (`PLATFORM_ADMIN`) como o gate. Antes, serviços `INTERNAL` recebiam `SURFACE_MISMATCH` previsto onde o gate registrava `API_KEY_DENIED` ou `NOT_A_MEMBER` (encontrado pela varredura que coleta, ADR-032).
 - **Falha aberta em `vexrs-build`:** `policy_model_from_descriptor_bytes` passa a rejeitar `input_type` não resolvido (`UnresolvedRequestType`) em vez de cair em lista vazia; rejeita também serviços sem `package` e arquivos `proto2` (ADR-026).
 - **Vazamento de chave via `Debug`:** `JobKeyRing` substitui `Vec<u8>` por `SecretBytes` redigido e com zeragem no `Drop`, removendo `Clone` implícito.
 - **CORS aberto no exemplo:** `grpc_web_cors_layer()` passa a ler `VEXRS_ALLOWED_ORIGINS` negando origens por padrão (o binário de exemplo configura `http://localhost:5173` explicitamente).
