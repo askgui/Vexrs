@@ -42,8 +42,10 @@ pub use isolation::{
     SeededIds, StoreIsolationProbe, StoreProbeStatus, TenantSeeder,
 };
 pub use sweep::{
-    classify, first_divergent_stage, Culprit, Finding, Note, Probe, ReasonCheck, SweepCell,
-    SweepOptions, SweepReport,
+    classify, first_divergent_stage, ContextValue, Counterfactual, CounterfactualBudget,
+    CounterfactualStatus, CredentialValue, Culprit, Dimension, DimensionValue, Finding,
+    IdempotencyValue, MembershipValue, Note, Probe, ReasonCheck, SweepCell, SweepOptions,
+    SweepReport,
 };
 pub use vexrs_server::{Stage, StageOutcome};
 

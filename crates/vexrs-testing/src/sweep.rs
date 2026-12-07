@@ -7,7 +7,7 @@
 //!
 //! Existe apenas no harness de testes (ADR 023): nada aqui é exposto pelo servidor.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::convert::Infallible;
 use std::fmt;
 
@@ -66,6 +66,9 @@ pub struct SweepOptions {
     pub positive_path: bool,
     /// Inclui a sonda com duas credenciais na mesma requisição.
     pub credential_conflict: bool,
+    /// Orçamento opcional para análise contrafactual e `ddmin` em células com `Finding`.
+    /// Desligado por padrão (`None`).
+    pub counterfactuals: Option<CounterfactualBudget>,
 }
 
 impl Default for SweepOptions {
@@ -77,8 +80,123 @@ impl Default for SweepOptions {
             reasons: ReasonCheck::Strict,
             positive_path: true,
             credential_conflict: true,
+            counterfactuals: None,
         }
     }
+}
+
+/// Dimensão de segurança/controle variada nos contrafactuais (ADR 032, fase 5).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum Dimension {
+    Credential,
+    Role,
+    Membership,
+    Context,
+    Idempotency,
+}
+
+impl Dimension {
+    pub fn is_security(self) -> bool {
+        matches!(
+            self,
+            Dimension::Credential | Dimension::Role | Dimension::Membership | Dimension::Context
+        )
+    }
+}
+
+impl fmt::Display for Dimension {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Dimension::Credential => f.write_str("credencial"),
+            Dimension::Role => f.write_str("papel"),
+            Dimension::Membership => f.write_str("pertencimento"),
+            Dimension::Context => f.write_str("contexto"),
+            Dimension::Idempotency => f.write_str("idempotência"),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum CredentialValue {
+    Anonymous,
+    Bearer,
+    ApiKey,
+    Conflict,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum MembershipValue {
+    Member,
+    Outsider,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum ContextValue {
+    OwnTenant,
+    OtherTenant,
+    OtherOrganization,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum IdempotencyValue {
+    None,
+    FreshKey,
+    RepeatedKey,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum DimensionValue {
+    Credential(CredentialValue),
+    Role(Role),
+    Membership(MembershipValue),
+    Context(ContextValue),
+    Idempotency(IdempotencyValue),
+}
+
+impl fmt::Display for DimensionValue {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            DimensionValue::Credential(v) => write!(f, "{:?}", v),
+            DimensionValue::Role(r) => write!(f, "{:?}", r),
+            DimensionValue::Membership(m) => write!(f, "{:?}", m),
+            DimensionValue::Context(c) => write!(f, "{:?}", c),
+            DimensionValue::Idempotency(i) => write!(f, "{:?}", i),
+        }
+    }
+}
+
+/// Resultado de variar uma dimensão isolada a partir da sonda original.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Counterfactual {
+    pub dimension: Dimension,
+    pub value: DimensionValue,
+    pub got: Code,
+    pub flipped: bool,
+}
+
+/// Orçamento de chamadas para contrafactuais e `ddmin`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct CounterfactualBudget {
+    pub max_calls_per_cell: usize,
+    pub max_total_calls: usize,
+}
+
+impl Default for CounterfactualBudget {
+    fn default() -> Self {
+        Self {
+            max_calls_per_cell: 16,
+            max_total_calls: 2000,
+        }
+    }
+}
+
+/// Estado da análise contrafactual de uma célula.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum CounterfactualStatus {
+    #[default]
+    NotRun,
+    Complete,
+    Inconclusive,
 }
 
 /// Uma sonda: a identidade usada em uma chamada da varredura.
@@ -172,6 +290,8 @@ pub enum Note {
     },
     /// Gate permitiu; a resposta veio do domínio com código diferente de `Ok`.
     DomainResponse { code: Code },
+    /// Nenhuma dimensão de segurança alterou o resultado da chamada (D-008).
+    SecurityNotApplied,
 }
 
 impl fmt::Display for Note {
@@ -188,6 +308,9 @@ impl fmt::Display for Note {
             Note::DomainResponse { code } => {
                 write!(f, "gate permitiu; domínio respondeu {:?}", code)
             }
+            Note::SecurityNotApplied => f.write_str(
+                "nenhuma dimensão de segurança altera o resultado; verificar registro no builder",
+            ),
         }
     }
 }
@@ -266,6 +389,9 @@ pub struct SweepCell {
     pub notes: Vec<Note>,
     pub culprit: Culprit,
     pub stages: Vec<StageRecord>,
+    pub counterfactuals: Vec<Counterfactual>,
+    pub minimal_cause: Vec<(Dimension, DimensionValue)>,
+    pub counterfactual_status: CounterfactualStatus,
 }
 
 /// Relatório completo da varredura.
@@ -398,6 +524,28 @@ impl fmt::Display for SweepReport {
             }
             for note in &cell.notes {
                 writeln!(f, "  · {}", note)?;
+            }
+            if !cell.counterfactuals.is_empty() {
+                writeln!(f, "  contrafactuais:")?;
+                for cf in &cell.counterfactuals {
+                    let flip = if cf.flipped { " (INVERTE)" } else { "" };
+                    writeln!(
+                        f,
+                        "    {} -> {} = {:?}{}",
+                        cf.dimension, cf.value, cf.got, flip
+                    )?;
+                }
+            }
+            if !cell.minimal_cause.is_empty() {
+                let parts: Vec<String> = cell
+                    .minimal_cause
+                    .iter()
+                    .map(|(d, v)| format!("{}={}", d, v))
+                    .collect();
+                writeln!(f, "  causa mínima (ddmin): {}", parts.join(" + "))?;
+            }
+            if cell.counterfactual_status == CounterfactualStatus::Inconclusive {
+                writeln!(f, "  contrafactuais: inconclusivo (orçamento esgotado)")?;
             }
             if !failing.is_empty() {
                 writeln!(f, "  etapas do explain:")?;
@@ -833,6 +981,487 @@ pub fn first_divergent_stage(expected: &ExplainResult, stages: &[StageRecord]) -
     None
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+struct ProbeState {
+    credential: CredentialValue,
+    role: Role,
+    membership: MembershipValue,
+    context: ContextValue,
+    idempotency: IdempotencyValue,
+}
+
+impl ProbeState {
+    fn from_probe(probe: Probe) -> Self {
+        match probe {
+            Probe::Anonymous => Self {
+                credential: CredentialValue::Anonymous,
+                role: Role::Member,
+                membership: MembershipValue::Member,
+                context: ContextValue::OwnTenant,
+                idempotency: IdempotencyValue::None,
+            },
+            Probe::CredentialConflict => Self {
+                credential: CredentialValue::Conflict,
+                role: Role::Member,
+                membership: MembershipValue::Member,
+                context: ContextValue::OwnTenant,
+                idempotency: IdempotencyValue::None,
+            },
+            Probe::Role(role) => Self {
+                credential: CredentialValue::Bearer,
+                role,
+                membership: MembershipValue::Member,
+                context: ContextValue::OwnTenant,
+                idempotency: IdempotencyValue::None,
+            },
+            Probe::Outsider => Self {
+                credential: CredentialValue::Bearer,
+                role: Role::Member,
+                membership: MembershipValue::Outsider,
+                context: ContextValue::OwnTenant,
+                idempotency: IdempotencyValue::None,
+            },
+            Probe::ApiKey => Self {
+                credential: CredentialValue::ApiKey,
+                role: Role::Member,
+                membership: MembershipValue::Member,
+                context: ContextValue::OwnTenant,
+                idempotency: IdempotencyValue::None,
+            },
+        }
+    }
+
+    fn get(self, dim: Dimension) -> DimensionValue {
+        match dim {
+            Dimension::Credential => DimensionValue::Credential(self.credential),
+            Dimension::Role => DimensionValue::Role(self.role),
+            Dimension::Membership => DimensionValue::Membership(self.membership),
+            Dimension::Context => DimensionValue::Context(self.context),
+            Dimension::Idempotency => DimensionValue::Idempotency(self.idempotency),
+        }
+    }
+
+    fn with_value(mut self, val: DimensionValue) -> Self {
+        match val {
+            DimensionValue::Credential(c) => self.credential = c,
+            DimensionValue::Role(r) => self.role = r,
+            DimensionValue::Membership(m) => self.membership = m,
+            DimensionValue::Context(ctx) => self.context = ctx,
+            DimensionValue::Idempotency(i) => self.idempotency = i,
+        }
+        self
+    }
+
+    fn apply_diffs(mut self, diffs: &[(Dimension, DimensionValue)]) -> Self {
+        for &(_, val) in diffs {
+            self = self.with_value(val);
+        }
+        self
+    }
+
+    fn diffs_to(self, target: Self) -> Vec<(Dimension, DimensionValue)> {
+        let mut out = Vec::new();
+        for dim in [
+            Dimension::Credential,
+            Dimension::Role,
+            Dimension::Membership,
+            Dimension::Context,
+            Dimension::Idempotency,
+        ] {
+            let tv = target.get(dim);
+            if self.get(dim) != tv {
+                out.push((dim, tv));
+            }
+        }
+        out
+    }
+}
+
+fn discrete_values(dim: Dimension) -> &'static [DimensionValue] {
+    match dim {
+        Dimension::Credential => &[
+            DimensionValue::Credential(CredentialValue::Anonymous),
+            DimensionValue::Credential(CredentialValue::Bearer),
+            DimensionValue::Credential(CredentialValue::ApiKey),
+            DimensionValue::Credential(CredentialValue::Conflict),
+        ],
+        Dimension::Role => &[
+            DimensionValue::Role(Role::Member),
+            DimensionValue::Role(Role::Admin),
+            DimensionValue::Role(Role::PlatformAdmin),
+        ],
+        Dimension::Membership => &[
+            DimensionValue::Membership(MembershipValue::Member),
+            DimensionValue::Membership(MembershipValue::Outsider),
+        ],
+        Dimension::Context => &[
+            DimensionValue::Context(ContextValue::OwnTenant),
+            DimensionValue::Context(ContextValue::OtherTenant),
+            DimensionValue::Context(ContextValue::OtherOrganization),
+        ],
+        Dimension::Idempotency => &[
+            DimensionValue::Idempotency(IdempotencyValue::None),
+            DimensionValue::Idempotency(IdempotencyValue::FreshKey),
+            DimensionValue::Idempotency(IdempotencyValue::RepeatedKey),
+        ],
+    }
+}
+
+fn context_for_state(ctx: ContextValue, scope: Scope, opts: &SweepOptions) -> Option<String> {
+    match ctx {
+        ContextValue::OwnTenant => context_for(scope, opts),
+        ContextValue::OtherTenant => Some(format!("{}/ten_other", opts.organization)),
+        ContextValue::OtherOrganization => match scope {
+            Scope::Organization => Some("org_forbidden/".to_string()),
+            _ => Some(format!("org_forbidden/{}", opts.tenant)),
+        },
+    }
+}
+
+fn identity_for_state(
+    state: ProbeState,
+    scope: Scope,
+    opts: &SweepOptions,
+) -> (TestIdentity, Option<String>) {
+    let context = context_for_state(state.context, scope, opts);
+    let identity = match state.credential {
+        CredentialValue::Anonymous => TestIdentity::Anonymous,
+        CredentialValue::Bearer => {
+            let token = if state.membership == MembershipValue::Outsider {
+                "outsider".to_string()
+            } else {
+                role_token(state.role).to_string()
+            };
+            TestIdentity::Bearer { token, context }
+        }
+        CredentialValue::ApiKey => {
+            let key = if state.membership == MembershipValue::Outsider {
+                "outsider".to_string()
+            } else {
+                opts.api_key.clone()
+            };
+            TestIdentity::ApiKey { key, context }
+        }
+        CredentialValue::Conflict => {
+            let token = if state.membership == MembershipValue::Outsider {
+                "outsider".to_string()
+            } else {
+                role_token(state.role).to_string()
+            };
+            TestIdentity::Conflict {
+                token,
+                api_key: opts.api_key.clone(),
+                context,
+            }
+        }
+    };
+    let idem_key = match state.idempotency {
+        IdempotencyValue::None => None,
+        IdempotencyValue::FreshKey => Some("cf_fresh_key_0001".to_string()),
+        IdempotencyValue::RepeatedKey => Some("cf_repeat_key_0001".to_string()),
+    };
+    (identity, idem_key)
+}
+
+struct ProbeRunner<'a, F> {
+    budget: CounterfactualBudget,
+    cell_calls: usize,
+    total_calls: &'a mut usize,
+    cache: HashMap<ProbeState, Code>,
+    call_fn: F,
+}
+
+impl<'a, F, Fut> ProbeRunner<'a, F>
+where
+    F: FnMut(ProbeState) -> Fut,
+    Fut: std::future::Future<Output = Code>,
+{
+    async fn eval(&mut self, state: ProbeState) -> Option<Code> {
+        if let Some(&cached) = self.cache.get(&state) {
+            return Some(cached);
+        }
+        if self.cell_calls >= self.budget.max_calls_per_cell
+            || *self.total_calls >= self.budget.max_total_calls
+        {
+            return None;
+        }
+        self.cell_calls += 1;
+        *self.total_calls += 1;
+        let got = (self.call_fn)(state).await;
+        self.cache.insert(state, got);
+        Some(got)
+    }
+}
+
+fn effect_flipped(original: Code, got: Code) -> bool {
+    (original == Code::Ok) != (got == Code::Ok)
+}
+
+/// Implementação de `ddmin` (Zeller & Hildebrandt, 2002) com orçamento limitado.
+///
+/// Devolve `Ok(conjunto_1_minimo)` ou `Err(())` quando o orçamento estoura.
+async fn ddmin_states<F, Fut>(
+    base: ProbeState,
+    original_got: Code,
+    mut diffs: Vec<(Dimension, DimensionValue)>,
+    runner: &mut ProbeRunner<'_, F>,
+) -> Result<Vec<(Dimension, DimensionValue)>, ()>
+where
+    F: FnMut(ProbeState) -> Fut,
+    Fut: std::future::Future<Output = Code>,
+{
+    if diffs.len() <= 1 {
+        return Ok(diffs);
+    }
+
+    let mut n = 2usize;
+    while diffs.len() >= 2 {
+        let len = diffs.len();
+        let n_chunks = n.min(len);
+        let chunk_size = len.div_ceil(n_chunks);
+        let mut ranges = Vec::new();
+        let mut start = 0;
+        while start < len {
+            let end = (start + chunk_size).min(len);
+            ranges.push(start..end);
+            start = end;
+        }
+
+        let mut reduced = false;
+        for range in &ranges {
+            let candidate = diffs[range.clone()].to_vec();
+            let state = base.apply_diffs(&candidate);
+            let Some(got) = runner.eval(state).await else {
+                return Err(());
+            };
+            if effect_flipped(original_got, got) {
+                diffs = candidate;
+                n = 2;
+                reduced = true;
+                break;
+            }
+        }
+        if reduced {
+            continue;
+        }
+
+        if ranges.len() > 2 {
+            for range in &ranges {
+                let mut complement = Vec::with_capacity(len - range.len());
+                complement.extend_from_slice(&diffs[..range.start]);
+                complement.extend_from_slice(&diffs[range.end..]);
+                let state = base.apply_diffs(&complement);
+                let Some(got) = runner.eval(state).await else {
+                    return Err(());
+                };
+                if effect_flipped(original_got, got) {
+                    diffs = complement;
+                    n = (n - 1).max(2);
+                    reduced = true;
+                    break;
+                }
+            }
+        }
+
+        if !reduced {
+            if n >= diffs.len() {
+                break;
+            }
+            n = (n * 2).min(diffs.len());
+        }
+    }
+
+    Ok(diffs)
+}
+
+async fn analyze_counterfactuals<F, Fut>(
+    base: ProbeState,
+    original_got: Code,
+    budget: CounterfactualBudget,
+    total_calls: &mut usize,
+    call_fn: F,
+) -> (
+    Vec<Counterfactual>,
+    Vec<(Dimension, DimensionValue)>,
+    CounterfactualStatus,
+    bool,
+)
+where
+    F: FnMut(ProbeState) -> Fut,
+    Fut: std::future::Future<Output = Code>,
+{
+    let mut cache = HashMap::new();
+    cache.insert(base, original_got);
+    let mut runner = ProbeRunner {
+        budget,
+        cell_calls: 0,
+        total_calls,
+        cache,
+        call_fn,
+    };
+
+    let mut counterfactuals = Vec::new();
+    let mut exhausted = false;
+
+    for dim in [
+        Dimension::Credential,
+        Dimension::Role,
+        Dimension::Membership,
+        Dimension::Context,
+        Dimension::Idempotency,
+    ] {
+        let orig_val = base.get(dim);
+        for &val in discrete_values(dim) {
+            if val == orig_val {
+                continue;
+            }
+            let candidate = base.with_value(val);
+            let Some(got) = runner.eval(candidate).await else {
+                exhausted = true;
+                break;
+            };
+            counterfactuals.push(Counterfactual {
+                dimension: dim,
+                value: val,
+                got,
+                flipped: effect_flipped(original_got, got),
+            });
+        }
+        if exhausted {
+            break;
+        }
+    }
+
+    if exhausted {
+        return (
+            counterfactuals,
+            Vec::new(),
+            CounterfactualStatus::Inconclusive,
+            false,
+        );
+    }
+
+    let any_security_single_flipped = counterfactuals
+        .iter()
+        .any(|c| c.dimension.is_security() && c.flipped);
+
+    if any_security_single_flipped {
+        return (
+            counterfactuals,
+            Vec::new(),
+            CounterfactualStatus::Complete,
+            false,
+        );
+    }
+
+    // Nenhuma dimensão isolada inverteu: procura combinação âncora que inverta e aplica `ddmin`.
+    let anchors: Vec<ProbeState> = if original_got == Code::Ok {
+        vec![
+            ProbeState {
+                credential: CredentialValue::Anonymous,
+                role: Role::Member,
+                membership: MembershipValue::Outsider,
+                context: ContextValue::OtherOrganization,
+                idempotency: IdempotencyValue::None,
+            },
+            ProbeState {
+                credential: CredentialValue::ApiKey,
+                role: Role::Member,
+                membership: MembershipValue::Member,
+                context: ContextValue::OwnTenant,
+                idempotency: IdempotencyValue::None,
+            },
+            ProbeState {
+                credential: CredentialValue::ApiKey,
+                role: Role::Member,
+                membership: MembershipValue::Member,
+                context: ContextValue::OtherTenant,
+                idempotency: IdempotencyValue::None,
+            },
+            ProbeState {
+                credential: CredentialValue::ApiKey,
+                role: Role::Member,
+                membership: MembershipValue::Member,
+                context: ContextValue::OtherOrganization,
+                idempotency: IdempotencyValue::None,
+            },
+        ]
+    } else {
+        vec![
+            ProbeState {
+                credential: CredentialValue::Bearer,
+                role: Role::Admin,
+                membership: MembershipValue::Member,
+                context: ContextValue::OwnTenant,
+                idempotency: IdempotencyValue::None,
+            },
+            ProbeState {
+                credential: CredentialValue::Bearer,
+                role: Role::PlatformAdmin,
+                membership: MembershipValue::Member,
+                context: ContextValue::OwnTenant,
+                idempotency: IdempotencyValue::None,
+            },
+            ProbeState {
+                credential: CredentialValue::Bearer,
+                role: Role::Member,
+                membership: MembershipValue::Member,
+                context: ContextValue::OtherTenant,
+                idempotency: IdempotencyValue::None,
+            },
+        ]
+    };
+
+    let mut flipping_diffs: Option<Vec<(Dimension, DimensionValue)>> = None;
+    for anchor in anchors {
+        let diffs = base.diffs_to(anchor);
+        if diffs.len() < 2 {
+            continue;
+        }
+        let Some(got) = runner.eval(anchor).await else {
+            return (
+                counterfactuals,
+                Vec::new(),
+                CounterfactualStatus::Inconclusive,
+                false,
+            );
+        };
+        if effect_flipped(original_got, got) {
+            flipping_diffs = Some(diffs);
+            break;
+        }
+    }
+
+    if let Some(diffs) = flipping_diffs {
+        let min_res = ddmin_states(base, original_got, diffs, &mut runner).await;
+        return match min_res {
+            Ok(minimal) => {
+                let any_sec = minimal.iter().any(|(d, _)| d.is_security());
+                (
+                    counterfactuals,
+                    minimal,
+                    CounterfactualStatus::Complete,
+                    !any_sec,
+                )
+            }
+            Err(()) => (
+                counterfactuals,
+                Vec::new(),
+                CounterfactualStatus::Inconclusive,
+                false,
+            ),
+        };
+    }
+
+    // Nem dimensões isoladas nem combinações de segurança alteraram o resultado -> SecurityNotApplied.
+    (
+        counterfactuals,
+        Vec::new(),
+        CounterfactualStatus::Complete,
+        true,
+    )
+}
+
 impl<S> TestApp<S>
 where
     S: Service<
@@ -850,6 +1479,8 @@ where
         let has_engine = self.vexrs.engine().is_some();
         let mut cells = Vec::new();
         let mut skipped = Vec::new();
+        let mut cf_total_calls = 0usize;
+        let mut fresh_seq = 0usize;
 
         for m in self.methods() {
             let (probes, skip_reason) = probes_for(&m, opts);
@@ -881,7 +1512,7 @@ where
                 let stages = self.stages.lock().unwrap()[before_stages..].to_vec();
                 let got = resp.code();
 
-                let (findings, notes) = evaluate(
+                let (findings, mut notes) = evaluate(
                     &expected,
                     got,
                     &events,
@@ -889,6 +1520,49 @@ where
                     has_engine,
                 );
                 let culprit = classify(&expected, got, &events, &findings, &notes);
+
+                let mut counterfactuals = Vec::new();
+                let mut minimal_cause = Vec::new();
+                let mut counterfactual_status = CounterfactualStatus::NotRun;
+
+                if let Some(budget) = opts.counterfactuals {
+                    if !findings.is_empty() {
+                        let base = ProbeState::from_probe(probe);
+                        let method_name = &m.full_name;
+                        let scope = m.scope;
+                        let (cfs, min_cause, status, sec_not_applied) = analyze_counterfactuals(
+                            base,
+                            got,
+                            budget,
+                            &mut cf_total_calls,
+                            |state| {
+                                fresh_seq += 1;
+                                let seq_id = fresh_seq;
+                                async move {
+                                    let (id, idem) = identity_for_state(state, scope, opts);
+                                    let mut builder = self.call(method_name).with_identity(id);
+                                    if let Some(k) = idem {
+                                        let key = if state.idempotency == IdempotencyValue::FreshKey
+                                        {
+                                            format!("{}_{}", k, seq_id)
+                                        } else {
+                                            k
+                                        };
+                                        builder = builder.idempotency_key(&key);
+                                    }
+                                    builder.send().await.code()
+                                }
+                            },
+                        )
+                        .await;
+                        counterfactuals = cfs;
+                        minimal_cause = min_cause;
+                        counterfactual_status = status;
+                        if sec_not_applied {
+                            notes.push(Note::SecurityNotApplied);
+                        }
+                    }
+                }
 
                 cells.push(SweepCell {
                     method: m.full_name.clone(),
@@ -900,6 +1574,9 @@ where
                     notes,
                     culprit,
                     stages,
+                    counterfactuals,
+                    minimal_cause,
+                    counterfactual_status,
                 });
             }
         }
@@ -1090,6 +1767,9 @@ mod tests {
             notes: Vec::new(),
             culprit: Culprit::IdentityResolution,
             stages: Vec::new(),
+            counterfactuals: Vec::new(),
+            minimal_cause: Vec::new(),
+            counterfactual_status: CounterfactualStatus::NotRun,
         };
         let strict = SweepReport {
             cells: vec![cell.clone()],
@@ -1424,6 +2104,9 @@ mod tests {
             notes: Vec::new(),
             culprit: Culprit::StaticPolicy,
             stages: Vec::new(),
+            counterfactuals: Vec::new(),
+            minimal_cause: Vec::new(),
+            counterfactual_status: CounterfactualStatus::NotRun,
         };
         let cell_clean = SweepCell {
             method: "svc/B".to_string(),
@@ -1435,6 +2118,9 @@ mod tests {
             notes: Vec::new(),
             culprit: Culprit::None,
             stages: Vec::new(),
+            counterfactuals: Vec::new(),
+            minimal_cause: Vec::new(),
+            counterfactual_status: CounterfactualStatus::NotRun,
         };
         let report = SweepReport {
             cells: vec![cell_policy, cell_clean],
@@ -1589,5 +2275,196 @@ mod tests {
                 cell.probe
             );
         }
+    }
+
+    // D-008: nenhuma dimensão de segurança altera o efeito -> Note::SecurityNotApplied.
+    #[tokio::test]
+    async fn counterfactuals_detect_security_not_applied_when_no_dimension_flips() {
+        let base = ProbeState::from_probe(Probe::Role(Role::Member));
+        let mut total = 0;
+        let (cfs, minimal, status, sec_not_applied) = analyze_counterfactuals(
+            base,
+            Code::Ok,
+            CounterfactualBudget::default(),
+            &mut total,
+            |_st| async { Code::Ok },
+        )
+        .await;
+
+        assert_eq!(status, CounterfactualStatus::Complete);
+        assert!(sec_not_applied);
+        assert!(minimal.is_empty());
+        assert!(cfs.iter().all(|c| !c.flipped));
+        assert!(total <= 16);
+    }
+
+    // D-009: causa composta isolada em conjunto 1-mínimo com engine de teste.
+    #[tokio::test]
+    async fn ddmin_isolates_compound_cause_for_org_api_key_engine() {
+        use vexrs_core::AuthorizedState;
+        use vexrs_policy::{
+            EnginePolicy, EngineStage, MethodInfo, MethodPolicy, PolicyModel, ServiceInfo,
+            ServicePolicy, Violation,
+        };
+        use vexrs_server::{
+            AuthorizationEngine, BoxFuture, EngineCredential, EngineDecision, EngineError,
+            EngineQuery,
+        };
+
+        // 1) Pipeline real TestApp + AuthorizationEngine:
+        //    Motor nega API key na organização `org_sweep`. Partindo de `ApiKey + OtherOrganization`
+        //    (`org_forbidden`), nenhuma dimensão isolada inverte (sempre PermissionDenied);
+        //    `ddmin` isola o conjunto 1-mínimo `{Credential=Bearer, Context=OwnTenant}`.
+        struct OrgApiKeyDenyEngine;
+        impl AuthorizationEngine for OrgApiKeyDenyEngine {
+            fn decide<'a>(
+                &'a self,
+                query: &'a EngineQuery,
+            ) -> BoxFuture<'a, Result<EngineDecision, EngineError>> {
+                Box::pin(async move {
+                    let is_org_sweep = matches!(
+                        query.state(),
+                        AuthorizedState::Tenant { organization, .. }
+                            if organization.as_str() == "org_sweep"
+                    );
+                    if query.credential() == EngineCredential::ApiKey && is_org_sweep {
+                        Ok(EngineDecision::Deny {
+                            determining: vec!["forbid_org_api_key".into()],
+                        })
+                    } else {
+                        Ok(EngineDecision::Allow {
+                            determining: vec!["allow_default".into()],
+                        })
+                    }
+                })
+            }
+            fn verify(&self, _: &PolicyModel) -> Result<(), Vec<Violation>> {
+                Ok(())
+            }
+        }
+
+        let model = PolicyModel {
+            services: vec![ServiceInfo {
+                package: "app.api.org.v1".to_string(),
+                name: "OrgService".to_string(),
+                policy: Some(ServicePolicy {
+                    surface: Surface::Api,
+                    default_scope: Scope::Tenant,
+                    ..ServicePolicy::default()
+                }),
+                methods: vec![MethodInfo {
+                    name: "Inspect".to_string(),
+                    policy: Some(MethodPolicy {
+                        auth: Auth::Required,
+                        min_role: MinRole::Member,
+                        api_key: ApiKeyAccess::Allowed,
+                        engine: Some(EnginePolicy {
+                            stage: EngineStage::Gate,
+                            ..EnginePolicy::default()
+                        }),
+                        ..MethodPolicy::default()
+                    }),
+                    ..MethodInfo::default()
+                }],
+            }],
+            ..PolicyModel::default()
+        };
+
+        let app = TestApp::with_engine(model, OrgApiKeyDenyEngine).unwrap();
+        let opts = SweepOptions::default();
+        let base = ProbeState {
+            credential: CredentialValue::ApiKey,
+            role: Role::Member,
+            membership: MembershipValue::Member,
+            context: ContextValue::OtherOrganization,
+            idempotency: IdempotencyValue::None,
+        };
+        let mut total = 0;
+        let (cfs, minimal, status, sec_not_applied) = analyze_counterfactuals(
+            base,
+            Code::PermissionDenied,
+            CounterfactualBudget::default(),
+            &mut total,
+            |state| {
+                let (id, _) = identity_for_state(state, Scope::Tenant, &opts);
+                let fut = app
+                    .call("app.api.org.v1.OrgService/Inspect")
+                    .with_identity(id)
+                    .send();
+                async move { fut.await.code() }
+            },
+        )
+        .await;
+
+        assert_eq!(status, CounterfactualStatus::Complete);
+        assert!(!sec_not_applied);
+        assert!(
+            cfs.iter().all(|c| !c.flipped),
+            "nenhuma dimensão isolada devia inverter: {:?}",
+            cfs
+        );
+        assert_eq!(
+            minimal.len(),
+            2,
+            "esperado conjunto 1-mínimo de 2 dimensões: {:?}",
+            minimal
+        );
+        assert!(minimal.iter().any(|(d, v)| {
+            *d == Dimension::Credential && *v == DimensionValue::Credential(CredentialValue::Bearer)
+        }));
+        assert!(minimal.iter().any(|(d, _)| *d == Dimension::Context));
+
+        // 2) Causa composta (Ok -> PermissionDenied) quando só `ApiKey + OtherOrganization`
+        //    (escopo ORGANIZATION simulado) nega.
+        let mut total2 = 0;
+        let base2 = ProbeState::from_probe(Probe::Role(Role::Member));
+        let (cfs2, minimal2, status2, _) = analyze_counterfactuals(
+            base2,
+            Code::Ok,
+            CounterfactualBudget::default(),
+            &mut total2,
+            |state| async move {
+                if state.credential == CredentialValue::ApiKey
+                    && state.context == ContextValue::OtherOrganization
+                {
+                    Code::PermissionDenied
+                } else {
+                    Code::Ok
+                }
+            },
+        )
+        .await;
+        assert_eq!(status2, CounterfactualStatus::Complete);
+        assert!(cfs2.iter().all(|c| !c.flipped));
+        assert_eq!(
+            minimal2,
+            vec![
+                (
+                    Dimension::Credential,
+                    DimensionValue::Credential(CredentialValue::ApiKey)
+                ),
+                (
+                    Dimension::Context,
+                    DimensionValue::Context(ContextValue::OtherOrganization)
+                ),
+            ]
+        );
+    }
+
+    #[tokio::test]
+    async fn counterfactual_budget_exhaustion_marks_cell_inconclusive() {
+        let base = ProbeState::from_probe(Probe::Anonymous);
+        let mut total = 0;
+        let budget = CounterfactualBudget {
+            max_calls_per_cell: 2,
+            max_total_calls: 2000,
+        };
+        let (cfs, _, status, sec_not_applied) =
+            analyze_counterfactuals(base, Code::Ok, budget, &mut total, |_| async { Code::Ok })
+                .await;
+        assert_eq!(status, CounterfactualStatus::Inconclusive);
+        assert!(!sec_not_applied);
+        assert_eq!(cfs.len(), 2);
+        assert_eq!(total, 2);
     }
 }
