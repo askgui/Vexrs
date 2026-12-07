@@ -62,3 +62,5 @@ To propose a new decision, copy [`TEMPLATE.md`](TEMPLATE.md) to `NNN-short-title
 | [021](021-skills-agentes-ia.md) | Official AI coding agent skills in `skills/` | Accepted |
 | [029](029-politica-msrv.md) | Workspace MSRV verification policy | Accepted |
 | [032](032-diagnostico-causal-em-testes.md) | Diagnóstico causal no harness de testes | Accepted |
+| [033](033-vexrs-diff-como-gate-de-pr.md) | `vexrs diff` as PR gate (exit code, lost policy, Markdown output) | Proposed |
+| [034](034-diff-ref-git-protoc-e-cedar.md) | `vexrs diff`: git refs, `protoc` in CI, semantic Cedar diff | Proposed |

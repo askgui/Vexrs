@@ -5,6 +5,7 @@
 //! Implements [`vexrs_server::AuthorizationEngine`] in-process while keeping
 //! `vexrs-server` completely independent from `cedar-policy`.
 
+pub mod diff;
 pub mod engine;
 pub mod error;
 pub mod limits;
@@ -14,6 +15,7 @@ pub mod provider;
 pub mod schema_gen;
 pub mod uid;
 
+pub use diff::{diff_snapshots, CedarDiff, PolicyChange, PolicyChangeKind};
 pub use engine::{
     CedarEngine, CedarEngineBuilder, Enforcement, OfflineExplainQuery, MAX_SHADOW_WINDOW,
 };

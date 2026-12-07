@@ -146,6 +146,52 @@ impl PolicySource {
     }
 }
 
+const MAX_POLICY_DIR_DEPTH: usize = 8;
+
+fn collect_cedar_paths_recursive(
+    root: &Path,
+    dir: &Path,
+    depth: usize,
+    out: &mut Vec<PathBuf>,
+) -> Result<(), CedarBuildError> {
+    if depth > MAX_POLICY_DIR_DEPTH {
+        return Err(CedarBuildError::InvalidConfig(format!(
+            "profundidade máxima ({}) excedida ao percorrer `{}`",
+            MAX_POLICY_DIR_DEPTH,
+            root.display()
+        )));
+    }
+    let entries = fs::read_dir(dir).map_err(|e| CedarBuildError::Io {
+        path: dir.display().to_string(),
+        detail: e.to_string(),
+    })?;
+    let mut children = Vec::new();
+    for entry in entries {
+        let entry = entry.map_err(|e| CedarBuildError::Io {
+            path: dir.display().to_string(),
+            detail: e.to_string(),
+        })?;
+        children.push(entry.path());
+    }
+    children.sort();
+    for path in children {
+        let meta = fs::symlink_metadata(&path).map_err(|e| CedarBuildError::Io {
+            path: path.display().to_string(),
+            detail: e.to_string(),
+        })?;
+        // Ignora symlinks (arquivos ou diretórios) para evitar fuga de diretório e laços.
+        if meta.file_type().is_symlink() {
+            continue;
+        }
+        if meta.is_dir() {
+            collect_cedar_paths_recursive(root, &path, depth + 1, out)?;
+        } else if meta.is_file() && path.extension().and_then(|s| s.to_str()) == Some("cedar") {
+            out.push(path);
+        }
+    }
+    Ok(())
+}
+
 fn collect_cedar_files(dir: &Path) -> Result<Vec<(String, String)>, CedarBuildError> {
     if !dir.is_dir() {
         return Err(CedarBuildError::Io {
@@ -154,20 +200,7 @@ fn collect_cedar_files(dir: &Path) -> Result<Vec<(String, String)>, CedarBuildEr
         });
     }
     let mut paths = Vec::new();
-    let entries = fs::read_dir(dir).map_err(|e| CedarBuildError::Io {
-        path: dir.display().to_string(),
-        detail: e.to_string(),
-    })?;
-    for entry in entries {
-        let entry = entry.map_err(|e| CedarBuildError::Io {
-            path: dir.display().to_string(),
-            detail: e.to_string(),
-        })?;
-        let path = entry.path();
-        if path.is_file() && path.extension().and_then(|s| s.to_str()) == Some("cedar") {
-            paths.push(path);
-        }
-    }
+    collect_cedar_paths_recursive(dir, dir, 0, &mut paths)?;
     paths.sort();
     let mut out = Vec::with_capacity(paths.len());
     for p in paths {
@@ -513,4 +546,86 @@ pub fn count_policies_for_action(snapshot: &PolicySnapshot, action_id: &str) -> 
         }
     }
     (permits, forbids)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn temp_dir(name: &str) -> PathBuf {
+        let nanos = SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let d = std::env::temp_dir().join(format!(
+            "vexrs_cedar_loader_{}_{}_{}",
+            name,
+            std::process::id(),
+            nanos
+        ));
+        let _ = fs::remove_dir_all(&d);
+        fs::create_dir_all(&d).unwrap();
+        d
+    }
+
+    #[test]
+    fn dir_source_loads_cedar_in_subdirectories() {
+        let dir = temp_dir("subdirs");
+        let sub = dir.join("billing/v1");
+        fs::create_dir_all(&sub).unwrap();
+        fs::write(dir.join("root.cedar"), "// root\n").unwrap();
+        fs::write(sub.join("nested.cedar"), "// nested\n").unwrap();
+        let items = PolicySource::dir(&dir).load_texts().unwrap();
+        assert_eq!(items.len(), 2);
+        assert!(items.iter().any(|(p, _)| p.contains("nested.cedar")));
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn dir_source_order_is_deterministic() {
+        let dir = temp_dir("order");
+        fs::create_dir_all(dir.join("z_dir")).unwrap();
+        fs::create_dir_all(dir.join("a_dir")).unwrap();
+        fs::write(dir.join("z_dir/b.cedar"), "// z\n").unwrap();
+        fs::write(dir.join("a_dir/a.cedar"), "// a\n").unwrap();
+        let items = PolicySource::dir(&dir).load_texts().unwrap();
+        let names: Vec<&str> = items.iter().map(|(p, _)| p.as_str()).collect();
+        assert_eq!(names.len(), 2);
+        assert!(names[0] < names[1], "{:?}", names);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn dir_source_ignores_symlinks() {
+        let dir = temp_dir("symlinks");
+        let outside = temp_dir("outside");
+        fs::write(outside.join("secret.cedar"), "// secret\n").unwrap();
+        fs::write(dir.join("ok.cedar"), "// ok\n").unwrap();
+        std::os::unix::fs::symlink(outside.join("secret.cedar"), dir.join("link.cedar")).unwrap();
+        std::os::unix::fs::symlink(&outside, dir.join("link_dir")).unwrap();
+        let items = PolicySource::dir(&dir).load_texts().unwrap();
+        assert_eq!(items.len(), 1);
+        assert!(items[0].0.contains("ok.cedar"));
+        let _ = fs::remove_dir_all(&dir);
+        let _ = fs::remove_dir_all(&outside);
+    }
+
+    #[test]
+    fn dir_source_depth_limit_errors() {
+        let dir = temp_dir("depth");
+        let mut cur = dir.clone();
+        for i in 0..10 {
+            cur = cur.join(format!("d{}", i));
+        }
+        fs::create_dir_all(&cur).unwrap();
+        fs::write(cur.join("deep.cedar"), "// deep\n").unwrap();
+        let err = PolicySource::dir(&dir).load_texts().unwrap_err();
+        assert!(
+            matches!(err, CedarBuildError::InvalidConfig(ref m) if m.contains(&dir.display().to_string())),
+            "{:?}",
+            err
+        );
+        let _ = fs::remove_dir_all(&dir);
+    }
 }

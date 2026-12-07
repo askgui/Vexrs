@@ -3,6 +3,7 @@
 //! Lê contratos `.proto` reais via `vexrs-build` (ou modelos `--demo` / `--demo-ok`).
 
 mod diff;
+mod gitref;
 mod scaffold;
 
 use std::collections::BTreeMap;
@@ -12,7 +13,8 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use vexrs_cedar::{
     count_policies_for_action, load_and_validate_snapshot, verify_model_against_snapshot,
-    CedarEngine, CedarSchemaOptions, EngineLimits, OfflineExplainQuery, PolicySource, SchemaSource,
+    CedarEngine, CedarSchemaOptions, EngineLimits, OfflineExplainQuery, PolicySnapshot,
+    PolicySource, SchemaSource,
 };
 use vexrs_core::{Actor, AuthorizedState, OrganizationId, Role, TenantId, UserId};
 use vexrs_policy::{
@@ -33,7 +35,7 @@ USO:
     vexrs check   [--proto <DIR>...] [--demo | --demo-ok] [--report] [--format <text|markdown|json>] [--strict-package] [--engine <cedar>] [--policies <DIR>] [--schema <DIR>] [--deny-warnings] [--review-days <N>]
     vexrs report  [--proto <DIR>...] [--demo | --demo-ok] [--format <text|markdown|json>] [--strict-package]
     vexrs explain <Método> [--proto <DIR>...] [--demo | --demo-ok] [--as <ATOR>] [--scope <ESCOPO>] [--outsider] [--engine <cedar>] [--policies <DIR>] [--schema <DIR>] [--resource-type <TIPO>] [--resource-attr <k=v>]...
-    vexrs diff    --base <descriptor|proto-dir> --target <descriptor|proto-dir> [--json]
+    vexrs diff    (--base <descriptor|proto-dir> --target <descriptor|proto-dir> | --base-ref <REF> [--head-ref <REF>] [--no-merge-base] [--proto-path <DIR>]... [--policies-path <DIR>]) [--engine cedar] [--base-policies <DIR>] [--target-policies <DIR>] [--base-schema <DIR>] [--target-schema <DIR>] [--format <text|markdown|json>] [--json] [--fail-on <opening|review|none>] [--protoc <CAMINHO>]
     vexrs doctor  [--strict]
     vexrs help
     vexrs --version
@@ -44,7 +46,10 @@ NOTAS:
     --demo-ok  modelo válido em memória
     --as       ANONYMOUS | MEMBER | ADMIN_ROLE | PLATFORM_ADMIN | API_KEY | SERVICE | CONFLICT
     --scope    TENANT | ORGANIZATION | USER | RESOURCE | NONE
-    --engine   ativa verificação/simulação com motor plugável (`cedar`)
+    --engine   ativa verificação/simulação/diff com motor plugável (`cedar`)
+    diff       modos: caminhos (--base/--target) ou refs git (--base-ref, merge-base padrão, ou --no-merge-base; --head-ref opcional)
+               saída: 0 sem falhas · 1 abertura/revisão conforme --fail-on · 2 erro de uso, git, protoc ou snapshot Cedar
+    --fail-on  opening (padrão) falha em aberturas; review falha em abertura ou revisão; none só relata
 ";
 
 fn banner() -> String {
@@ -1351,60 +1356,676 @@ fn cmd_gen(args: &[String]) -> ExitCode {
     }
 }
 
-fn parse_diff_args(args: &[String]) -> Result<(PathBuf, PathBuf, bool), String> {
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum FailOn {
+    Opening,
+    Review,
+    None,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct DiffArgs {
+    base: Option<PathBuf>,
+    target: Option<PathBuf>,
+    base_ref: Option<String>,
+    head_ref: Option<String>,
+    no_merge_base: bool,
+    proto_paths: Vec<PathBuf>,
+    policies_path: Option<PathBuf>,
+    engine_cedar: bool,
+    base_policies: Option<PathBuf>,
+    target_policies: Option<PathBuf>,
+    base_schema: Option<PathBuf>,
+    target_schema: Option<PathBuf>,
+    format: ReportFormat,
+    fail_on: FailOn,
+    protoc: Option<String>,
+}
+
+fn parse_diff_args(args: &[String]) -> Result<DiffArgs, String> {
     let mut base: Option<PathBuf> = None;
     let mut target: Option<PathBuf> = None;
+    let mut base_ref: Option<String> = None;
+    let mut head_ref: Option<String> = None;
+    let mut no_merge_base = false;
+    let mut proto_paths: Vec<PathBuf> = Vec::new();
+    let mut policies_path: Option<PathBuf> = None;
+    let mut engine_cedar = false;
+    let mut base_policies: Option<PathBuf> = None;
+    let mut target_policies: Option<PathBuf> = None;
+    let mut base_schema: Option<PathBuf> = None;
+    let mut target_schema: Option<PathBuf> = None;
+    let mut format: Option<ReportFormat> = None;
     let mut json = false;
+    let mut fail_on: Option<FailOn> = None;
+    let mut protoc: Option<String> = None;
     let mut i = 0;
     while i < args.len() {
         match args[i].as_str() {
             "--base" => {
+                if base.is_some() {
+                    return Err("flag repetida `--base`".to_string());
+                }
                 i += 1;
                 let val = args.get(i).ok_or("falta caminho após --base")?;
                 base = Some(PathBuf::from(val));
             }
             "--target" => {
+                if target.is_some() {
+                    return Err("flag repetida `--target`".to_string());
+                }
                 i += 1;
                 let val = args.get(i).ok_or("falta caminho após --target")?;
                 target = Some(PathBuf::from(val));
             }
-            "--json" => json = true,
+            "--base-ref" => {
+                if base_ref.is_some() {
+                    return Err("flag repetida `--base-ref`".to_string());
+                }
+                i += 1;
+                let val = args.get(i).ok_or("falta ref após --base-ref")?;
+                base_ref = Some(val.clone());
+            }
+            "--head-ref" => {
+                if head_ref.is_some() {
+                    return Err("flag repetida `--head-ref`".to_string());
+                }
+                i += 1;
+                let val = args.get(i).ok_or("falta ref após --head-ref")?;
+                head_ref = Some(val.clone());
+            }
+            "--no-merge-base" => {
+                if no_merge_base {
+                    return Err("flag repetida `--no-merge-base`".to_string());
+                }
+                no_merge_base = true;
+            }
+            "--proto-path" => {
+                i += 1;
+                let val = args.get(i).ok_or("falta caminho após --proto-path")?;
+                proto_paths.push(gitref::validate_rel_path(val)?);
+            }
+            "--policies-path" => {
+                if policies_path.is_some() {
+                    return Err("flag repetida `--policies-path`".to_string());
+                }
+                i += 1;
+                let val = args.get(i).ok_or("falta caminho após --policies-path")?;
+                policies_path = Some(gitref::validate_rel_path(val)?);
+            }
+            "--engine" => {
+                if engine_cedar {
+                    return Err("flag repetida `--engine`".to_string());
+                }
+                i += 1;
+                let val = args.get(i).ok_or("falta valor após --engine")?;
+                if val != "cedar" {
+                    return Err(format!(
+                        "motor inválido para --engine: `{}` (use cedar)",
+                        val
+                    ));
+                }
+                engine_cedar = true;
+            }
+            "--base-policies" => {
+                if base_policies.is_some() {
+                    return Err("flag repetida `--base-policies`".to_string());
+                }
+                i += 1;
+                let val = args.get(i).ok_or("falta caminho após --base-policies")?;
+                base_policies = Some(PathBuf::from(val));
+            }
+            "--target-policies" => {
+                if target_policies.is_some() {
+                    return Err("flag repetida `--target-policies`".to_string());
+                }
+                i += 1;
+                let val = args.get(i).ok_or("falta caminho após --target-policies")?;
+                target_policies = Some(PathBuf::from(val));
+            }
+            "--base-schema" => {
+                if base_schema.is_some() {
+                    return Err("flag repetida `--base-schema`".to_string());
+                }
+                i += 1;
+                let val = args.get(i).ok_or("falta caminho após --base-schema")?;
+                base_schema = Some(PathBuf::from(val));
+            }
+            "--target-schema" => {
+                if target_schema.is_some() {
+                    return Err("flag repetida `--target-schema`".to_string());
+                }
+                i += 1;
+                let val = args.get(i).ok_or("falta caminho após --target-schema")?;
+                target_schema = Some(PathBuf::from(val));
+            }
+            "--format" => {
+                if format.is_some() {
+                    return Err("flag repetida `--format`".to_string());
+                }
+                i += 1;
+                let val = args.get(i).ok_or("falta valor após --format")?;
+                format = Some(ReportFormat::parse(val)?);
+            }
+            "--json" => {
+                if json {
+                    return Err("flag repetida `--json`".to_string());
+                }
+                json = true;
+            }
+            "--fail-on" => {
+                if fail_on.is_some() {
+                    return Err("flag repetida `--fail-on`".to_string());
+                }
+                i += 1;
+                let val = args.get(i).ok_or("falta valor após --fail-on")?;
+                fail_on = Some(match val.to_ascii_lowercase().as_str() {
+                    "opening" => FailOn::Opening,
+                    "review" => FailOn::Review,
+                    "none" => FailOn::None,
+                    other => {
+                        return Err(format!(
+                            "valor inválido para --fail-on: `{}` (use opening, review ou none)",
+                            other
+                        ))
+                    }
+                });
+            }
+            "--protoc" => {
+                if protoc.is_some() {
+                    return Err("flag repetida `--protoc`".to_string());
+                }
+                i += 1;
+                let val = args.get(i).ok_or("falta caminho após --protoc")?;
+                protoc = Some(val.clone());
+            }
             other => return Err(format!("flag desconhecida `{}`", other)),
         }
         i += 1;
     }
-    let base = base.ok_or("--base <descriptor|proto-dir> é obrigatório")?;
-    let target = target.ok_or("--target <descriptor|proto-dir> é obrigatório")?;
-    Ok((base, target, json))
+
+    match (&base, &base_ref) {
+        (Some(_), Some(_)) => return Err("use --base ou --base-ref, não ambos".to_string()),
+        (None, None) => {
+            return Err(
+                "--base <descriptor|proto-dir> ou --base-ref <ref> é obrigatório".to_string(),
+            )
+        }
+        _ => {}
+    }
+    if target.is_some() && head_ref.is_some() {
+        return Err("use --target ou --head-ref, não ambos".to_string());
+    }
+    if base.is_some() && target.is_none() && head_ref.is_none() {
+        return Err("--target <descriptor|proto-dir> é obrigatório".to_string());
+    }
+    if no_merge_base && base_ref.is_none() {
+        return Err("--no-merge-base exige --base-ref".to_string());
+    }
+    let uses_git_or_worktree = base_ref.is_some() || head_ref.is_some();
+    if !uses_git_or_worktree
+        && (!proto_paths.is_empty() || policies_path.is_some() || no_merge_base)
+    {
+        return Err(
+            "--proto-path, --policies-path e --no-merge-base só valem com --base-ref/--head-ref"
+                .to_string(),
+        );
+    }
+
+    let has_cedar_flags = policies_path.is_some()
+        || base_policies.is_some()
+        || target_policies.is_some()
+        || base_schema.is_some()
+        || target_schema.is_some();
+    if !engine_cedar && has_cedar_flags {
+        return Err("flags de políticas/schema Cedar exigem `--engine cedar`".to_string());
+    }
+    if uses_git_or_worktree
+        && (base_policies.is_some()
+            || target_policies.is_some()
+            || base_schema.is_some()
+            || target_schema.is_some())
+    {
+        return Err(
+            "use --policies-path (em vez de --base-policies/--target-policies/--*-schema) com refs git"
+                .to_string(),
+        );
+    }
+
+    let resolved_format = match (json, format) {
+        (true, Some(f)) if f != ReportFormat::Json => {
+            return Err("use --format ou --json, não ambos com valores diferentes".to_string());
+        }
+        (true, _) => ReportFormat::Json,
+        (false, Some(f)) => f,
+        (false, None) => ReportFormat::Text,
+    };
+    Ok(DiffArgs {
+        base,
+        target,
+        base_ref,
+        head_ref,
+        no_merge_base,
+        proto_paths,
+        policies_path,
+        engine_cedar,
+        base_policies,
+        target_policies,
+        base_schema,
+        target_schema,
+        format: resolved_format,
+        fail_on: fail_on.unwrap_or(FailOn::Opening),
+        protoc,
+    })
+}
+
+fn resolve_repo_proto_paths(root: &Path, explicit: &[PathBuf]) -> Result<Vec<PathBuf>, String> {
+    if !explicit.is_empty() {
+        return Ok(explicit.to_vec());
+    }
+    if root.join("proto").is_dir() {
+        return Ok(vec![PathBuf::from("proto")]);
+    }
+    Err(
+        "nenhum --proto-path informado e `proto/` não existe na raiz do repositório; informe --proto-path <DIR>"
+            .to_string(),
+    )
+}
+
+fn ensure_policy_proto_present(dirs: &[PathBuf], context: &str) -> Result<(), String> {
+    if dirs
+        .iter()
+        .any(|d| d.join("vexrs/policy/v1/policy.proto").is_file())
+    {
+        Ok(())
+    } else {
+        Err(format!("policy.proto não encontrado {}", context))
+    }
+}
+
+fn materialize_commit_model(
+    root: &Path,
+    commit: &str,
+    proto_paths: &[PathBuf],
+    policies_path: Option<&PathBuf>,
+    protoc: Option<&str>,
+) -> Result<(gitref::Materialized, PolicyModel), String> {
+    let mut paths_to_extract = proto_paths.to_vec();
+    if let Some(pol) = policies_path {
+        if gitref::path_has_files_in_commit(root, commit, pol)? {
+            paths_to_extract.push(pol.clone());
+        }
+    }
+    let mat = gitref::materialize(root, commit, &paths_to_extract)?;
+    let mat_proto_dirs: Vec<PathBuf> = proto_paths.iter().map(|p| mat.dir().join(p)).collect();
+    ensure_policy_proto_present(&mat_proto_dirs, "na ref")?;
+    let refs: Vec<&Path> = mat_proto_dirs.iter().map(PathBuf::as_path).collect();
+    let model = diff::load_model_from_dirs(&refs, protoc)?;
+    Ok((mat, model))
+}
+
+fn load_diff_cedar_snapshot(
+    side_label: &str,
+    policies_dir: Option<&Path>,
+    schema_dir: Option<&Path>,
+) -> Result<Option<PolicySnapshot>, String> {
+    let Some(pol_dir) = policies_dir else {
+        return Ok(None);
+    };
+    if !pol_dir.is_dir() {
+        return Ok(None);
+    }
+    let sch_dir = schema_dir.unwrap_or(pol_dir);
+    let schema_files = collect_schema_files(sch_dir)
+        .map_err(|e| format!("falha ao carregar schema Cedar de {}: {}", side_label, e))?;
+    let snap = load_and_validate_snapshot(
+        &SchemaSource::files(schema_files),
+        &PolicySource::dir(pol_dir),
+        &EngineLimits::default(),
+        false,
+    )
+    .map_err(|e| format!("snapshot Cedar inválido em {}: {}", side_label, e))?;
+    Ok(Some(snap))
+}
+
+fn warn_uninspected_cedar_dirs(dirs: &[PathBuf]) {
+    let mut seen = std::collections::BTreeSet::new();
+    for d in dirs {
+        if seen.insert(d.clone()) && diff::dir_has_cedar_policies(d) {
+            eprintln!(
+                "vexrs diff: aviso: encontrei políticas Cedar em {}; use --engine cedar para compará-las",
+                d.display()
+            );
+        }
+    }
 }
 
 fn cmd_diff(args: &[String]) -> ExitCode {
-    let (base_path, target_path, json) = match parse_diff_args(args) {
+    cmd_diff_in_opt(args, None)
+}
+
+#[cfg_attr(not(test), allow(dead_code))]
+fn cmd_diff_in(args: &[String], cwd: &Path) -> ExitCode {
+    cmd_diff_in_opt(args, Some(cwd))
+}
+
+fn cmd_diff_in_opt(args: &[String], cwd_opt: Option<&Path>) -> ExitCode {
+    let parsed = match parse_diff_args(args) {
         Ok(v) => v,
         Err(msg) => {
             eprintln!("vexrs diff: {}", msg);
             return ExitCode::from(2);
         }
     };
-    let base_model = match diff::load_model_from_source(&base_path) {
-        Ok(m) => m,
-        Err(msg) => {
-            eprintln!("vexrs diff: falha ao carregar --base: {}", msg);
-            return ExitCode::from(1);
+    if let Some(ref p) = parsed.protoc {
+        if !Path::new(p).exists() {
+            eprintln!("vexrs diff: --protoc `{}` não encontrado", p);
+            return ExitCode::from(2);
         }
-    };
-    let target_model = match diff::load_model_from_source(&target_path) {
-        Ok(m) => m,
-        Err(msg) => {
-            eprintln!("vexrs diff: falha ao carregar --target: {}", msg);
-            return ExitCode::from(1);
-        }
-    };
-    let report = diff::diff_models(&base_model, &target_model);
-    if json {
-        print!("{}", diff::format_diff_json(&report));
     } else {
-        print!("{}", report);
+        let needs_protoc = parsed.base_ref.is_some()
+            || parsed.head_ref.is_some()
+            || parsed.base.as_ref().is_some_and(|p| p.is_dir())
+            || parsed.target.as_ref().is_some_and(|p| p.is_dir());
+        if needs_protoc {
+            if let Some(ignored) = vexrs_build::protoc_env_ignored() {
+                eprintln!(
+                    "vexrs diff: aviso: PROTOC={} não existe; usando `protoc` do PATH",
+                    ignored
+                );
+            }
+        }
+    }
+    let protoc_ref = parsed.protoc.as_deref();
+
+    let uses_git = parsed.base_ref.is_some() || parsed.head_ref.is_some();
+    let mut _mat_guards: Vec<gitref::Materialized> = Vec::new();
+    let mut base_pol_dir: Option<PathBuf> = None;
+    let mut target_pol_dir: Option<PathBuf> = None;
+    let mut base_sch_dir: Option<PathBuf> = None;
+    let mut target_sch_dir: Option<PathBuf> = None;
+
+    let (base_model, target_model) = if !uses_git {
+        let base_path = parsed.base.as_ref().expect("validado no parser");
+        let target_path = parsed.target.as_ref().expect("validado no parser");
+        let base_model = match diff::load_model_from_source(base_path, protoc_ref) {
+            Ok(m) => m,
+            Err(msg) => {
+                eprintln!("vexrs diff: falha ao carregar --base: {}", msg);
+                return ExitCode::from(2);
+            }
+        };
+        let target_model = match diff::load_model_from_source(target_path, protoc_ref) {
+            Ok(m) => m,
+            Err(msg) => {
+                eprintln!("vexrs diff: falha ao carregar --target: {}", msg);
+                return ExitCode::from(2);
+            }
+        };
+        let default_pol = PathBuf::from("policies");
+        base_pol_dir = Some(
+            parsed
+                .base_policies
+                .clone()
+                .unwrap_or_else(|| default_pol.clone()),
+        );
+        target_pol_dir = Some(parsed.target_policies.clone().unwrap_or(default_pol));
+        base_sch_dir = parsed.base_schema.clone();
+        target_sch_dir = parsed.target_schema.clone();
+        if !parsed.engine_cedar {
+            let mut candidates = Vec::new();
+            if let Some(cwd) = cwd_opt {
+                candidates.push(cwd.join("policies"));
+            } else {
+                candidates.push(PathBuf::from("policies"));
+            }
+            if let Some(p) = base_path.parent() {
+                candidates.push(p.join("policies"));
+            }
+            if let Some(p) = target_path.parent() {
+                candidates.push(p.join("policies"));
+            }
+            warn_uninspected_cedar_dirs(&candidates);
+        }
+        (base_model, target_model)
+    } else {
+        let root = match cwd_opt {
+            Some(cwd) => gitref::repo_root_from(cwd),
+            None => gitref::repo_root(),
+        };
+        let root = match root {
+            Ok(r) => r,
+            Err(msg) => {
+                eprintln!("vexrs diff: {}", msg);
+                return ExitCode::from(2);
+            }
+        };
+        let proto_paths = match resolve_repo_proto_paths(&root, &parsed.proto_paths) {
+            Ok(p) => p,
+            Err(msg) => {
+                eprintln!("vexrs diff: {}", msg);
+                return ExitCode::from(2);
+            }
+        };
+        let policies_rel = parsed.policies_path.clone().or_else(|| {
+            root.join("policies")
+                .is_dir()
+                .then(|| PathBuf::from("policies"))
+        });
+
+        let head_commit = match parsed.head_ref.as_deref() {
+            Some(hr) => match gitref::resolve_commit(&root, hr) {
+                Ok(c) => Some(c),
+                Err(msg) => {
+                    eprintln!("vexrs diff: falha ao resolver --head-ref: {}", msg);
+                    return ExitCode::from(2);
+                }
+            },
+            None => None,
+        };
+
+        let target_model = if let Some(ref hc) = head_commit {
+            match materialize_commit_model(
+                &root,
+                hc,
+                &proto_paths,
+                policies_rel.as_ref(),
+                protoc_ref,
+            ) {
+                Ok((mat, m)) => {
+                    if let Some(ref pol) = policies_rel {
+                        target_pol_dir = Some(mat.dir().join(pol));
+                    }
+                    _mat_guards.push(mat);
+                    m
+                }
+                Err(msg) => {
+                    eprintln!("vexrs diff: falha ao carregar --head-ref: {}", msg);
+                    return ExitCode::from(2);
+                }
+            }
+        } else if let Some(ref target_path) = parsed.target {
+            target_pol_dir = target_path.parent().map(|p| p.join("policies"));
+            match diff::load_model_from_source(target_path, protoc_ref) {
+                Ok(m) => m,
+                Err(msg) => {
+                    eprintln!("vexrs diff: falha ao carregar --target: {}", msg);
+                    return ExitCode::from(2);
+                }
+            }
+        } else {
+            let wt_dirs: Vec<PathBuf> = proto_paths.iter().map(|p| root.join(p)).collect();
+            for d in &wt_dirs {
+                if !d.is_dir() {
+                    eprintln!(
+                        "vexrs diff: diretório `{}` não encontrado na árvore de trabalho",
+                        d.display()
+                    );
+                    return ExitCode::from(2);
+                }
+            }
+            if let Err(msg) = ensure_policy_proto_present(&wt_dirs, "na árvore de trabalho") {
+                eprintln!("vexrs diff: {}", msg);
+                return ExitCode::from(2);
+            }
+            if let Some(ref pol) = policies_rel {
+                target_pol_dir = Some(root.join(pol));
+            }
+            let refs: Vec<&Path> = wt_dirs.iter().map(PathBuf::as_path).collect();
+            match diff::load_model_from_dirs(&refs, protoc_ref) {
+                Ok(m) => m,
+                Err(msg) => {
+                    eprintln!("vexrs diff: falha ao carregar árvore de trabalho: {}", msg);
+                    return ExitCode::from(2);
+                }
+            }
+        };
+
+        let base_model = if let Some(ref br) = parsed.base_ref {
+            let base_commit = if parsed.no_merge_base {
+                let c = match gitref::resolve_commit(&root, br) {
+                    Ok(c) => c,
+                    Err(msg) => {
+                        eprintln!("vexrs diff: falha ao resolver --base-ref: {}", msg);
+                        return ExitCode::from(2);
+                    }
+                };
+                eprintln!(
+                    "vexrs diff: base = {} (ponta de {})",
+                    &c[..12.min(c.len())],
+                    br
+                );
+                c
+            } else {
+                let base_tip = match gitref::resolve_commit(&root, br) {
+                    Ok(c) => c,
+                    Err(msg) => {
+                        eprintln!("vexrs diff: falha ao resolver --base-ref: {}", msg);
+                        return ExitCode::from(2);
+                    }
+                };
+                let head_for_mb = match head_commit {
+                    Some(ref hc) => hc.clone(),
+                    None => match gitref::resolve_commit(&root, "HEAD") {
+                        Ok(c) => c,
+                        Err(msg) => {
+                            eprintln!("vexrs diff: falha ao resolver HEAD: {}", msg);
+                            return ExitCode::from(2);
+                        }
+                    },
+                };
+                let mb = match gitref::merge_base(&root, &base_tip, &head_for_mb) {
+                    Ok(c) => c,
+                    Err(msg) => {
+                        eprintln!("vexrs diff: {}", msg);
+                        return ExitCode::from(2);
+                    }
+                };
+                let head_label = parsed.head_ref.as_deref().unwrap_or("HEAD");
+                eprintln!(
+                    "vexrs diff: base = {} (merge-base de {} e {})",
+                    &mb[..12.min(mb.len())],
+                    br,
+                    head_label
+                );
+                mb
+            };
+
+            match materialize_commit_model(
+                &root,
+                &base_commit,
+                &proto_paths,
+                policies_rel.as_ref(),
+                protoc_ref,
+            ) {
+                Ok((mat, m)) => {
+                    if let Some(ref pol) = policies_rel {
+                        base_pol_dir = Some(mat.dir().join(pol));
+                    }
+                    _mat_guards.push(mat);
+                    m
+                }
+                Err(msg) => {
+                    eprintln!("vexrs diff: falha ao carregar --base-ref: {}", msg);
+                    return ExitCode::from(2);
+                }
+            }
+        } else {
+            let base_path = parsed.base.as_ref().expect("validado no parser");
+            base_pol_dir = base_path.parent().map(|p| p.join("policies"));
+            match diff::load_model_from_source(base_path, protoc_ref) {
+                Ok(m) => m,
+                Err(msg) => {
+                    eprintln!("vexrs diff: falha ao carregar --base: {}", msg);
+                    return ExitCode::from(2);
+                }
+            }
+        };
+
+        if !parsed.engine_cedar {
+            let mut candidates = Vec::new();
+            if let Some(ref d) = base_pol_dir {
+                candidates.push(d.clone());
+            }
+            if let Some(ref d) = target_pol_dir {
+                candidates.push(d.clone());
+            }
+            warn_uninspected_cedar_dirs(&candidates);
+        }
+
+        (base_model, target_model)
+    };
+
+    let report = if parsed.engine_cedar {
+        let base_snap = match load_diff_cedar_snapshot(
+            "--base",
+            base_pol_dir.as_deref(),
+            base_sch_dir.as_deref(),
+        ) {
+            Ok(s) => s,
+            Err(msg) => {
+                eprintln!("vexrs diff: {}", msg);
+                return ExitCode::from(2);
+            }
+        };
+        let target_snap = match load_diff_cedar_snapshot(
+            "--target",
+            target_pol_dir.as_deref(),
+            target_sch_dir.as_deref(),
+        ) {
+            Ok(s) => s,
+            Err(msg) => {
+                eprintln!("vexrs diff: {}", msg);
+                return ExitCode::from(2);
+            }
+        };
+        diff::diff_models_with_cedar(
+            &base_model,
+            &target_model,
+            base_snap.as_ref(),
+            target_snap.as_ref(),
+        )
+    } else {
+        diff::diff_models(&base_model, &target_model)
+    };
+
+    match parsed.format {
+        ReportFormat::Json => print!("{}", diff::format_diff_json(&report)),
+        ReportFormat::Markdown => print!("{}", diff::format_diff_markdown(&report)),
+        ReportFormat::Text => print!("{}", report),
+    }
+    let failed = match parsed.fail_on {
+        FailOn::Opening => report.has_openings(),
+        FailOn::Review => report.has_openings() || report.has_reviews(),
+        FailOn::None => false,
+    };
+    if failed {
+        eprintln!(
+            "vexrs diff: falha — {} abertura(s), {} revisão(ões) (use --fail-on none para apenas relatar)",
+            report.opening_count(),
+            report.review_count()
+        );
+        return ExitCode::from(1);
     }
     ExitCode::SUCCESS
 }
@@ -1823,9 +2444,16 @@ message DeleteNoteResponse {}
             target_proto_dir.display().to_string(),
             "--json".into(),
         ];
-        let (b, t, is_json) = parse_diff_args(&diff_args).unwrap();
-        assert!(is_json);
-        assert_eq!(cmd_diff(&diff_args), ExitCode::SUCCESS);
+        let parsed = parse_diff_args(&diff_args).unwrap();
+        assert_eq!(parsed.base.as_ref(), Some(&base_proto_dir));
+        assert_eq!(parsed.target.as_ref(), Some(&target_proto_dir));
+        assert_eq!(parsed.format, ReportFormat::Json);
+        assert_eq!(parsed.fail_on, FailOn::Opening);
+        assert_eq!(cmd_diff(&diff_args), ExitCode::from(1));
+
+        let mut fail_none_args = diff_args.clone();
+        fail_none_args.extend(["--fail-on".into(), "none".into()]);
+        assert_eq!(cmd_diff(&fail_none_args), ExitCode::SUCCESS);
 
         // 2. Also compiles to descriptor `.bin` and verifies diff output directly
         let base_bin = tmp.join("base.bin");
@@ -1833,8 +2461,8 @@ message DeleteNoteResponse {}
         scaffold::run_gen(&[base_proto_dir.as_path()], &base_bin, true).unwrap();
         scaffold::run_gen(&[target_proto_dir.as_path()], &target_bin, true).unwrap();
 
-        let m_base = diff::load_model_from_source(&base_bin).unwrap();
-        let m_target = diff::load_model_from_source(&target_bin).unwrap();
+        let m_base = diff::load_model_from_source(&base_bin, None).unwrap();
+        let m_target = diff::load_model_from_source(&target_bin, None).unwrap();
         let report = diff::diff_models(&m_base, &m_target);
         assert_eq!(report.methods.len(), 1);
         assert_eq!(report.opening_count(), 3); // min_role, api_key, engine
@@ -1856,8 +2484,841 @@ message DeleteNoteResponse {}
         assert!(json_out.contains("\"changed_methods\": 1"), "{}", json_out);
         assert!(json_out.contains("\"openings\": 3"), "{}", json_out);
         assert!(json_out.contains("\"opening\":true"), "{}", json_out);
-        let _ = (b, t);
 
+        let _ = std::fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn diff_cli_exit_0_when_no_openings() {
+        let tmp = temp_workspace("diff_no_openings");
+        let app = scaffold::scaffold_new_app("diff-same", &tmp.join("app"), false).unwrap();
+        let svc = scaffold::scaffold_new_service(
+            "notes",
+            vexrs_policy::Surface::Api,
+            &app.root,
+            "app",
+            false,
+        )
+        .unwrap();
+        let fixed = std::fs::read_to_string(&svc.proto_file)
+            .unwrap()
+            .replace("default_scope: SCOPE_UNSPECIFIED", "default_scope: TENANT")
+            .replace("auth: AUTH_UNSPECIFIED", "auth: REQUIRED")
+            .replace("scope: SCOPE_UNSPECIFIED", "scope: TENANT")
+            .replace("min_role: ROLE_UNSPECIFIED", "min_role: MEMBER")
+            .replace("api_key: API_KEY_UNSPECIFIED", "api_key: DENIED");
+        std::fs::write(&svc.proto_file, fixed).unwrap();
+        let proto_dir = app.root.join("proto");
+        let args: Vec<String> = vec![
+            "--base".into(),
+            proto_dir.display().to_string(),
+            "--target".into(),
+            proto_dir.display().to_string(),
+        ];
+        assert_eq!(cmd_diff(&args), ExitCode::SUCCESS);
+        let _ = std::fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn diff_cli_exit_2_on_missing_base() {
+        let tmp = temp_workspace("diff_missing_base");
+        let missing = tmp.join("does_not_exist");
+        let target = tmp.join("also_missing");
+        let args: Vec<String> = vec![
+            "--base".into(),
+            missing.display().to_string(),
+            "--target".into(),
+            target.display().to_string(),
+        ];
+        assert_eq!(cmd_diff(&args), ExitCode::from(2));
+        let _ = std::fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn diff_cli_exit_2_on_bad_flags() {
+        for bad in [
+            vec!["--base", "a", "--target", "b", "--fail-on", "xyz"],
+            vec!["--base", "a", "--target", "b", "--format", "xml"],
+        ] {
+            let args: Vec<String> = bad.into_iter().map(String::from).collect();
+            assert!(
+                parse_diff_args(&args).is_err(),
+                "expected err for {:?}",
+                args
+            );
+            assert_eq!(cmd_diff(&args), ExitCode::from(2));
+        }
+    }
+
+    #[test]
+    fn diff_cli_rejects_repeated_flag() {
+        let args: Vec<String> = vec![
+            "--base".into(),
+            "a".into(),
+            "--base".into(),
+            "b".into(),
+            "--target".into(),
+            "c".into(),
+        ];
+        assert!(parse_diff_args(&args).is_err());
+        assert_eq!(cmd_diff(&args), ExitCode::from(2));
+    }
+
+    #[test]
+    fn diff_cli_json_alias_and_format_conflict() {
+        let ok_json: Vec<String> = vec![
+            "--base".into(),
+            "a".into(),
+            "--target".into(),
+            "b".into(),
+            "--json".into(),
+        ];
+        let parsed = parse_diff_args(&ok_json).unwrap();
+        assert_eq!(parsed.format, ReportFormat::Json);
+
+        let ok_format_json: Vec<String> = vec![
+            "--base".into(),
+            "a".into(),
+            "--target".into(),
+            "b".into(),
+            "--format".into(),
+            "json".into(),
+        ];
+        assert_eq!(parse_diff_args(&ok_format_json).unwrap(), parsed);
+
+        let conflict: Vec<String> = vec![
+            "--base".into(),
+            "a".into(),
+            "--target".into(),
+            "b".into(),
+            "--json".into(),
+            "--format".into(),
+            "markdown".into(),
+        ];
+        assert!(parse_diff_args(&conflict).is_err());
+        assert_eq!(cmd_diff(&conflict), ExitCode::from(2));
+    }
+
+    #[test]
+    fn diff_cli_markdown_runs() {
+        let tmp = temp_workspace("diff_markdown");
+        let base_app = scaffold::scaffold_new_app("md-base", &tmp.join("base"), false).unwrap();
+        let target_app =
+            scaffold::scaffold_new_app("md-target", &tmp.join("target"), false).unwrap();
+        let base_svc = scaffold::scaffold_new_service(
+            "notes",
+            vexrs_policy::Surface::Api,
+            &base_app.root,
+            "app",
+            false,
+        )
+        .unwrap();
+        let target_svc = scaffold::scaffold_new_service(
+            "notes",
+            vexrs_policy::Surface::Api,
+            &target_app.root,
+            "app",
+            false,
+        )
+        .unwrap();
+        let fix = |s: &str, role: &str| {
+            s.replace("default_scope: SCOPE_UNSPECIFIED", "default_scope: TENANT")
+                .replace("auth: AUTH_UNSPECIFIED", "auth: REQUIRED")
+                .replace("scope: SCOPE_UNSPECIFIED", "scope: TENANT")
+                .replace("min_role: ROLE_UNSPECIFIED", role)
+                .replace("api_key: API_KEY_UNSPECIFIED", "api_key: DENIED")
+        };
+        let b_txt = fix(
+            &std::fs::read_to_string(&base_svc.proto_file).unwrap(),
+            "min_role: ADMIN_ROLE",
+        );
+        let t_txt = fix(
+            &std::fs::read_to_string(&target_svc.proto_file).unwrap(),
+            "min_role: MEMBER",
+        );
+        std::fs::write(&base_svc.proto_file, b_txt).unwrap();
+        std::fs::write(&target_svc.proto_file, t_txt).unwrap();
+
+        let base_proto_dir = base_app.root.join("proto");
+        let target_proto_dir = target_app.root.join("proto");
+        let args: Vec<String> = vec![
+            "--base".into(),
+            base_proto_dir.display().to_string(),
+            "--target".into(),
+            target_proto_dir.display().to_string(),
+            "--format".into(),
+            "markdown".into(),
+        ];
+        assert_eq!(cmd_diff(&args), ExitCode::from(1));
+
+        let m_base = diff::load_model_from_source(&base_proto_dir, None).unwrap();
+        let m_target = diff::load_model_from_source(&target_proto_dir, None).unwrap();
+        let md = diff::format_diff_markdown(&diff::diff_models(&m_base, &m_target));
+        assert_eq!(md.lines().next(), Some("<!-- vexrs-diff -->"));
+        let _ = std::fs::remove_dir_all(&tmp);
+    }
+
+    fn write_resource_stage_proto(dir: &Path, resource_type: &str) -> PathBuf {
+        let app = scaffold::scaffold_new_app("rev", dir, false).unwrap();
+        let svc = scaffold::scaffold_new_service(
+            "notes",
+            vexrs_policy::Surface::Api,
+            &app.root,
+            "app",
+            false,
+        )
+        .unwrap();
+        let proto = format!(
+            r#"syntax = "proto3";
+package app.api.notes.v1;
+import "vexrs/policy/v1/policy.proto";
+
+service NotesService {{
+  option (vexrs.policy.v1.service) = {{
+    surface: API
+    default_scope: TENANT
+  }};
+
+  rpc UpdateNote(UpdateNoteRequest) returns (UpdateNoteResponse) {{
+    option (vexrs.policy.v1.method) = {{
+      auth: REQUIRED
+      scope: TENANT
+      min_role: MEMBER
+      api_key: DENIED
+      engine: {{ stage: ENGINE_RESOURCE resource_type: "{}" }}
+    }};
+  }}
+}}
+
+message UpdateNoteRequest {{}}
+message UpdateNoteResponse {{}}
+"#,
+            resource_type
+        );
+        std::fs::write(&svc.proto_file, proto).unwrap();
+        app.root.join("proto")
+    }
+
+    #[test]
+    fn fail_on_review_fails_on_review_only_change() {
+        let tmp = temp_workspace("diff_fail_on_review");
+        let base_proto = write_resource_stage_proto(&tmp.join("base"), "App::Note");
+        let target_proto = write_resource_stage_proto(&tmp.join("target"), "App::Document");
+        let args: Vec<String> = vec![
+            "--base".into(),
+            base_proto.display().to_string(),
+            "--target".into(),
+            target_proto.display().to_string(),
+            "--fail-on".into(),
+            "review".into(),
+        ];
+        assert_eq!(cmd_diff(&args), ExitCode::from(1));
+        let _ = std::fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn fail_on_opening_ignores_review_only_change() {
+        let tmp = temp_workspace("diff_fail_on_opening_ignores_review");
+        let base_proto = write_resource_stage_proto(&tmp.join("base"), "App::Note");
+        let target_proto = write_resource_stage_proto(&tmp.join("target"), "App::Document");
+        let args: Vec<String> = vec![
+            "--base".into(),
+            base_proto.display().to_string(),
+            "--target".into(),
+            target_proto.display().to_string(),
+            "--fail-on".into(),
+            "opening".into(),
+        ];
+        assert_eq!(cmd_diff(&args), ExitCode::SUCCESS);
+        let _ = std::fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn diff_cli_protoc_flag_missing_file_exit_2() {
+        let tmp = temp_workspace("diff_protoc_missing");
+        let base_proto = write_resource_stage_proto(&tmp.join("base"), "App::Note");
+        let base_bin = tmp.join("base.bin");
+        scaffold::run_gen(&[base_proto.as_path()], &base_bin, true).unwrap();
+        let args: Vec<String> = vec![
+            "--base".into(),
+            base_bin.display().to_string(),
+            "--target".into(),
+            base_bin.display().to_string(),
+            "--protoc".into(),
+            "/caminho/inexistente/protoc".into(),
+        ];
+        assert_eq!(cmd_diff(&args), ExitCode::from(2));
+        let _ = std::fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn diff_cli_bin_inputs_do_not_need_protoc() {
+        let tmp = temp_workspace("diff_bin_no_protoc");
+        let base_proto = write_resource_stage_proto(&tmp.join("base"), "App::Note");
+        let base_bin = tmp.join("base.bin");
+        scaffold::run_gen(&[base_proto.as_path()], &base_bin, true).unwrap();
+        // Comportamento adotado: `--protoc` inválido sempre falha, mesmo com `.bin`;
+        // omitindo `--protoc`, arquivos `.bin` não dependem de `protoc` nem de `PROTOC`.
+        let args: Vec<String> = vec![
+            "--base".into(),
+            base_bin.display().to_string(),
+            "--target".into(),
+            base_bin.display().to_string(),
+        ];
+        assert_eq!(cmd_diff(&args), ExitCode::SUCCESS);
+        let _ = std::fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn diff_cli_fallback_warns_on_stderr() {
+        let tmp = temp_workspace("diff_fallback_warn");
+        let isolated = tmp.join("proto_without_policy_proto");
+        let fallback = tmp.join("proto");
+        std::fs::create_dir_all(&isolated).unwrap();
+        std::fs::create_dir_all(fallback.join("vexrs/policy/v1")).unwrap();
+        std::fs::write(
+            fallback.join("vexrs/policy/v1/policy.proto"),
+            "syntax = \"proto3\";\n",
+        )
+        .unwrap();
+        let (dirs, used_fallback) = diff::resolve_proto_dirs_with_fallback_at(&isolated, &fallback);
+        assert!(used_fallback, "esperado aviso de fallback para {:?}", dirs);
+        let (_, not_used) = diff::resolve_proto_dirs_with_fallback_at(&fallback, &fallback);
+        assert!(!not_used);
+        let _ = std::fs::remove_dir_all(&tmp);
+    }
+
+    fn run_git_test(dir: &Path, args: &[&str]) -> String {
+        let out = Command::new("git")
+            .current_dir(dir)
+            .args([
+                "-c",
+                "user.name=t",
+                "-c",
+                "user.email=t@t",
+                "-c",
+                "init.defaultBranch=main",
+                "-c",
+                "commit.gpgsign=false",
+            ])
+            .args(args)
+            .env("GIT_TERMINAL_PROMPT", "0")
+            .env("GIT_OPTIONAL_LOCKS", "0")
+            .env("LC_ALL", "C")
+            .output()
+            .expect("git");
+        assert!(
+            out.status.success(),
+            "git {:?} falhou: {}",
+            args,
+            String::from_utf8_lossy(&out.stderr)
+        );
+        String::from_utf8_lossy(&out.stdout).trim().to_string()
+    }
+
+    fn git_exists() -> bool {
+        Command::new("git")
+            .arg("--version")
+            .output()
+            .is_ok_and(|o| o.status.success())
+    }
+
+    fn write_notes_git_proto(root: &Path, min_role: &str, surface: &str) {
+        let pkg_dir = root.join("proto/app/api/notes/v1");
+        std::fs::create_dir_all(&pkg_dir).unwrap();
+        std::fs::create_dir_all(root.join("proto/vexrs/policy/v1")).unwrap();
+        let policy_proto_src = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .parent()
+            .unwrap()
+            .join("proto/vexrs/policy/v1/policy.proto");
+        std::fs::copy(
+            policy_proto_src,
+            root.join("proto/vexrs/policy/v1/policy.proto"),
+        )
+        .unwrap();
+        let content = format!(
+            r#"syntax = "proto3";
+package app.api.notes.v1;
+import "vexrs/policy/v1/policy.proto";
+
+service NotesService {{
+  option (vexrs.policy.v1.service) = {{
+    surface: {}
+    default_scope: TENANT
+  }};
+
+  rpc DeleteNote(DeleteNoteRequest) returns (DeleteNoteResponse) {{
+    option (vexrs.policy.v1.method) = {{
+      auth: REQUIRED
+      scope: TENANT
+      min_role: {}
+      api_key: DENIED
+    }};
+  }}
+}}
+
+message DeleteNoteRequest {{ string note_id = 1; }}
+message DeleteNoteResponse {{}}
+"#,
+            surface, min_role
+        );
+        std::fs::write(pkg_dir.join("notes.proto"), content).unwrap();
+    }
+
+    #[test]
+    fn diff_cli_base_ref_detects_opening_on_feature_branch() {
+        if !git_exists() {
+            eprintln!("ignorado: git ausente");
+            return;
+        }
+        let tmp = temp_workspace("diff_base_ref");
+        run_git_test(&tmp, &["init"]);
+        write_notes_git_proto(&tmp, "ADMIN_ROLE", "API");
+        run_git_test(&tmp, &["add", "."]);
+        run_git_test(&tmp, &["commit", "-m", "main"]);
+
+        run_git_test(&tmp, &["checkout", "-b", "feature"]);
+        write_notes_git_proto(&tmp, "MEMBER", "API");
+        let subdir = tmp.join("sub/nested");
+        std::fs::create_dir_all(&subdir).unwrap();
+
+        let args: Vec<String> = vec![
+            "--base-ref".into(),
+            "main".into(),
+            "--proto-path".into(),
+            "proto".into(),
+        ];
+        assert_eq!(cmd_diff_in(&args, &subdir), ExitCode::from(1));
+        let _ = std::fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn diff_cli_merge_base_avoids_false_opening() {
+        if !git_exists() {
+            eprintln!("ignorado: git ausente");
+            return;
+        }
+        let tmp = temp_workspace("diff_merge_base");
+        run_git_test(&tmp, &["init"]);
+        write_notes_git_proto(&tmp, "MEMBER", "API");
+        run_git_test(&tmp, &["add", "."]);
+        run_git_test(&tmp, &["commit", "-m", "base"]);
+
+        run_git_test(&tmp, &["checkout", "-b", "feature"]);
+        std::fs::write(tmp.join("README.md"), "feature work\n").unwrap();
+        run_git_test(&tmp, &["add", "."]);
+        run_git_test(&tmp, &["commit", "-m", "feature"]);
+
+        run_git_test(&tmp, &["checkout", "main"]);
+        // A main restringe ADMIN_ROLE -> mais restrito que MEMBER.
+        write_notes_git_proto(&tmp, "ADMIN_ROLE", "API");
+        run_git_test(&tmp, &["add", "."]);
+        run_git_test(&tmp, &["commit", "-m", "tighten-main"]);
+
+        run_git_test(&tmp, &["checkout", "feature"]);
+
+        // Com merge-base: base (MEMBER) == feature (MEMBER) -> 0
+        let args_mb: Vec<String> = vec!["--base-ref".into(), "main".into()];
+        assert_eq!(cmd_diff_in(&args_mb, &tmp), ExitCode::SUCCESS);
+
+        // Sem merge-base: compara ponta da main (ADMIN_ROLE) com feature (MEMBER) -> falso positivo [ABERTURA], exit 1!
+        let args_no_mb: Vec<String> =
+            vec!["--base-ref".into(), "main".into(), "--no-merge-base".into()];
+        assert_eq!(cmd_diff_in(&args_no_mb, &tmp), ExitCode::from(1));
+        let _ = std::fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn diff_cli_head_ref_vs_base_ref() {
+        if !git_exists() {
+            eprintln!("ignorado: git ausente");
+            return;
+        }
+        let tmp = temp_workspace("diff_head_vs_base_ref");
+        run_git_test(&tmp, &["init"]);
+        write_notes_git_proto(&tmp, "ADMIN_ROLE", "API");
+        run_git_test(&tmp, &["add", "."]);
+        run_git_test(&tmp, &["commit", "-m", "c1"]);
+        let c1 = run_git_test(&tmp, &["rev-parse", "HEAD"]);
+
+        write_notes_git_proto(&tmp, "MEMBER", "API");
+        run_git_test(&tmp, &["add", "."]);
+        run_git_test(&tmp, &["commit", "-m", "c2"]);
+        let c2 = run_git_test(&tmp, &["rev-parse", "HEAD"]);
+
+        let args: Vec<String> = vec![
+            "--base-ref".into(),
+            c1,
+            "--head-ref".into(),
+            c2,
+            "--no-merge-base".into(),
+        ];
+        assert_eq!(cmd_diff_in(&args, &tmp), ExitCode::from(1));
+        let _ = std::fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn diff_cli_rejects_mixed_modes() {
+        let tmp = temp_workspace("diff_mixed");
+        for args in [
+            vec!["--base", "a", "--base-ref", "main"],
+            vec!["--base", "a", "--target", "b", "--proto-path", "proto"],
+            vec!["--base", "a", "--target", "b", "--no-merge-base"],
+        ] {
+            let owned: Vec<String> = args.into_iter().map(String::from).collect();
+            assert_eq!(cmd_diff_in(&owned, &tmp), ExitCode::from(2));
+        }
+        let _ = std::fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn diff_cli_missing_proto_path_in_ref_exit_2() {
+        if !git_exists() {
+            eprintln!("ignorado: git ausente");
+            return;
+        }
+        let tmp = temp_workspace("diff_missing_proto_ref");
+        run_git_test(&tmp, &["init"]);
+        std::fs::write(tmp.join("README.md"), "no proto").unwrap();
+        run_git_test(&tmp, &["add", "."]);
+        run_git_test(&tmp, &["commit", "-m", "init"]);
+
+        let args: Vec<String> = vec![
+            "--base-ref".into(),
+            "main".into(),
+            "--proto-path".into(),
+            "proto".into(),
+        ];
+        assert_eq!(cmd_diff_in(&args, &tmp), ExitCode::from(2));
+        let _ = std::fs::remove_dir_all(&tmp);
+    }
+
+    fn setup_cedar_dir_pair(
+        tmp: &Path,
+        stage: &str,
+        base_cedar: &str,
+        target_cedar: &str,
+    ) -> (PathBuf, PathBuf) {
+        let base_dir = tmp.join("base");
+        let target_dir = tmp.join("target");
+        for (dir, cedar_txt) in [(&base_dir, base_cedar), (&target_dir, target_cedar)] {
+            let pkg_dir = dir.join("proto/app/api/notes/v1");
+            std::fs::create_dir_all(&pkg_dir).unwrap();
+            std::fs::create_dir_all(dir.join("proto/vexrs/policy/v1")).unwrap();
+            let policy_proto_src = Path::new(env!("CARGO_MANIFEST_DIR"))
+                .parent()
+                .unwrap()
+                .join("proto/vexrs/policy/v1/policy.proto");
+            std::fs::copy(
+                policy_proto_src,
+                dir.join("proto/vexrs/policy/v1/policy.proto"),
+            )
+            .unwrap();
+            let proto_txt = format!(
+                r#"syntax = "proto3";
+package app.api.notes.v1;
+import "vexrs/policy/v1/policy.proto";
+
+service NotesService {{
+  option (vexrs.policy.v1.service) = {{
+    surface: API
+    default_scope: TENANT
+  }};
+
+  rpc ListNotes(ListNotesRequest) returns (ListNotesResponse) {{
+    option (vexrs.policy.v1.method) = {{
+      auth: REQUIRED
+      scope: TENANT
+      min_role: MEMBER
+      api_key: DENIED
+      engine: {{ stage: {} }}
+    }};
+  }}
+}}
+
+message ListNotesRequest {{}}
+message ListNotesResponse {{}}
+"#,
+                stage
+            );
+            std::fs::write(pkg_dir.join("notes.proto"), proto_txt).unwrap();
+            let pol_dir = dir.join("policies");
+            std::fs::create_dir_all(&pol_dir).unwrap();
+            let proto_dir = dir.join("proto");
+            let schema_out = pol_dir.join("generated/vexrs.cedarschema");
+            scaffold::run_gen_cedar_schema(
+                &[proto_dir.as_path()],
+                &schema_out,
+                false,
+                &CedarSchemaOptions::default(),
+            )
+            .unwrap();
+            std::fs::write(pol_dir.join("notes.cedar"), cedar_txt).unwrap();
+        }
+        (base_dir, target_dir)
+    }
+
+    #[test]
+    fn diff_cli_engine_cedar_detects_permit_added_exit_1() {
+        let tmp = temp_workspace("diff_cedar_permit_added");
+        let base_c = r#"
+@id("notes.base")
+permit(principal is Vexrs::User, action == Vexrs::Action::"app.api.notes.v1.NotesService/ListNotes", resource is Vexrs::Tenant);
+"#;
+        let target_c = format!(
+            "{}\n@id(\"notes.extra\")\npermit(principal is Vexrs::User, action == Vexrs::Action::\"app.api.notes.v1.NotesService/ListNotes\", resource is Vexrs::Tenant);\n",
+            base_c
+        );
+        let (base_dir, target_dir) = setup_cedar_dir_pair(&tmp, "ENGINE_GATE", base_c, &target_c);
+        let args: Vec<String> = vec![
+            "--base".into(),
+            base_dir.join("proto").display().to_string(),
+            "--target".into(),
+            target_dir.join("proto").display().to_string(),
+            "--engine".into(),
+            "cedar".into(),
+            "--base-policies".into(),
+            base_dir.join("policies").display().to_string(),
+            "--target-policies".into(),
+            target_dir.join("policies").display().to_string(),
+        ];
+        assert_eq!(cmd_diff_in(&args, &tmp), ExitCode::from(1));
+        let _ = std::fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn diff_cli_without_engine_flag_warns_about_policies() {
+        let tmp = temp_workspace("diff_cedar_warn");
+        let pol = tmp.join("policies/sub");
+        std::fs::create_dir_all(&pol).unwrap();
+        std::fs::write(pol.join("notes.cedar"), "// cedar\n").unwrap();
+        assert!(diff::dir_has_cedar_policies(&tmp.join("policies")));
+        let _ = std::fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn diff_cli_engine_flags_without_engine_cedar_exit_2() {
+        let tmp = temp_workspace("diff_cedar_flags_no_engine");
+        for flag in [
+            "--base-policies",
+            "--target-policies",
+            "--base-schema",
+            "--target-schema",
+        ] {
+            let args: Vec<String> = vec![
+                "--base".into(),
+                "a".into(),
+                "--target".into(),
+                "b".into(),
+                flag.into(),
+                "policies".into(),
+            ];
+            assert_eq!(cmd_diff_in(&args, &tmp), ExitCode::from(2));
+        }
+        let _ = std::fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn diff_cli_invalid_cedar_snapshot_exit_2() {
+        let tmp = temp_workspace("diff_cedar_invalid");
+        let ok_c = r#"
+@id("notes.base")
+permit(principal is Vexrs::User, action == Vexrs::Action::"app.api.notes.v1.NotesService/ListNotes", resource is Vexrs::Tenant);
+"#;
+        let bad_c = "permit( invalid cedar syntax ;;;";
+        let (base_dir, target_dir) = setup_cedar_dir_pair(&tmp, "ENGINE_GATE", ok_c, bad_c);
+        let args: Vec<String> = vec![
+            "--base".into(),
+            base_dir.join("proto").display().to_string(),
+            "--target".into(),
+            target_dir.join("proto").display().to_string(),
+            "--engine".into(),
+            "cedar".into(),
+            "--base-policies".into(),
+            base_dir.join("policies").display().to_string(),
+            "--target-policies".into(),
+            target_dir.join("policies").display().to_string(),
+        ];
+        assert_eq!(cmd_diff_in(&args, &tmp), ExitCode::from(2));
+        let _ = std::fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn diff_cli_engine_stage_to_off_with_forbid_flags_cedar_forbids_inactive() {
+        let tmp = temp_workspace("diff_cedar_forbids_inactive");
+        let base_c = r#"
+@id("notes.allow")
+permit(principal is Vexrs::User, action == Vexrs::Action::"app.api.notes.v1.NotesService/ListNotes", resource is Vexrs::Tenant);
+@id("notes.deny")
+forbid(principal is Vexrs::User, action == Vexrs::Action::"app.api.notes.v1.NotesService/ListNotes", resource is Vexrs::Tenant);
+"#;
+        let (base_dir, target_dir) = setup_cedar_dir_pair(&tmp, "ENGINE_GATE", base_c, base_c);
+        // Troca target para ENGINE_OFF
+        let target_proto =
+            std::fs::read_to_string(target_dir.join("proto/app/api/notes/v1/notes.proto"))
+                .unwrap()
+                .replace("ENGINE_GATE", "ENGINE_OFF");
+        std::fs::write(
+            target_dir.join("proto/app/api/notes/v1/notes.proto"),
+            target_proto,
+        )
+        .unwrap();
+
+        let m_base = diff::load_model_from_source(&base_dir.join("proto"), None).unwrap();
+        let m_target = diff::load_model_from_source(&target_dir.join("proto"), None).unwrap();
+        let s_base = load_and_validate_snapshot(
+            &SchemaSource::files(collect_schema_files(&base_dir.join("policies")).unwrap()),
+            &PolicySource::dir(base_dir.join("policies")),
+            &EngineLimits::default(),
+            false,
+        )
+        .unwrap();
+        let s_target = load_and_validate_snapshot(
+            &SchemaSource::files(collect_schema_files(&target_dir.join("policies")).unwrap()),
+            &PolicySource::dir(target_dir.join("policies")),
+            &EngineLimits::default(),
+            false,
+        )
+        .unwrap();
+
+        let report =
+            diff::diff_models_with_cedar(&m_base, &m_target, Some(&s_base), Some(&s_target));
+        let text = report.to_string();
+        assert!(
+            text.contains("cedar_forbids_inativos: 1 -> 0 aplicados [ABERTURA]"),
+            "{}",
+            text
+        );
+        let _ = std::fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn diff_json_has_cedar_key_only_with_engine() {
+        let tmp = temp_workspace("diff_cedar_json_key");
+        let base_c = r#"
+@id("notes.base")
+permit(principal is Vexrs::User, action == Vexrs::Action::"app.api.notes.v1.NotesService/ListNotes", resource is Vexrs::Tenant);
+"#;
+        let (base_dir, target_dir) = setup_cedar_dir_pair(&tmp, "ENGINE_GATE", base_c, base_c);
+        let m_base = diff::load_model_from_source(&base_dir.join("proto"), None).unwrap();
+        let m_target = diff::load_model_from_source(&target_dir.join("proto"), None).unwrap();
+        let plain_json = diff::format_diff_json(&diff::diff_models(&m_base, &m_target));
+        assert!(!plain_json.contains("\"cedar\""), "{}", plain_json);
+
+        let snap = load_and_validate_snapshot(
+            &SchemaSource::files(collect_schema_files(&base_dir.join("policies")).unwrap()),
+            &PolicySource::dir(base_dir.join("policies")),
+            &EngineLimits::default(),
+            false,
+        )
+        .unwrap();
+        let engine_json = diff::format_diff_json(&diff::diff_models_with_cedar(
+            &m_base,
+            &m_target,
+            Some(&snap),
+            Some(&snap),
+        ));
+        assert!(engine_json.contains("\"cedar\""), "{}", engine_json);
+        let _ = std::fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn diff_markdown_has_cedar_section_only_with_engine() {
+        let tmp = temp_workspace("diff_cedar_md_sec");
+        let base_c = r#"
+@id("notes.base")
+permit(principal is Vexrs::User, action == Vexrs::Action::"app.api.notes.v1.NotesService/ListNotes", resource is Vexrs::Tenant);
+"#;
+        let target_c = format!(
+            "{}\n@id(\"notes.extra\")\npermit(principal is Vexrs::User, action == Vexrs::Action::\"app.api.notes.v1.NotesService/ListNotes\", resource is Vexrs::Tenant);\n",
+            base_c
+        );
+        let (base_dir, target_dir) = setup_cedar_dir_pair(&tmp, "ENGINE_GATE", base_c, &target_c);
+        let m_base = diff::load_model_from_source(&base_dir.join("proto"), None).unwrap();
+        let m_target = diff::load_model_from_source(&target_dir.join("proto"), None).unwrap();
+        let plain_md = diff::format_diff_markdown(&diff::diff_models(&m_base, &m_target));
+        assert!(!plain_md.contains("### Políticas Cedar"), "{}", plain_md);
+
+        let s_base = load_and_validate_snapshot(
+            &SchemaSource::files(collect_schema_files(&base_dir.join("policies")).unwrap()),
+            &PolicySource::dir(base_dir.join("policies")),
+            &EngineLimits::default(),
+            false,
+        )
+        .unwrap();
+        let s_target = load_and_validate_snapshot(
+            &SchemaSource::files(collect_schema_files(&target_dir.join("policies")).unwrap()),
+            &PolicySource::dir(target_dir.join("policies")),
+            &EngineLimits::default(),
+            false,
+        )
+        .unwrap();
+        let engine_md = diff::format_diff_markdown(&diff::diff_models_with_cedar(
+            &m_base,
+            &m_target,
+            Some(&s_base),
+            Some(&s_target),
+        ));
+        assert!(engine_md.contains("### Políticas Cedar"), "{}", engine_md);
+        let _ = std::fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn diff_cli_base_ref_includes_cedar_from_ref() {
+        if !git_exists() {
+            eprintln!("ignorado: git ausente");
+            return;
+        }
+        let tmp = temp_workspace("diff_cedar_base_ref");
+        run_git_test(&tmp, &["init"]);
+        let base_c = r#"
+@id("notes.base")
+permit(principal is Vexrs::User, action == Vexrs::Action::"app.api.notes.v1.NotesService/ListNotes", resource is Vexrs::Tenant);
+"#;
+        let (base_dir, _) = setup_cedar_dir_pair(&tmp.join("_seed"), "ENGINE_GATE", base_c, base_c);
+        // Copia proto/ e policies/ para a raiz do repo git
+        scaffold::run_gen_cedar_schema(
+            &[base_dir.join("proto").as_path()],
+            &tmp.join("policies/generated/vexrs.cedarschema"),
+            false,
+            &CedarSchemaOptions::default(),
+        )
+        .unwrap();
+        std::fs::create_dir_all(tmp.join("proto/app/api/notes/v1")).unwrap();
+        std::fs::create_dir_all(tmp.join("proto/vexrs/policy/v1")).unwrap();
+        std::fs::copy(
+            base_dir.join("proto/app/api/notes/v1/notes.proto"),
+            tmp.join("proto/app/api/notes/v1/notes.proto"),
+        )
+        .unwrap();
+        std::fs::copy(
+            base_dir.join("proto/vexrs/policy/v1/policy.proto"),
+            tmp.join("proto/vexrs/policy/v1/policy.proto"),
+        )
+        .unwrap();
+        std::fs::write(tmp.join("policies/notes.cedar"), base_c).unwrap();
+        let _ = std::fs::remove_dir_all(tmp.join("_seed"));
+
+        run_git_test(&tmp, &["add", "."]);
+        run_git_test(&tmp, &["commit", "-m", "main-cedar"]);
+
+        // Na feature branch, sem alterar .proto, adiciona novo permit na árvore de trabalho
+        run_git_test(&tmp, &["checkout", "-b", "feat"]);
+        let new_c = format!(
+            "{}\n@id(\"notes.extra\")\npermit(principal is Vexrs::User, action == Vexrs::Action::\"app.api.notes.v1.NotesService/ListNotes\", resource is Vexrs::Tenant);\n",
+            base_c
+        );
+        std::fs::write(tmp.join("policies/notes.cedar"), new_c).unwrap();
+
+        let args: Vec<String> = vec![
+            "--base-ref".into(),
+            "main".into(),
+            "--engine".into(),
+            "cedar".into(),
+            "--policies-path".into(),
+            "policies".into(),
+        ];
+        assert_eq!(cmd_diff_in(&args, &tmp), ExitCode::from(1));
         let _ = std::fs::remove_dir_all(&tmp);
     }
 }
