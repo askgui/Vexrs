@@ -27,6 +27,8 @@ use vexrs_policy::{
 use crate::auth::{matching_authenticators, AuthError, CredentialKind, CredentialMode, HeaderView};
 use crate::builder::Vexrs;
 use crate::context::RequestedContext;
+#[cfg(feature = "diagnostics")]
+use crate::diagnostics::{Stage, StageOutcome};
 use crate::engine::{
     AuthzHandle, AuthzHandleContext, EngineDecision, EngineEnforcement, EngineQuery,
 };
@@ -89,15 +91,21 @@ where
 
         Box::pin(async move {
             if let Err(status) = check_protocol_version(req.headers()) {
+                stage!(vexrs, Stage::Version, StageOutcome::Fail);
+                stage!(vexrs, Stage::ErrorLayer, StageOutcome::Pass);
+                stage!(vexrs, Stage::Response, StageOutcome::Fail);
                 return Ok(with_protocol_version(
                     status.into_http::<tonic::body::Body>(),
                 ));
             }
+            stage!(vexrs, Stage::Version, StageOutcome::Pass);
 
             let path = req.uri().path().to_string();
             let outcome = match authorize_outcome(&vexrs, &path, req.headers()).await {
                 Ok(o) => o,
                 Err(status) => {
+                    stage!(vexrs, Stage::ErrorLayer, StageOutcome::Pass);
+                    stage!(vexrs, Stage::Response, StageOutcome::Fail);
                     return Ok(with_protocol_version(
                         status.into_http::<tonic::body::Body>(),
                     ));
@@ -119,6 +127,7 @@ where
                 if let RateLimitDecision::Exceeded { retry_after_secs } =
                     vexrs.rate_limiter().check_and_record(&bucket, limit).await
                 {
+                    stage!(vexrs, Stage::RateLimit, StageOutcome::Fail);
                     let mut status = Status::resource_exhausted("limite de requisições excedido");
                     if let Ok(val) = MetadataValue::try_from(retry_after_secs.to_string()) {
                         status
@@ -139,14 +148,21 @@ where
                         status,
                         outcome.state.as_ref(),
                     );
+                    stage!(vexrs, Stage::ErrorLayer, StageOutcome::Pass);
+                    stage!(vexrs, Stage::Response, StageOutcome::Fail);
                     return Ok(with_protocol_version(
                         err_status.into_http::<tonic::body::Body>(),
                     ));
                 }
+                stage!(vexrs, Stage::RateLimit, StageOutcome::Pass);
+            } else {
+                stage!(vexrs, Stage::RateLimit, StageOutcome::Skip);
             }
 
             // Stage 7b: Pluggable authorization engine (GATE)
             if let Err(err_status) = check_engine_gate(&vexrs, &outcome).await {
+                stage!(vexrs, Stage::ErrorLayer, StageOutcome::Pass);
+                stage!(vexrs, Stage::Response, StageOutcome::Fail);
                 return Ok(with_protocol_version(
                     err_status.into_http::<tonic::body::Body>(),
                 ));
@@ -155,6 +171,7 @@ where
             // Prepare AuthzHandle when stage includes RESOURCE (before Stage 8/handler).
             let resource_guard = if outcome.engine_stage.includes_resource() {
                 let Some(state) = outcome.state.as_ref() else {
+                    stage!(vexrs, Stage::EngineResource, StageOutcome::Fail);
                     let meta = PolicyMeta {
                         surface: Some(outcome.surface),
                         scope: Some(outcome.scope),
@@ -172,6 +189,8 @@ where
                             engine: EngineEventMeta::default(),
                         },
                     );
+                    stage!(vexrs, Stage::ErrorLayer, StageOutcome::Pass);
+                    stage!(vexrs, Stage::Response, StageOutcome::Fail);
                     return Ok(with_protocol_version(
                         Status::internal("internal error").into_http::<tonic::body::Body>(),
                     ));
@@ -196,6 +215,7 @@ where
                     },
                     consulted.clone(),
                 ) else {
+                    stage!(vexrs, Stage::EngineResource, StageOutcome::Fail);
                     let meta = PolicyMeta {
                         surface: Some(outcome.surface),
                         scope: Some(outcome.scope),
@@ -213,6 +233,8 @@ where
                             engine: EngineEventMeta::default(),
                         },
                     );
+                    stage!(vexrs, Stage::ErrorLayer, StageOutcome::Pass);
+                    stage!(vexrs, Stage::Response, StageOutcome::Fail);
                     return Ok(with_protocol_version(
                         Status::internal("internal error").into_http::<tonic::body::Body>(),
                     ));
@@ -220,6 +242,7 @@ where
                 req.extensions_mut().insert(handle);
                 Some(consulted)
             } else {
+                stage!(vexrs, Stage::EngineResource, StageOutcome::Skip);
                 None
             };
 
@@ -232,6 +255,9 @@ where
                 let valid = match validate_idempotency_key(&raw_key) {
                     Ok(k) => k,
                     Err(msg) => {
+                        stage!(vexrs, Stage::Idempotency, StageOutcome::Fail);
+                        stage!(vexrs, Stage::ErrorLayer, StageOutcome::Pass);
+                        stage!(vexrs, Stage::Response, StageOutcome::Fail);
                         return Ok(with_protocol_version(
                             Status::invalid_argument(msg).into_http::<tonic::body::Body>(),
                         ));
@@ -243,6 +269,7 @@ where
                         IdempotencyKey::from_state(&outcome.method, valid, outcome.state.as_ref());
                     match vexrs.idempotency_store().acquire(&key).await {
                         IdempotencyLookup::Hit(cached) => {
+                            stage!(vexrs, Stage::Idempotency, StageOutcome::Pass);
                             emit_allow(
                                 &vexrs,
                                 &outcome.method,
@@ -251,9 +278,14 @@ where
                                 outcome.required_role,
                                 outcome.state.as_ref(),
                             );
-                            return Ok(with_protocol_version(build_replayed_response(cached)));
+                            stage!(vexrs, Stage::Handler, StageOutcome::Skip);
+                            let resp = build_replayed_response(cached);
+                            stage!(vexrs, Stage::ErrorLayer, StageOutcome::Pass);
+                            stage!(vexrs, Stage::Response, StageOutcome::Pass);
+                            return Ok(with_protocol_version(resp));
                         }
                         IdempotencyLookup::InFlight => {
+                            stage!(vexrs, Stage::Idempotency, StageOutcome::Fail);
                             let mut status = Status::aborted("requisição idêntica em andamento");
                             status.metadata_mut().insert(
                                 MetadataKey::from_static(headers::RETRY_AFTER),
@@ -273,15 +305,22 @@ where
                                 status,
                                 outcome.state.as_ref(),
                             );
+                            stage!(vexrs, Stage::ErrorLayer, StageOutcome::Pass);
+                            stage!(vexrs, Stage::Response, StageOutcome::Fail);
                             return Ok(with_protocol_version(
                                 err_status.into_http::<tonic::body::Body>(),
                             ));
                         }
                         IdempotencyLookup::Acquired => {
+                            stage!(vexrs, Stage::Idempotency, StageOutcome::Pass);
                             acquired_key = Some(key);
                         }
                     }
+                } else {
+                    stage!(vexrs, Stage::Idempotency, StageOutcome::Skip);
                 }
+            } else {
+                stage!(vexrs, Stage::Idempotency, StageOutcome::Skip);
             }
 
             emit_allow(
@@ -295,16 +334,43 @@ where
 
             let Some(idem_key) = acquired_key else {
                 let Ok(resp) = inner.call(req).await;
+                let ok = is_grpc_header_success(resp.status(), resp.headers());
+                stage!(
+                    vexrs,
+                    Stage::Handler,
+                    if ok {
+                        StageOutcome::Pass
+                    } else {
+                        StageOutcome::Fail
+                    }
+                );
                 if let Some(ref consulted) = resource_guard {
-                    if is_grpc_header_success(resp.status(), resp.headers())
-                        && !consulted.load(Ordering::SeqCst)
-                    {
-                        return Ok(with_protocol_version(
-                            handle_engine_not_consulted(&vexrs, &outcome)
-                                .into_http::<tonic::body::Body>(),
-                        ));
+                    if ok && !consulted.load(Ordering::SeqCst) {
+                        stage!(vexrs, Stage::EngineResource, StageOutcome::Fail);
+                        let st = handle_engine_not_consulted(&vexrs, &outcome);
+                        stage!(vexrs, Stage::ErrorLayer, StageOutcome::Pass);
+                        stage!(vexrs, Stage::Response, StageOutcome::Fail);
+                        return Ok(with_protocol_version(st.into_http::<tonic::body::Body>()));
                     }
                 }
+                stage!(
+                    vexrs,
+                    Stage::ErrorLayer,
+                    if resp.headers().contains_key(headers::SOURCE_DETAILS_BIN) {
+                        StageOutcome::Fail
+                    } else {
+                        StageOutcome::Pass
+                    }
+                );
+                stage!(
+                    vexrs,
+                    Stage::Response,
+                    if ok {
+                        StageOutcome::Pass
+                    } else {
+                        StageOutcome::Fail
+                    }
+                );
                 return Ok(with_protocol_version(resp));
             };
 
@@ -313,7 +379,10 @@ where
             let collected = match body.collect().await {
                 Ok(c) => c,
                 Err(_) => {
+                    stage!(vexrs, Stage::Handler, StageOutcome::Fail);
                     vexrs.idempotency_store().release(&idem_key).await;
+                    stage!(vexrs, Stage::ErrorLayer, StageOutcome::Pass);
+                    stage!(vexrs, Stage::Response, StageOutcome::Fail);
                     return Ok(with_protocol_version(
                         Status::internal("internal error").into_http::<tonic::body::Body>(),
                     ));
@@ -322,15 +391,26 @@ where
 
             let trailers = collected.trailers().cloned();
             let body_bytes = collected.to_bytes();
+            let ok = is_cacheable_grpc_success(parts.status, &parts.headers, trailers.as_ref());
+            stage!(
+                vexrs,
+                Stage::Handler,
+                if ok {
+                    StageOutcome::Pass
+                } else {
+                    StageOutcome::Fail
+                }
+            );
 
-            if is_cacheable_grpc_success(parts.status, &parts.headers, trailers.as_ref()) {
+            if ok {
                 if let Some(ref consulted) = resource_guard {
                     if !consulted.load(Ordering::SeqCst) {
+                        stage!(vexrs, Stage::EngineResource, StageOutcome::Fail);
                         vexrs.idempotency_store().release(&idem_key).await;
-                        return Ok(with_protocol_version(
-                            handle_engine_not_consulted(&vexrs, &outcome)
-                                .into_http::<tonic::body::Body>(),
-                        ));
+                        let st = handle_engine_not_consulted(&vexrs, &outcome);
+                        stage!(vexrs, Stage::ErrorLayer, StageOutcome::Pass);
+                        stage!(vexrs, Stage::Response, StageOutcome::Fail);
+                        return Ok(with_protocol_version(st.into_http::<tonic::body::Body>()));
                     }
                 }
                 let cached = CachedResponse {
@@ -343,6 +423,30 @@ where
             } else {
                 vexrs.idempotency_store().release(&idem_key).await;
             }
+
+            stage!(
+                vexrs,
+                Stage::ErrorLayer,
+                if parts.headers.contains_key(headers::SOURCE_DETAILS_BIN)
+                    || trailers
+                        .as_ref()
+                        .map(|t| t.contains_key(headers::SOURCE_DETAILS_BIN))
+                        .unwrap_or(false)
+                {
+                    StageOutcome::Fail
+                } else {
+                    StageOutcome::Pass
+                }
+            );
+            stage!(
+                vexrs,
+                Stage::Response,
+                if ok {
+                    StageOutcome::Pass
+                } else {
+                    StageOutcome::Fail
+                }
+            );
 
             let rebuilt_body = tonic::body::Body::new(BufferedGrpcBody {
                 data: Some(body_bytes),
@@ -768,6 +872,7 @@ struct AuthOutcome {
 
 async fn check_engine_gate(vexrs: &Vexrs, outcome: &AuthOutcome) -> Result<(), Status> {
     if !outcome.engine_stage.includes_gate() {
+        stage!(vexrs, Stage::EngineGate, StageOutcome::Skip);
         return Ok(());
     }
 
@@ -778,6 +883,7 @@ async fn check_engine_gate(vexrs: &Vexrs, outcome: &AuthOutcome) -> Result<(), S
     };
 
     let Some(engine) = vexrs.engine() else {
+        stage!(vexrs, Stage::EngineGate, StageOutcome::Fail);
         emit_security_event(
             vexrs,
             SecurityEventArgs {
@@ -794,6 +900,7 @@ async fn check_engine_gate(vexrs: &Vexrs, outcome: &AuthOutcome) -> Result<(), S
     };
 
     let Some(state) = outcome.state.as_ref() else {
+        stage!(vexrs, Stage::EngineGate, StageOutcome::Fail);
         emit_security_event(
             vexrs,
             SecurityEventArgs {
@@ -831,6 +938,7 @@ async fn check_engine_gate(vexrs: &Vexrs, outcome: &AuthOutcome) -> Result<(), S
 
     match decision {
         Ok(EngineDecision::Allow { determining }) => {
+            stage!(vexrs, Stage::EngineGate, StageOutcome::Pass);
             if vexrs.emit_allow_events() {
                 emit_security_event(
                     vexrs,
@@ -867,8 +975,10 @@ async fn check_engine_gate(vexrs: &Vexrs, outcome: &AuthOutcome) -> Result<(), S
                 },
             );
             if shadow {
+                stage!(vexrs, Stage::EngineGate, StageOutcome::Pass);
                 Ok(())
             } else {
+                stage!(vexrs, Stage::EngineGate, StageOutcome::Fail);
                 Err(Status::permission_denied("operação não permitida"))
             }
         }
@@ -889,8 +999,10 @@ async fn check_engine_gate(vexrs: &Vexrs, outcome: &AuthOutcome) -> Result<(), S
                 },
             );
             if shadow {
+                stage!(vexrs, Stage::EngineGate, StageOutcome::Pass);
                 Ok(())
             } else {
+                stage!(vexrs, Stage::EngineGate, StageOutcome::Fail);
                 Err(Status::internal("internal error"))
             }
         }
@@ -975,7 +1087,9 @@ async fn authorize_outcome(
     };
 
     if method_policy.auth == Auth::Anonymous {
+        stage!(vexrs, Stage::Credential, StageOutcome::Skip);
         if surface == Surface::Internal {
+            stage!(vexrs, Stage::Surface, StageOutcome::Fail);
             return Err(deny(
                 vexrs,
                 &full_method,
@@ -986,6 +1100,7 @@ async fn authorize_outcome(
                 None,
             ));
         }
+        stage!(vexrs, Stage::Surface, StageOutcome::Pass);
         return Ok(AuthOutcome {
             state: None,
             method: full_method,
@@ -998,6 +1113,7 @@ async fn authorize_outcome(
     }
 
     if method_policy.auth != Auth::Required {
+        stage!(vexrs, Stage::Credential, StageOutcome::Fail);
         return Err(deny(
             vexrs,
             &full_method,
@@ -1017,8 +1133,12 @@ async fn authorize_outcome(
     };
 
     let auth = match pick_from_headers(vexrs, headers_map) {
-        Ok(Some(a)) => a,
+        Ok(Some(a)) => {
+            stage!(vexrs, Stage::Credential, StageOutcome::Pass);
+            a
+        }
         Ok(None) => {
+            stage!(vexrs, Stage::Credential, StageOutcome::Fail);
             return Err(deny(
                 vexrs,
                 &full_method,
@@ -1030,6 +1150,7 @@ async fn authorize_outcome(
             ));
         }
         Err((reason, status)) => {
+            stage!(vexrs, Stage::Credential, StageOutcome::Fail);
             return Err(deny(
                 vexrs,
                 &full_method,
@@ -1043,8 +1164,12 @@ async fn authorize_outcome(
     };
 
     let principal = match auth.authenticate(headers_map).await {
-        Ok(p) => p,
+        Ok(p) => {
+            stage!(vexrs, Stage::Authenticate, StageOutcome::Pass);
+            p
+        }
         Err(AuthError::Unauthenticated(_)) => {
+            stage!(vexrs, Stage::Authenticate, StageOutcome::Fail);
             return Err(deny(
                 vexrs,
                 &full_method,
@@ -1056,6 +1181,7 @@ async fn authorize_outcome(
             ));
         }
         Err(AuthError::PermissionDenied(_)) => {
+            stage!(vexrs, Stage::Authenticate, StageOutcome::Fail);
             return Err(deny(
                 vexrs,
                 &full_method,
@@ -1068,21 +1194,31 @@ async fn authorize_outcome(
         }
     };
 
-    if principal.kind == CredentialKind::ApiKey && method_policy.api_key != ApiKeyAccess::Allowed {
-        return Err(deny(
-            vexrs,
-            &full_method,
-            meta,
-            "policy",
-            ReasonCode::ApiKeyDenied,
-            Status::permission_denied("API key não permitida neste método"),
-            None,
-        ));
+    if principal.kind == CredentialKind::ApiKey {
+        if method_policy.api_key != ApiKeyAccess::Allowed {
+            stage!(vexrs, Stage::ApiKey, StageOutcome::Fail);
+            return Err(deny(
+                vexrs,
+                &full_method,
+                meta,
+                "policy",
+                ReasonCode::ApiKeyDenied,
+                Status::permission_denied("API key não permitida neste método"),
+                None,
+            ));
+        }
+        stage!(vexrs, Stage::ApiKey, StageOutcome::Pass);
+    } else {
+        stage!(vexrs, Stage::ApiKey, StageOutcome::Skip);
     }
 
     let requested_ctx = match parse_requested_context(headers_map, scope) {
-        Ok(c) => c,
+        Ok(c) => {
+            stage!(vexrs, Stage::Context, StageOutcome::Pass);
+            c
+        }
         Err((reason, status)) => {
+            stage!(vexrs, Stage::Context, StageOutcome::Fail);
             return Err(deny(
                 vexrs,
                 &full_method,
@@ -1096,8 +1232,12 @@ async fn authorize_outcome(
     };
 
     let state = match vexrs.resolver().resolve(&principal, &requested_ctx).await {
-        Ok(s) => s,
+        Ok(s) => {
+            stage!(vexrs, Stage::Membership, StageOutcome::Pass);
+            s
+        }
         Err(AuthError::Unauthenticated(_)) => {
+            stage!(vexrs, Stage::Membership, StageOutcome::Fail);
             return Err(deny(
                 vexrs,
                 &full_method,
@@ -1109,6 +1249,7 @@ async fn authorize_outcome(
             ));
         }
         Err(AuthError::PermissionDenied(_)) => {
+            stage!(vexrs, Stage::Membership, StageOutcome::Fail);
             return Err(deny(
                 vexrs,
                 &full_method,
@@ -1122,8 +1263,12 @@ async fn authorize_outcome(
     };
 
     let state_role = match state_matches_scope_and_surface(&state, surface, scope) {
-        Ok(r) => r,
+        Ok(r) => {
+            stage!(vexrs, Stage::Surface, StageOutcome::Pass);
+            r
+        }
         Err(reason) => {
+            stage!(vexrs, Stage::Surface, StageOutcome::Fail);
             return Err(deny(
                 vexrs,
                 &full_method,
@@ -1137,6 +1282,7 @@ async fn authorize_outcome(
     };
 
     let Some(required_role) = to_core_role(method_policy.min_role) else {
+        stage!(vexrs, Stage::Role, StageOutcome::Fail);
         return Err(deny(
             vexrs,
             &full_method,
@@ -1149,6 +1295,7 @@ async fn authorize_outcome(
     };
 
     if surface == Surface::Admin && state_role != Role::PlatformAdmin {
+        stage!(vexrs, Stage::Role, StageOutcome::Fail);
         return Err(deny(
             vexrs,
             &full_method,
@@ -1161,6 +1308,7 @@ async fn authorize_outcome(
     }
 
     if !state_role.satisfies(required_role) {
+        stage!(vexrs, Stage::Role, StageOutcome::Fail);
         return Err(deny(
             vexrs,
             &full_method,
@@ -1171,6 +1319,7 @@ async fn authorize_outcome(
             Some(&state),
         ));
     }
+    stage!(vexrs, Stage::Role, StageOutcome::Pass);
 
     Ok(AuthOutcome {
         state: Some(state),

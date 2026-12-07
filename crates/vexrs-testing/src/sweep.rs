@@ -17,9 +17,9 @@ use vexrs_core::Role;
 use vexrs_errors::Code;
 use vexrs_policy::{
     explain, format_explain, ApiKeyAccess, Auth, ExplainRequest, ExplainResult, MinRole, Scope,
-    SimulatedActor,
+    SimulatedActor, StepStatus,
 };
-use vexrs_server::{Decision, ReasonCode, SecurityEvent};
+use vexrs_server::{Decision, ReasonCode, SecurityEvent, Stage, StageOutcome, StageRecord};
 
 use crate::{to_core_role, MethodEntry, TestApp, TestIdentity};
 
@@ -265,6 +265,7 @@ pub struct SweepCell {
     pub findings: Vec<Finding>,
     pub notes: Vec<Note>,
     pub culprit: Culprit,
+    pub stages: Vec<StageRecord>,
 }
 
 /// Relatório completo da varredura.
@@ -387,6 +388,11 @@ impl fmt::Display for SweepReport {
             writeln!(f, "{}  {}  como {}", tag, cell.method, cell.probe)?;
             writeln!(f, "  explain: {}   obtido: {:?}", expected, cell.got)?;
             writeln!(f, "  culpado: {}", cell.culprit)?;
+            if !failing.is_empty() {
+                if let Some(div_stage) = first_divergent_stage(&cell.expected, &cell.stages) {
+                    writeln!(f, "  etapa divergente: {:?}", div_stage)?;
+                }
+            }
             for finding in failing.iter().chain(warning.iter()) {
                 writeln!(f, "  - {}", finding)?;
             }
@@ -756,6 +762,77 @@ pub fn classify(
     Culprit::None
 }
 
+fn stages_for_explain_step(step_stage: &str) -> &'static [Stage] {
+    match step_stage {
+        "Autenticação" => &[Stage::Credential, Stage::Authenticate],
+        "API key" => &[Stage::ApiKey],
+        "Pertencimento ao escopo" => &[Stage::Context, Stage::Membership],
+        "Superfície" => &[Stage::Surface],
+        "Papel mínimo" => &[Stage::Role],
+        "Política" => &[Stage::Surface, Stage::Role],
+        _ => &[],
+    }
+}
+
+/// Compara as etapas previstas por `explain` com o trace gravado pelo gate e devolve
+/// a primeira [`Stage`] onde os dois divergem (ADR 032, fase 4).
+pub fn first_divergent_stage(expected: &ExplainResult, stages: &[StageRecord]) -> Option<Stage> {
+    if stages.is_empty() {
+        return None;
+    }
+
+    for step in &expected.steps {
+        if step.status == StepStatus::Skip {
+            continue;
+        }
+        let mapped = stages_for_explain_step(step.stage);
+        if mapped.is_empty() {
+            continue;
+        }
+        let matched: Vec<&StageRecord> = stages
+            .iter()
+            .filter(|r| mapped.contains(&r.stage))
+            .collect();
+
+        match step.status {
+            StepStatus::Pass => {
+                if let Some(failed) = matched.iter().find(|r| r.outcome == StageOutcome::Fail) {
+                    return Some(failed.stage);
+                }
+                if matched.is_empty() {
+                    if let Some(earlier_fail) =
+                        stages.iter().find(|r| r.outcome == StageOutcome::Fail)
+                    {
+                        return Some(earlier_fail.stage);
+                    }
+                }
+            }
+            StepStatus::Fail => {
+                let any_failed = matched.iter().any(|r| r.outcome == StageOutcome::Fail);
+                if !any_failed {
+                    if let Some(earlier_fail) =
+                        stages.iter().find(|r| r.outcome == StageOutcome::Fail)
+                    {
+                        return Some(earlier_fail.stage);
+                    }
+                    if let Some(passed) = matched.iter().find(|r| r.outcome == StageOutcome::Pass) {
+                        return Some(passed.stage);
+                    }
+                    return Some(mapped[0]);
+                }
+                return None;
+            }
+            StepStatus::Skip => {}
+        }
+    }
+
+    if let Some(failed) = stages.iter().find(|r| r.outcome == StageOutcome::Fail) {
+        return Some(failed.stage);
+    }
+
+    None
+}
+
 impl<S> TestApp<S>
 where
     S: Service<
@@ -794,12 +871,14 @@ where
                 );
 
                 let before = self.events.events().len();
+                let before_stages = self.stages.lock().unwrap().len();
                 let resp = self
                     .call(&m.full_name)
                     .with_identity(identity_for(probe, context.clone(), opts))
                     .send()
                     .await;
                 let events = self.events.events()[before..].to_vec();
+                let stages = self.stages.lock().unwrap()[before_stages..].to_vec();
                 let got = resp.code();
 
                 let (findings, notes) = evaluate(
@@ -820,6 +899,7 @@ where
                     findings,
                     notes,
                     culprit,
+                    stages,
                 });
             }
         }
@@ -1009,6 +1089,7 @@ mod tests {
             }],
             notes: Vec::new(),
             culprit: Culprit::IdentityResolution,
+            stages: Vec::new(),
         };
         let strict = SweepReport {
             cells: vec![cell.clone()],
@@ -1342,6 +1423,7 @@ mod tests {
             }],
             notes: Vec::new(),
             culprit: Culprit::StaticPolicy,
+            stages: Vec::new(),
         };
         let cell_clean = SweepCell {
             method: "svc/B".to_string(),
@@ -1352,6 +1434,7 @@ mod tests {
             findings: Vec::new(),
             notes: Vec::new(),
             culprit: Culprit::None,
+            stages: Vec::new(),
         };
         let report = SweepReport {
             cells: vec![cell_policy, cell_clean],
@@ -1363,5 +1446,148 @@ mod tests {
         let counts = report.by_culprit();
         assert_eq!(counts.get("StaticPolicy"), Some(&1));
         assert!(!counts.contains_key("None"));
+    }
+
+    #[test]
+    fn first_divergent_stage_finds_matching_and_diverging_stages() {
+        use vexrs_policy::ExplainStep;
+
+        let expected_role_deny = ExplainResult {
+            allowed: false,
+            reason_code: Some("INSUFFICIENT_ROLE"),
+            steps: vec![
+                ExplainStep {
+                    status: StepStatus::Pass,
+                    stage: "Autenticação",
+                    detail: String::new(),
+                },
+                ExplainStep {
+                    status: StepStatus::Pass,
+                    stage: "Pertencimento ao escopo",
+                    detail: String::new(),
+                },
+                ExplainStep {
+                    status: StepStatus::Fail,
+                    stage: "Papel mínimo",
+                    detail: String::new(),
+                },
+            ],
+        };
+
+        // Quando gate e explain concordam no papel, não há etapa divergente.
+        let matching = vec![
+            StageRecord {
+                stage: Stage::Credential,
+                outcome: StageOutcome::Pass,
+                seq: 0,
+            },
+            StageRecord {
+                stage: Stage::Authenticate,
+                outcome: StageOutcome::Pass,
+                seq: 1,
+            },
+            StageRecord {
+                stage: Stage::Context,
+                outcome: StageOutcome::Pass,
+                seq: 2,
+            },
+            StageRecord {
+                stage: Stage::Membership,
+                outcome: StageOutcome::Pass,
+                seq: 3,
+            },
+            StageRecord {
+                stage: Stage::Role,
+                outcome: StageOutcome::Fail,
+                seq: 4,
+            },
+        ];
+        assert_eq!(first_divergent_stage(&expected_role_deny, &matching), None);
+
+        // Quando o gate falha antes em Membership, aponta Stage::Membership.
+        let membership_failed = vec![
+            StageRecord {
+                stage: Stage::Credential,
+                outcome: StageOutcome::Pass,
+                seq: 0,
+            },
+            StageRecord {
+                stage: Stage::Authenticate,
+                outcome: StageOutcome::Pass,
+                seq: 1,
+            },
+            StageRecord {
+                stage: Stage::Context,
+                outcome: StageOutcome::Pass,
+                seq: 2,
+            },
+            StageRecord {
+                stage: Stage::Membership,
+                outcome: StageOutcome::Fail,
+                seq: 3,
+            },
+        ];
+        assert_eq!(
+            first_divergent_stage(&expected_role_deny, &membership_failed),
+            Some(Stage::Membership)
+        );
+
+        // Quando explain permite mas RateLimit barra, aponta Stage::RateLimit.
+        let expected_allow = ExplainResult {
+            allowed: true,
+            reason_code: None,
+            steps: vec![ExplainStep {
+                status: StepStatus::Pass,
+                stage: "Autenticação",
+                detail: String::new(),
+            }],
+        };
+        let rate_limited = vec![
+            StageRecord {
+                stage: Stage::Credential,
+                outcome: StageOutcome::Pass,
+                seq: 0,
+            },
+            StageRecord {
+                stage: Stage::Authenticate,
+                outcome: StageOutcome::Pass,
+                seq: 1,
+            },
+            StageRecord {
+                stage: Stage::RateLimit,
+                outcome: StageOutcome::Fail,
+                seq: 2,
+            },
+        ];
+        assert_eq!(
+            first_divergent_stage(&expected_allow, &rate_limited),
+            Some(Stage::RateLimit)
+        );
+    }
+
+    #[tokio::test]
+    async fn sweep_collects_stage_records_with_monotonic_seq() {
+        let app = TestApp::with_model(demo::valid_model()).unwrap();
+        let report = app.sweep(&SweepOptions::default()).await;
+        report.assert_clean();
+        for cell in &report.cells {
+            assert!(
+                !cell.stages.is_empty(),
+                "célula sem etapas: {:?}",
+                cell.method
+            );
+            assert!(
+                cell.stages.windows(2).all(|w| w[0].seq < w[1].seq),
+                "seq não monotônico em {:?}",
+                cell.stages
+            );
+            assert_eq!(
+                first_divergent_stage(&cell.expected, &cell.stages),
+                None,
+                "divergência inesperada em {} ({})",
+                cell.method,
+                cell.probe
+            );
+        }
     }
 }

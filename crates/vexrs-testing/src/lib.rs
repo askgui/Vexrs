@@ -30,8 +30,8 @@ use vexrs_policy::{
 use vexrs_server::{
     AuthError, Authenticator, AuthorizationEngine, BoxFuture, BuildError, ContextResolver,
     CredentialKind, HeaderView, Principal, ReasonCode, RequestedContext, SecurityEvent,
-    SecurityEventSink, StripSourceDetailsLayer, StripSourceDetailsService, Vexrs, VexrsBuilder,
-    VexrsGateLayer, VexrsGateService,
+    SecurityEventSink, StageRecord, StageRecorder, StripSourceDetailsLayer,
+    StripSourceDetailsService, Vexrs, VexrsBuilder, VexrsGateLayer, VexrsGateService,
 };
 
 mod isolation;
@@ -42,8 +42,10 @@ pub use isolation::{
     SeededIds, StoreIsolationProbe, StoreProbeStatus, TenantSeeder,
 };
 pub use sweep::{
-    classify, Culprit, Finding, Note, Probe, ReasonCheck, SweepCell, SweepOptions, SweepReport,
+    classify, first_divergent_stage, Culprit, Finding, Note, Probe, ReasonCheck, SweepCell,
+    SweepOptions, SweepReport,
 };
+pub use vexrs_server::{Stage, StageOutcome};
 
 /// Organization roles from lowest to highest, used for insufficient-role sweep checks.
 pub fn org_roles() -> [Role; 2] {
@@ -227,6 +229,14 @@ struct CollectingSink(Arc<Mutex<Vec<SecurityEvent>>>);
 impl SecurityEventSink for CollectingSink {
     fn emit(&self, event: &SecurityEvent) {
         self.0.lock().unwrap().push(event.clone());
+    }
+}
+
+struct CollectingStageRecorder(Arc<Mutex<Vec<StageRecord>>>);
+
+impl StageRecorder for CollectingStageRecorder {
+    fn record(&self, rec: StageRecord) {
+        self.0.lock().unwrap().push(rec);
     }
 }
 
@@ -444,6 +454,7 @@ pub struct TestApp<S = OkService> {
     vexrs: Arc<Vexrs>,
     service: Mutex<GatePipeline<S>>,
     events: SecurityEventsView,
+    stages: Arc<Mutex<Vec<StageRecord>>>,
 }
 
 impl<S> TestApp<S>
@@ -459,9 +470,11 @@ where
 {
     pub fn from_builder(builder: VexrsBuilder, inner: S) -> Result<Self, BuildError> {
         let events_buf = Arc::new(Mutex::new(Vec::new()));
+        let stages_buf = Arc::new(Mutex::new(Vec::new()));
         let vexrs = Arc::new(
             builder
                 .event_sink(CollectingSink(events_buf.clone()))
+                .stage_recorder(CollectingStageRecorder(stages_buf.clone()))
                 .build()?,
         );
         let pipeline =
@@ -470,6 +483,7 @@ where
             vexrs,
             service: Mutex::new(pipeline),
             events: SecurityEventsView { events: events_buf },
+            stages: stages_buf,
         })
     }
 
@@ -500,6 +514,11 @@ where
 
     pub fn security_events(&self) -> &SecurityEventsView {
         &self.events
+    }
+
+    /// Registros por etapa do portão coletados durante as chamadas deste [`TestApp`].
+    pub fn stage_records(&self) -> Vec<StageRecord> {
+        self.stages.lock().unwrap().clone()
     }
 
     /// Simulates an offline policy decision against the loaded policy table.

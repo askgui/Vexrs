@@ -28,7 +28,7 @@ tower-service = "0.3"
 vexrs-core.workspace = true
 vexrs-errors.workspace = true
 vexrs-policy.workspace = true
-vexrs-server.workspace = true
+vexrs-server = { workspace = true, features = ["diagnostics"] }
 
 [dev-dependencies]
 thiserror = "2"

@@ -428,6 +428,8 @@ pub struct AuthzHandle {
     event_sink: Arc<dyn SecurityEventSink>,
     emit_allow_events: bool,
     consulted: Arc<AtomicBool>,
+    #[cfg(feature = "diagnostics")]
+    vexrs: Arc<crate::builder::Vexrs>,
 }
 
 /// Adaptador interno para compartilhar um `&dyn SecurityEventSink` ou usar `Vexrs`.
@@ -466,9 +468,11 @@ impl AuthzHandle {
             required_role: ctx.required_role,
             read_only: ctx.read_only,
             engine,
-            event_sink: Arc::new(SinkRef(vexrs)),
+            event_sink: Arc::new(SinkRef(vexrs.clone())),
             emit_allow_events,
             consulted,
+            #[cfg(feature = "diagnostics")]
+            vexrs,
         })
     }
 
@@ -516,6 +520,11 @@ impl AuthzHandle {
                 policy_hash,
                 Vec::new(),
             );
+            stage!(
+                self.vexrs,
+                crate::diagnostics::Stage::EngineResource,
+                crate::diagnostics::StageOutcome::Fail
+            );
             return Err(AuthzError::EngineError);
         }
 
@@ -538,6 +547,11 @@ impl AuthzHandle {
                 if self.emit_allow_events {
                     self.emit_event(Decision::Allow, None, layer, policy_hash, determining);
                 }
+                stage!(
+                    self.vexrs,
+                    crate::diagnostics::Stage::EngineResource,
+                    crate::diagnostics::StageOutcome::Pass
+                );
                 Ok(())
             }
             Ok(EngineDecision::Deny { determining }) => {
@@ -549,8 +563,18 @@ impl AuthzHandle {
                     determining,
                 );
                 if shadow {
+                    stage!(
+                        self.vexrs,
+                        crate::diagnostics::Stage::EngineResource,
+                        crate::diagnostics::StageOutcome::Pass
+                    );
                     Ok(())
                 } else {
+                    stage!(
+                        self.vexrs,
+                        crate::diagnostics::Stage::EngineResource,
+                        crate::diagnostics::StageOutcome::Fail
+                    );
                     Err(AuthzError::Denied {
                         deny_as: self.engine.resource_deny_as(&self.method),
                     })
@@ -565,8 +589,18 @@ impl AuthzHandle {
                     Vec::new(),
                 );
                 if shadow {
+                    stage!(
+                        self.vexrs,
+                        crate::diagnostics::Stage::EngineResource,
+                        crate::diagnostics::StageOutcome::Pass
+                    );
                     Ok(())
                 } else {
+                    stage!(
+                        self.vexrs,
+                        crate::diagnostics::Stage::EngineResource,
+                        crate::diagnostics::StageOutcome::Fail
+                    );
                     Err(AuthzError::EngineError)
                 }
             }
