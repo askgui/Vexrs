@@ -92,11 +92,22 @@ if [[ -n "$FROM_PKG" ]]; then
 fi
 
 if [[ "$MODE" == "execute" ]]; then
+  if [[ -z "${NPM_TOKEN:-}" ]] && ! npm whoami >/dev/null 2>&1; then
+    if [[ -t 0 ]]; then
+      read -rsp "Cole o NPM_TOKEN (entrada oculta): " NPM_TOKEN
+      echo ""
+    fi
+  fi
   if [[ -n "${NPM_TOKEN:-}" ]]; then
     TMP_NPMRC="$(mktemp)"
     chmod 600 "$TMP_NPMRC"
     printf '//registry.npmjs.org/:_authToken=%s\n' "$NPM_TOKEN" >"$TMP_NPMRC"
-    export NPM_CONFIG_USERCONFIG="$TMP_NPMRC"
+    TMP_NPMRC_WIN="$TMP_NPMRC"
+    if command -v cygpath >/dev/null 2>&1; then
+      TMP_NPMRC_WIN="$(cygpath -w "$TMP_NPMRC")"
+    fi
+    export NPM_CONFIG_USERCONFIG="$TMP_NPMRC_WIN"
+    export npm_config_userconfig="$TMP_NPMRC_WIN"
   elif ! npm whoami >/dev/null 2>&1; then
     echo "ERRO: NPM_TOKEN não está definido e não há sessão ativa do npm (npm whoami falhou)." >&2
     echo "Defina NPM_TOKEN ou execute 'npm login' antes de usar --execute." >&2
