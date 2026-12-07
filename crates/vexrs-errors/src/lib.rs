@@ -136,11 +136,45 @@ pub const INTERNAL_PUBLIC_MESSAGE: &str = "internal error";
 /// Mensagem usada quando uma variante não declara texto público.
 pub const DEFAULT_PUBLIC_MESSAGE: &str = "request failed";
 
+/// Origem tipada de um erro de domínio (`#[origin("dominio.regra")]`),
+/// reexportada de [`vexrs_core::DomainOrigin`].
+///
+/// ```compile_fail
+/// use vexrs_errors::VexrsError;
+/// #[derive(Debug, thiserror::Error, VexrsError)]
+/// enum BadOriginEmpty {
+///     #[error("bad")]
+///     #[code(PermissionDenied)]
+///     #[public("negado")]
+///     #[origin("")]
+///     Denied,
+/// }
+/// ```
+///
+/// ```compile_fail
+/// use vexrs_errors::VexrsError;
+/// #[derive(Debug, thiserror::Error, VexrsError)]
+/// enum BadOriginChars {
+///     #[error("bad")]
+///     #[code(PermissionDenied)]
+///     #[public("negado")]
+///     #[origin("Notes.Bad-Rule")]
+///     Denied,
+/// }
+/// ```
+pub use vexrs_core::DomainOrigin;
+
 pub trait VexrsError: std::error::Error {
     fn code(&self) -> Code;
 
     /// Texto literal enviado ao cliente. `None` = usar a mensagem padrão.
     fn public_message(&self) -> Option<&'static str>;
+
+    /// Identificador interno da regra de negócio (`#[origin("dominio.regra")]`).
+    /// Nunca é enviado ao cliente em `grpc-message` nem em `x-vexrs-source-details-bin`.
+    fn internal_origin(&self) -> Option<&'static str> {
+        None
+    }
 }
 
 /// O que o cliente recebe. Nunca contém o `Display` do erro.
@@ -184,6 +218,9 @@ pub fn to_tonic_status<E: VexrsError + 'static>(error: &E) -> tonic::Status {
     status
         .metadata_mut()
         .insert_bin(key, MetadataValue::from_bytes(details.as_bytes()));
+    if let Some(origin) = error.internal_origin() {
+        status.set_source(std::sync::Arc::new(DomainOrigin(origin)));
+    }
     status
 }
 
@@ -212,6 +249,12 @@ mod tests {
         #[code(FailedPrecondition)]
         #[public("estado inválido")]
         EmptyState,
+
+        #[error("actor cannot delete this note")]
+        #[code(PermissionDenied)]
+        #[public("operação não permitida")]
+        #[origin("notes.only_author_can_delete")]
+        NotAuthor,
     }
 
     #[test]
@@ -265,5 +308,27 @@ mod tests {
         assert_eq!(Code::NotFound.as_i32(), 5);
         assert_eq!(Code::PermissionDenied.as_i32(), 7);
         assert_eq!(Code::Unauthenticated.as_i32(), 16);
+    }
+
+    #[test]
+    fn origin_is_internal_and_never_in_public_message_or_source_details_bin() {
+        let err = NoteError::NotAuthor;
+        assert_eq!(err.internal_origin(), Some("notes.only_author_can_delete"));
+        assert_eq!(NoteError::EmptyState.internal_origin(), None);
+
+        let status: tonic::Status = err.into();
+        assert_eq!(status.code(), tonic::Code::PermissionDenied);
+        assert_eq!(status.message(), "operação não permitida");
+        assert!(!status.message().contains("notes.only_author_can_delete"));
+
+        let key = MetadataKey::<Binary>::from_static(SOURCE_DETAILS_BIN);
+        let raw = status.metadata().get_bin(key).expect("source details bin");
+        let text = String::from_utf8(raw.to_bytes().unwrap().to_vec()).unwrap();
+        assert!(!text.contains("notes.only_author_can_delete"));
+
+        let source_origin = std::error::Error::source(&status)
+            .and_then(|s| s.downcast_ref::<DomainOrigin>())
+            .map(|o| o.0);
+        assert_eq!(source_origin, Some("notes.only_author_can_delete"));
     }
 }

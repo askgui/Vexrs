@@ -628,3 +628,73 @@ async fn tcp_l1_grpc_http2_grpc_web_http1_cors_and_negative_scenarios() {
 
     let _ = shutdown.send(());
 }
+
+#[tokio::test]
+async fn notes_domain_origin_flows_only_internally_and_never_leaks_to_client() {
+    let model = vexrs_build::policy_model_from_descriptor_bytes(DESCRIPTOR_BYTES).unwrap();
+    let svc = notes_server::build_notes_service(NotesStore::default());
+    let app = TestApp::with_model_and_service(model, svc).unwrap();
+
+    let create_payload = CreateNoteRequest {
+        data: Some(NoteInput {
+            title: "Nota da ana".into(),
+            body: "conteúdo privado".into(),
+        }),
+    }
+    .encode_to_vec();
+
+    let created_resp = app
+        .call("app.api.notes.v1.NotesService/CreateNote")
+        .as_role(Role::Member, "acme", "prod")
+        .idempotency_key("idem_origin_create_1")
+        .grpc_frame(&create_payload)
+        .send()
+        .await;
+    created_resp.assert_code(Code::Ok);
+    let created: CreateNoteResponse = decode_grpc_frame(created_resp.body_bytes());
+    let note_id = created.note.expect("nota criada").id;
+
+    // Admin distinto dentro do mesmo tenant acme/prod tenta deletar nota de outro autor.
+    let delete_payload = DeleteNoteRequest { note_id }.encode_to_vec();
+    let resp = app
+        .call("app.api.notes.v1.NotesService/DeleteNote")
+        .as_role(Role::Admin, "acme", "prod")
+        .grpc_frame(&delete_payload)
+        .send()
+        .await;
+    resp.assert_code(Code::PermissionDenied);
+    assert!(!resp.has_source_details());
+
+    // Canal interno capturou a origem tipada; resposta ao cliente não contém em nenhum lugar.
+    assert_eq!(resp.domain_origin(), Some("notes.only_author_can_delete"));
+    let origin = "notes.only_author_can_delete";
+    for (name, val) in resp.headers.iter() {
+        assert!(
+            !val.as_bytes()
+                .windows(origin.len())
+                .any(|w| w == origin.as_bytes()),
+            "origem vazou no header `{}`",
+            name
+        );
+    }
+    for (name, val) in resp.trailers().iter() {
+        assert!(
+            !val.as_bytes()
+                .windows(origin.len())
+                .any(|w| w == origin.as_bytes()),
+            "origem vazou no trailer `{}`",
+            name
+        );
+    }
+    assert!(
+        !resp
+            .body_bytes()
+            .windows(origin.len())
+            .any(|w| w == origin.as_bytes()),
+        "origem vazou no corpo da resposta"
+    );
+
+    // D-010: eventos e relatórios sem credenciais, tokens secretos ou origem interna exposta.
+    app.security_events()
+        .assert_no_secrets(&["Bearer", "key_", "notes.only_author_can_delete"]);
+}

@@ -85,6 +85,7 @@ pub struct TestResponse {
     pub headers: HeaderMap,
     trailers: HeaderMap,
     body: Vec<u8>,
+    domain_origin: Option<&'static str>,
 }
 
 impl TestResponse {
@@ -96,6 +97,11 @@ impl TestResponse {
     /// Trailers gRPC capturados da resposta.
     pub fn trailers(&self) -> &HeaderMap {
         &self.trailers
+    }
+
+    /// Origem interna de domínio capturada por `StripSourceDetailsLayer` antes do cliente.
+    pub fn domain_origin(&self) -> Option<&'static str> {
+        self.domain_origin
     }
 
     pub fn code(&self) -> Code {
@@ -515,6 +521,7 @@ pub struct TestApp<S = OkService> {
     service: Mutex<GatePipeline<S>>,
     events: SecurityEventsView,
     stages: Arc<Mutex<Vec<StageRecord>>>,
+    origins: Arc<Mutex<Vec<&'static str>>>,
 }
 
 impl<S> TestApp<S>
@@ -531,19 +538,25 @@ where
     pub fn from_builder(builder: VexrsBuilder, inner: S) -> Result<Self, BuildError> {
         let events_buf = Arc::new(Mutex::new(Vec::new()));
         let stages_buf = Arc::new(Mutex::new(Vec::new()));
+        let origins_buf = Arc::new(Mutex::new(Vec::new()));
+        let origins_sink_buf = origins_buf.clone();
         let vexrs = Arc::new(
             builder
                 .event_sink(CollectingSink(events_buf.clone()))
                 .stage_recorder(CollectingStageRecorder(stages_buf.clone()))
                 .build()?,
         );
-        let pipeline =
-            StripSourceDetailsLayer::new().layer(VexrsGateLayer::new(vexrs.clone()).layer(inner));
+        let pipeline = StripSourceDetailsLayer::new()
+            .with_origin_sink(Arc::new(move |origin| {
+                origins_sink_buf.lock().unwrap().push(origin);
+            }))
+            .layer(VexrsGateLayer::new(vexrs.clone()).layer(inner));
         Ok(Self {
             vexrs,
             service: Mutex::new(pipeline),
             events: SecurityEventsView { events: events_buf },
             stages: stages_buf,
+            origins: origins_buf,
         })
     }
 
@@ -935,11 +948,16 @@ where
         *req.uri_mut() = path.parse().unwrap();
         *req.headers_mut() = self.headers;
 
+        let before_origins = self.app.origins.lock().unwrap().len();
         let fut = {
             let mut svc = self.app.service.lock().unwrap();
             svc.call(req)
         };
         let resp = fut.await.unwrap();
+        let domain_origin = {
+            let guard = self.app.origins.lock().unwrap();
+            guard[before_origins..].last().copied()
+        };
         let (parts, resp_body) = resp.into_parts();
         let collected = resp_body.collect().await.unwrap();
         let trailers = collected.trailers().cloned().unwrap_or_default();
@@ -949,6 +967,7 @@ where
             headers: parts.headers,
             trailers,
             body: bytes,
+            domain_origin,
         }
     }
 }

@@ -292,7 +292,10 @@ pub enum Note {
         policies: Vec<String>,
     },
     /// Gate permitiu; a resposta veio do domínio com código diferente de `Ok`.
-    DomainResponse { code: Code },
+    DomainResponse {
+        code: Code,
+        origin: Option<&'static str>,
+    },
     /// Nenhuma dimensão de segurança alterou o resultado da chamada (D-008).
     SecurityNotApplied,
 }
@@ -308,9 +311,14 @@ impl fmt::Display for Note {
                     policies.join(", ")
                 )
             }
-            Note::DomainResponse { code } => {
-                write!(f, "gate permitiu; domínio respondeu {:?}", code)
-            }
+            Note::DomainResponse { code, origin } => match origin {
+                Some(orig) => write!(
+                    f,
+                    "gate permitiu; domínio respondeu {:?} (origem: `{}`)",
+                    code, orig
+                ),
+                None => write!(f, "gate permitiu; domínio respondeu {:?}", code),
+            },
             Note::SecurityNotApplied => f.write_str(
                 "nenhuma dimensão de segurança altera o resultado; verificar registro no builder",
             ),
@@ -331,7 +339,7 @@ pub enum Culprit {
     EngineGate { policies: Vec<String> },
     EngineResource { policies: Vec<String> },
     ErrorLayer,
-    Domain,
+    Domain { origin: Option<&'static str> },
 }
 
 impl Culprit {
@@ -346,7 +354,7 @@ impl Culprit {
             Culprit::EngineGate { .. } => Some("EngineGate"),
             Culprit::EngineResource { .. } => Some("EngineResource"),
             Culprit::ErrorLayer => Some("ErrorLayer"),
-            Culprit::Domain => Some("Domain"),
+            Culprit::Domain { .. } => Some("Domain"),
         }
     }
 }
@@ -375,7 +383,10 @@ impl fmt::Display for Culprit {
                 }
             }
             Culprit::ErrorLayer => f.write_str("ErrorLayer"),
-            Culprit::Domain => f.write_str("Domain"),
+            Culprit::Domain { origin } => match origin {
+                Some(orig) => write!(f, "Domain ({})", orig),
+                None => f.write_str("Domain"),
+            },
         }
     }
 }
@@ -781,7 +792,10 @@ pub(crate) fn evaluate(
                         .collect(),
                 });
             } else if got != Code::Ok {
-                notes.push(Note::DomainResponse { code: got });
+                notes.push(Note::DomainResponse {
+                    code: got,
+                    origin: None,
+                });
             }
         }
     }
@@ -917,11 +931,11 @@ pub fn classify(
         return Culprit::EngineGate { policies };
     }
 
-    if notes
-        .iter()
-        .any(|n| matches!(n, Note::DomainResponse { .. }))
-    {
-        return Culprit::Domain;
+    if let Some(origin) = notes.iter().find_map(|n| match n {
+        Note::DomainResponse { origin, .. } => Some(*origin),
+        _ => None,
+    }) {
+        return Culprit::Domain { origin };
     }
 
     Culprit::None
@@ -1536,6 +1550,13 @@ where
                     resp.has_source_details(),
                     has_engine,
                 );
+                if let Some(orig) = resp.domain_origin() {
+                    for note in &mut notes {
+                        if let Note::DomainResponse { origin, .. } = note {
+                            *origin = Some(orig);
+                        }
+                    }
+                }
                 let culprit = classify(&expected, got, &events, &findings, &notes);
 
                 let mut counterfactuals = Vec::new();
@@ -1732,7 +1753,8 @@ mod tests {
         assert_eq!(
             n,
             vec![Note::DomainResponse {
-                code: Code::NotFound
+                code: Code::NotFound,
+                origin: None,
             }]
         );
     }
@@ -2100,8 +2122,21 @@ mod tests {
         let (f, n) = evaluate(&allow, Code::NotFound, &[], false, false);
         assert_eq!(
             classify(&allow, Code::NotFound, &[], &f, &n),
-            Culprit::Domain
+            Culprit::Domain { origin: None }
         );
+
+        let with_origin = [Note::DomainResponse {
+            code: Code::PermissionDenied,
+            origin: Some("notes.only_author_can_delete"),
+        }];
+        let culprit = classify(&allow, Code::PermissionDenied, &[], &[], &with_origin);
+        assert_eq!(
+            culprit,
+            Culprit::Domain {
+                origin: Some("notes.only_author_can_delete")
+            }
+        );
+        assert_eq!(culprit.to_string(), "Domain (notes.only_author_can_delete)");
     }
 
     #[test]
@@ -2526,5 +2561,75 @@ mod tests {
         assert!(failed
             .to_string()
             .contains("FALHA cobertura obrigatória de ReasonCode ausente: RATE_LIMITED"));
+    }
+
+    #[tokio::test]
+    async fn domain_origin_propagates_to_sweep_culprit_and_passes_d010() {
+        use std::convert::Infallible;
+        use std::future::Ready;
+        use std::task::{Context, Poll};
+        use tower_service::Service;
+        use vexrs_errors::VexrsError;
+
+        #[derive(Debug, thiserror::Error, VexrsError)]
+        enum DomainTestError {
+            #[error("only author can delete note")]
+            #[code(PermissionDenied)]
+            #[public("operação não permitida")]
+            #[origin("notes.only_author_can_delete")]
+            OnlyAuthor,
+        }
+
+        #[derive(Clone)]
+        struct DomainDenyService;
+
+        impl Service<http::Request<tonic::body::Body>> for DomainDenyService {
+            type Response = http::Response<tonic::body::Body>;
+            type Error = Infallible;
+            type Future = Ready<Result<Self::Response, Infallible>>;
+
+            fn poll_ready(&mut self, _cx: &mut Context<'_>) -> Poll<Result<(), Self::Error>> {
+                Poll::Ready(Ok(()))
+            }
+
+            fn call(&mut self, _req: http::Request<tonic::body::Body>) -> Self::Future {
+                let status: tonic::Status = DomainTestError::OnlyAuthor.into();
+                std::future::ready(Ok(status.into_http()))
+            }
+        }
+
+        let app = TestApp::with_model_and_service(demo::valid_model(), DomainDenyService).unwrap();
+        let report = app
+            .sweep(&SweepOptions {
+                positive_path: true,
+                ..SweepOptions::default()
+            })
+            .await;
+        report.assert_clean();
+
+        let domain_cells: Vec<&SweepCell> = report
+            .cells
+            .iter()
+            .filter(|c| matches!(c.culprit, Culprit::Domain { origin: Some(_) }))
+            .collect();
+        assert!(!domain_cells.is_empty());
+        for cell in domain_cells {
+            assert_eq!(
+                cell.culprit,
+                Culprit::Domain {
+                    origin: Some("notes.only_author_can_delete"),
+                }
+            );
+        }
+
+        // D-010: relatórios e eventos de segurança não vazam credenciais, payloads secretos nem a origem interna.
+        app.security_events().assert_no_secrets(&[
+            "Bearer",
+            "key_test",
+            "notes.only_author_can_delete",
+        ]);
+        let rendered = report.to_string();
+        assert!(!rendered.contains("Bearer"));
+        assert!(!rendered.contains("key_test"));
     }
 }

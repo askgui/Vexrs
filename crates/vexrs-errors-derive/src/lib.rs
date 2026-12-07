@@ -54,6 +54,22 @@ fn parse_public_attr(attr: &Attribute) -> syn::Result<LitStr> {
     Ok(lit)
 }
 
+fn parse_origin_attr(attr: &Attribute) -> syn::Result<LitStr> {
+    let lit: LitStr = attr.parse_args()?;
+    let val = lit.value();
+    let valid = !val.is_empty()
+        && val
+            .chars()
+            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_' || c == '.');
+    if !valid {
+        return Err(Error::new_spanned(
+            &lit,
+            "#[origin(\"...\")] deve ser não vazio e conter apenas [a-z0-9_.]+ (ex.: \"notes.only_author_can_delete\")",
+        ));
+    }
+    Ok(lit)
+}
+
 fn variant_pattern(
     enum_ident: &Ident,
     var_ident: &Ident,
@@ -66,7 +82,7 @@ fn variant_pattern(
     }
 }
 
-#[proc_macro_derive(VexrsError, attributes(code, public))]
+#[proc_macro_derive(VexrsError, attributes(code, public, origin))]
 pub fn derive_vexrs_error(input: TokenStream) -> TokenStream {
     let input = parse_macro_input!(input as DeriveInput);
     match expand(input) {
@@ -86,11 +102,13 @@ fn expand(input: DeriveInput) -> syn::Result<proc_macro2::TokenStream> {
 
     let mut code_arms = Vec::with_capacity(data_enum.variants.len());
     let mut public_arms = Vec::with_capacity(data_enum.variants.len());
+    let mut origin_arms = Vec::with_capacity(data_enum.variants.len());
 
     for variant in &data_enum.variants {
         let var_ident = &variant.ident;
         let mut code_ident: Option<Ident> = None;
         let mut public_lit: Option<LitStr> = None;
+        let mut origin_lit: Option<LitStr> = None;
 
         for attr in &variant.attrs {
             if attr.path().is_ident("code") {
@@ -106,6 +124,14 @@ fn expand(input: DeriveInput) -> syn::Result<proc_macro2::TokenStream> {
                     ));
                 }
                 public_lit = Some(parse_public_attr(attr)?);
+            } else if attr.path().is_ident("origin") {
+                if origin_lit.is_some() {
+                    return Err(Error::new_spanned(
+                        attr,
+                        "atributo #[origin(...)] duplicado",
+                    ));
+                }
+                origin_lit = Some(parse_origin_attr(attr)?);
             }
         }
 
@@ -147,6 +173,14 @@ fn expand(input: DeriveInput) -> syn::Result<proc_macro2::TokenStream> {
                 public_arms.push(quote!(#pat => ::core::option::Option::None));
             }
         }
+        match origin_lit {
+            Some(lit) => {
+                origin_arms.push(quote!(#pat => ::core::option::Option::Some(#lit)));
+            }
+            None => {
+                origin_arms.push(quote!(#pat => ::core::option::Option::None));
+            }
+        }
     }
 
     let (impl_generics, ty_generics, where_clause) = input.generics.split_for_impl();
@@ -162,6 +196,12 @@ fn expand(input: DeriveInput) -> syn::Result<proc_macro2::TokenStream> {
             fn public_message(&self) -> ::core::option::Option<&'static str> {
                 match self {
                     #(#public_arms,)*
+                }
+            }
+
+            fn internal_origin(&self) -> ::core::option::Option<&'static str> {
+                match self {
+                    #(#origin_arms,)*
                 }
             }
         }

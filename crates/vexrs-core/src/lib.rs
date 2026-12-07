@@ -28,6 +28,22 @@ pub use role::Role;
 pub use secret::SecretString;
 pub use state::{Actor, AuthorizedState, ScopeError, TenantScope};
 
+/// Origem tipada de um erro de domínio (`#[origin("dominio.regra")]`).
+///
+/// Transportada apenas em memória pela extensão da resposta HTTP / `tonic::Status`
+/// e removida por `StripSourceDetailsLayer` antes do cliente; nunca é enviada em
+/// `grpc-message` nem em `x-vexrs-source-details-bin`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct DomainOrigin(pub &'static str);
+
+impl std::fmt::Display for DomainOrigin {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(self.0)
+    }
+}
+
+impl std::error::Error for DomainOrigin {}
+
 #[cfg(test)]
 mod tagline_tests {
     use super::TAGLINE;
