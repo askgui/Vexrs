@@ -7,7 +7,7 @@
 //!
 //! Existe apenas no harness de testes (ADR 023): nada aqui é exposto pelo servidor.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::convert::Infallible;
 use std::fmt;
 
@@ -166,7 +166,10 @@ impl fmt::Display for Finding {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Note {
     /// Política estática permite; o motor negou (o `explain` não modela o motor).
-    EngineDenied { policies: Vec<String> },
+    EngineDenied {
+        layer: &'static str,
+        policies: Vec<String>,
+    },
     /// Gate permitiu; a resposta veio do domínio com código diferente de `Ok`.
     DomainResponse { code: Code },
 }
@@ -174,12 +177,79 @@ pub enum Note {
 impl fmt::Display for Note {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Note::EngineDenied { policies } => {
-                write!(f, "motor negou (políticas: {})", policies.join(", "))
+            Note::EngineDenied { layer, policies } => {
+                write!(
+                    f,
+                    "motor negou em `{}` (políticas: {})",
+                    layer,
+                    policies.join(", ")
+                )
             }
             Note::DomainResponse { code } => {
                 write!(f, "gate permitiu; domínio respondeu {:?}", code)
             }
+        }
+    }
+}
+
+/// Camada provável onde a divergência ou negação ocorreu (ADR 032, fase 2).
+#[non_exhaustive]
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Culprit {
+    None,
+    GateNotMounted,
+    IdentityResolution,
+    StaticPolicy,
+    RateLimit,
+    Idempotency,
+    EngineGate { policies: Vec<String> },
+    EngineResource { policies: Vec<String> },
+    ErrorLayer,
+    Domain,
+}
+
+impl Culprit {
+    fn kind_name(&self) -> Option<&'static str> {
+        match self {
+            Culprit::None => None,
+            Culprit::GateNotMounted => Some("GateNotMounted"),
+            Culprit::IdentityResolution => Some("IdentityResolution"),
+            Culprit::StaticPolicy => Some("StaticPolicy"),
+            Culprit::RateLimit => Some("RateLimit"),
+            Culprit::Idempotency => Some("Idempotency"),
+            Culprit::EngineGate { .. } => Some("EngineGate"),
+            Culprit::EngineResource { .. } => Some("EngineResource"),
+            Culprit::ErrorLayer => Some("ErrorLayer"),
+            Culprit::Domain => Some("Domain"),
+        }
+    }
+}
+
+impl fmt::Display for Culprit {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Culprit::None => f.write_str("None"),
+            Culprit::GateNotMounted => f.write_str("GateNotMounted"),
+            Culprit::IdentityResolution => f.write_str("IdentityResolution"),
+            Culprit::StaticPolicy => f.write_str("StaticPolicy"),
+            Culprit::RateLimit => f.write_str("RateLimit"),
+            Culprit::Idempotency => f.write_str("Idempotency"),
+            Culprit::EngineGate { policies } => {
+                if policies.is_empty() {
+                    f.write_str("EngineGate")
+                } else {
+                    write!(f, "EngineGate ({})", policies.join(", "))
+                }
+            }
+            Culprit::EngineResource { policies } => {
+                if policies.is_empty() {
+                    f.write_str("EngineResource")
+                } else {
+                    write!(f, "EngineResource ({})", policies.join(", "))
+                }
+            }
+            Culprit::ErrorLayer => f.write_str("ErrorLayer"),
+            Culprit::Domain => f.write_str("Domain"),
         }
     }
 }
@@ -194,6 +264,7 @@ pub struct SweepCell {
     pub events: Vec<SecurityEvent>,
     pub findings: Vec<Finding>,
     pub notes: Vec<Note>,
+    pub culprit: Culprit,
 }
 
 /// Relatório completo da varredura.
@@ -262,6 +333,17 @@ impl SweepReport {
             .filter(|r| !hit.contains(r))
             .collect()
     }
+
+    /// Contagem de células por camada culpada (exclui `Culprit::None`).
+    pub fn by_culprit(&self) -> BTreeMap<String, usize> {
+        let mut counts = BTreeMap::new();
+        for cell in &self.cells {
+            if let Some(name) = cell.culprit.kind_name() {
+                *counts.entry(name.to_string()).or_insert(0) += 1;
+            }
+        }
+        counts
+    }
 }
 
 impl fmt::Display for SweepReport {
@@ -304,6 +386,7 @@ impl fmt::Display for SweepReport {
             writeln!(f)?;
             writeln!(f, "{}  {}  como {}", tag, cell.method, cell.probe)?;
             writeln!(f, "  explain: {}   obtido: {:?}", expected, cell.got)?;
+            writeln!(f, "  culpado: {}", cell.culprit)?;
             for finding in failing.iter().chain(warning.iter()) {
                 writeln!(f, "  - {}", finding)?;
             }
@@ -518,7 +601,9 @@ pub(crate) fn evaluate(
                     layer: ev.layer,
                 });
             } else if !engine_denies.is_empty() {
+                let layer = engine_denies[0].layer;
                 notes.push(Note::EngineDenied {
+                    layer,
                     policies: engine_denies
                         .iter()
                         .flat_map(|e| e.engine_determining_policies.iter().cloned())
@@ -531,6 +616,144 @@ pub(crate) fn evaluate(
     }
 
     (findings, notes)
+}
+
+/// Classifica a camada culpada a partir dos oráculos, `Finding`s e `Note`s (ADR 032, fase 2).
+///
+/// Quando há múltiplos `Finding`s, vence o primeiro na ordem da tabela de classificação.
+pub fn classify(
+    _expected: &ExplainResult,
+    got: Code,
+    events: &[SecurityEvent],
+    findings: &[Finding],
+    notes: &[Note],
+) -> Culprit {
+    if findings.is_empty() && notes.is_empty() {
+        return Culprit::None;
+    }
+
+    if findings
+        .iter()
+        .any(|f| matches!(f, Finding::MissingDenyEvent))
+    {
+        return if got == Code::Ok {
+            Culprit::GateNotMounted
+        } else {
+            Culprit::ErrorLayer
+        };
+    }
+
+    let has_deny_event = events.iter().any(|e| e.decision == Decision::Deny);
+    if has_deny_event
+        && findings
+            .iter()
+            .any(|f| matches!(f, Finding::CodeMismatch { .. }))
+    {
+        return Culprit::ErrorLayer;
+    }
+
+    if findings
+        .iter()
+        .any(|f| matches!(f, Finding::SourceDetailsLeak))
+    {
+        return Culprit::ErrorLayer;
+    }
+
+    let gate_deny_layer = events
+        .iter()
+        .find(|e| e.decision == Decision::Deny && !e.layer.starts_with("engine:"))
+        .map(|e| e.layer);
+    let has_reason_mismatch = findings
+        .iter()
+        .any(|f| matches!(f, Finding::ReasonMismatch { .. }));
+
+    if (has_reason_mismatch && matches!(gate_deny_layer, Some("auth" | "context")))
+        || findings.iter().any(|f| {
+            matches!(
+                f,
+                Finding::UnexpectedDeny {
+                    layer: "auth" | "context",
+                    ..
+                }
+            )
+        })
+    {
+        return Culprit::IdentityResolution;
+    }
+
+    if (has_reason_mismatch && gate_deny_layer == Some("policy"))
+        || findings.iter().any(|f| {
+            matches!(
+                f,
+                Finding::UnexpectedDeny {
+                    layer: "policy",
+                    ..
+                }
+            )
+        })
+    {
+        return Culprit::StaticPolicy;
+    }
+
+    if findings.iter().any(|f| {
+        matches!(
+            f,
+            Finding::UnexpectedDeny {
+                layer: "rate_limit",
+                ..
+            }
+        )
+    }) {
+        return Culprit::RateLimit;
+    }
+
+    if findings.iter().any(|f| {
+        matches!(
+            f,
+            Finding::UnexpectedDeny {
+                layer: "idempotency",
+                ..
+            }
+        )
+    }) {
+        return Culprit::Idempotency;
+    }
+
+    if let Some(Note::EngineDenied { layer, policies }) = notes
+        .iter()
+        .find(|n| matches!(n, Note::EngineDenied { .. }))
+    {
+        return if *layer == "engine:resource" {
+            Culprit::EngineResource {
+                policies: policies.clone(),
+            }
+        } else {
+            Culprit::EngineGate {
+                policies: policies.clone(),
+            }
+        };
+    }
+
+    if findings
+        .iter()
+        .any(|f| matches!(f, Finding::EngineConsultedOnStaticDeny))
+    {
+        let policies = events
+            .iter()
+            .filter(|e| e.layer.starts_with("engine:") && e.layer != "engine:shadow")
+            .flat_map(|e| e.engine_determining_policies.iter().cloned())
+            .collect();
+        return Culprit::EngineGate { policies };
+    }
+
+    if notes
+        .iter()
+        .any(|n| matches!(n, Note::DomainResponse { .. }))
+    {
+        return Culprit::Domain;
+    }
+
+    Culprit::None
 }
 
 impl<S> TestApp<S>
@@ -586,6 +809,7 @@ where
                     resp.has_source_details(),
                     has_engine,
                 );
+                let culprit = classify(&expected, got, &events, &findings, &notes);
 
                 cells.push(SweepCell {
                     method: m.full_name.clone(),
@@ -595,6 +819,7 @@ where
                     events,
                     findings,
                     notes,
+                    culprit,
                 });
             }
         }
@@ -783,6 +1008,7 @@ mod tests {
                 got: Some("NOT_A_MEMBER"),
             }],
             notes: Vec::new(),
+            culprit: Culprit::IdentityResolution,
         };
         let strict = SweepReport {
             cells: vec![cell.clone()],
@@ -860,5 +1086,547 @@ mod tests {
         // Antes do alinhamento do `explain` com o gate, outsider e API key davam ReasonMismatch.
         report.assert_clean();
         assert!(report.warnings().is_empty(), "{}", report);
+    }
+
+    // D-004: um teste unitário por linha da tabela de classificação de Culprit.
+
+    #[test]
+    fn classify_clean_cell_is_none() {
+        let events = [event(
+            Decision::Deny,
+            Some(ReasonCode::InsufficientRole),
+            "policy",
+        )];
+        let expected = deny_expected("INSUFFICIENT_ROLE");
+        let (f, n) = evaluate(&expected, Code::PermissionDenied, &events, false, false);
+        assert_eq!(
+            classify(&expected, Code::PermissionDenied, &events, &f, &n),
+            Culprit::None
+        );
+    }
+
+    #[test]
+    fn classify_missing_deny_event_with_ok_is_gate_not_mounted() {
+        let expected = deny_expected("INSUFFICIENT_ROLE");
+        let (f, n) = evaluate(&expected, Code::Ok, &[], false, false);
+        assert_eq!(
+            classify(&expected, Code::Ok, &[], &f, &n),
+            Culprit::GateNotMounted
+        );
+    }
+
+    #[test]
+    fn classify_missing_deny_event_with_non_ok_is_error_layer() {
+        let expected = deny_expected("INSUFFICIENT_ROLE");
+        let (f, n) = evaluate(&expected, Code::Internal, &[], false, false);
+        assert_eq!(
+            classify(&expected, Code::Internal, &[], &f, &n),
+            Culprit::ErrorLayer
+        );
+    }
+
+    #[test]
+    fn classify_code_mismatch_with_deny_event_is_error_layer() {
+        let events = [event(
+            Decision::Deny,
+            Some(ReasonCode::InsufficientRole),
+            "policy",
+        )];
+        let expected = deny_expected("INSUFFICIENT_ROLE");
+        let (f, n) = evaluate(&expected, Code::Internal, &events, false, false);
+        assert_eq!(
+            classify(&expected, Code::Internal, &events, &f, &n),
+            Culprit::ErrorLayer
+        );
+    }
+
+    #[test]
+    fn classify_source_details_leak_is_error_layer() {
+        let events = [event(
+            Decision::Deny,
+            Some(ReasonCode::Unauthenticated),
+            "auth",
+        )];
+        let expected = deny_expected("UNAUTHENTICATED");
+        let (f, n) = evaluate(&expected, Code::Unauthenticated, &events, true, false);
+        assert_eq!(
+            classify(&expected, Code::Unauthenticated, &events, &f, &n),
+            Culprit::ErrorLayer
+        );
+    }
+
+    #[test]
+    fn classify_reason_mismatch_or_unexpected_deny_in_auth_or_context_is_identity_resolution() {
+        let auth_events = [event(
+            Decision::Deny,
+            Some(ReasonCode::Unauthenticated),
+            "auth",
+        )];
+        let expected = deny_expected("INSUFFICIENT_ROLE");
+        let (f, n) = evaluate(
+            &expected,
+            Code::PermissionDenied,
+            &auth_events,
+            false,
+            false,
+        );
+        assert_eq!(
+            classify(&expected, Code::PermissionDenied, &auth_events, &f, &n),
+            Culprit::IdentityResolution
+        );
+
+        let ctx_events = [event(
+            Decision::Deny,
+            Some(ReasonCode::NotAMember),
+            "context",
+        )];
+        let (f, n) = evaluate(&expected, Code::PermissionDenied, &ctx_events, false, false);
+        assert_eq!(
+            classify(&expected, Code::PermissionDenied, &ctx_events, &f, &n),
+            Culprit::IdentityResolution
+        );
+
+        let allow = allow_expected();
+        let (f, n) = evaluate(&allow, Code::PermissionDenied, &ctx_events, false, false);
+        assert_eq!(
+            classify(&allow, Code::PermissionDenied, &ctx_events, &f, &n),
+            Culprit::IdentityResolution
+        );
+    }
+
+    #[test]
+    fn classify_reason_mismatch_or_unexpected_deny_in_policy_is_static_policy() {
+        let events = [event(
+            Decision::Deny,
+            Some(ReasonCode::ApiKeyDenied),
+            "policy",
+        )];
+        let expected = deny_expected("INSUFFICIENT_ROLE");
+        let (f, n) = evaluate(&expected, Code::PermissionDenied, &events, false, false);
+        assert_eq!(
+            classify(&expected, Code::PermissionDenied, &events, &f, &n),
+            Culprit::StaticPolicy
+        );
+
+        let allow = allow_expected();
+        let unexp_pol = [event(
+            Decision::Deny,
+            Some(ReasonCode::InsufficientRole),
+            "policy",
+        )];
+        let (f, n) = evaluate(&allow, Code::PermissionDenied, &unexp_pol, false, false);
+        assert_eq!(
+            classify(&allow, Code::PermissionDenied, &unexp_pol, &f, &n),
+            Culprit::StaticPolicy
+        );
+    }
+
+    #[test]
+    fn classify_unexpected_deny_in_rate_limit_is_rate_limit() {
+        let events = [event(
+            Decision::Deny,
+            Some(ReasonCode::RateLimited),
+            "rate_limit",
+        )];
+        let allow = allow_expected();
+        let (f, n) = evaluate(&allow, Code::ResourceExhausted, &events, false, false);
+        assert_eq!(
+            classify(&allow, Code::ResourceExhausted, &events, &f, &n),
+            Culprit::RateLimit
+        );
+    }
+
+    #[test]
+    fn classify_unexpected_deny_in_idempotency_is_idempotency() {
+        let events = [event(
+            Decision::Deny,
+            Some(ReasonCode::IdempotencyConflict),
+            "idempotency",
+        )];
+        let allow = allow_expected();
+        let (f, n) = evaluate(&allow, Code::AlreadyExists, &events, false, false);
+        assert_eq!(
+            classify(&allow, Code::AlreadyExists, &events, &f, &n),
+            Culprit::Idempotency
+        );
+    }
+
+    #[test]
+    fn classify_engine_denied_gate_and_resource() {
+        let mut gate_ev = event(
+            Decision::Deny,
+            Some(ReasonCode::EngineDenied),
+            "engine:gate",
+        );
+        gate_ev.engine_determining_policies = vec!["pol_gate".to_string()];
+        let gate_events = [gate_ev];
+        let allow = allow_expected();
+        let (f, n) = evaluate(&allow, Code::PermissionDenied, &gate_events, false, true);
+        assert_eq!(
+            classify(&allow, Code::PermissionDenied, &gate_events, &f, &n),
+            Culprit::EngineGate {
+                policies: vec!["pol_gate".to_string()]
+            }
+        );
+
+        let mut res_ev = event(
+            Decision::Deny,
+            Some(ReasonCode::EngineDenied),
+            "engine:resource",
+        );
+        res_ev.engine_determining_policies = vec!["pol_res".to_string()];
+        let res_events = [res_ev];
+        let (f, n) = evaluate(&allow, Code::PermissionDenied, &res_events, false, true);
+        assert_eq!(
+            classify(&allow, Code::PermissionDenied, &res_events, &f, &n),
+            Culprit::EngineResource {
+                policies: vec!["pol_res".to_string()]
+            }
+        );
+    }
+
+    #[test]
+    fn classify_engine_consulted_on_static_deny_is_engine_gate() {
+        let deny = event(Decision::Deny, Some(ReasonCode::Unauthenticated), "auth");
+        let mut engine = event(Decision::Allow, None, "engine:gate");
+        engine.engine_determining_policies = vec!["pol_allow".to_string()];
+        let expected = deny_expected("UNAUTHENTICATED");
+        let events = [deny, engine];
+        let (f, n) = evaluate(&expected, Code::Unauthenticated, &events, false, true);
+        assert_eq!(
+            classify(&expected, Code::Unauthenticated, &events, &f, &n),
+            Culprit::EngineGate {
+                policies: vec!["pol_allow".to_string()]
+            }
+        );
+    }
+
+    #[test]
+    fn classify_domain_response_is_domain() {
+        let allow = allow_expected();
+        let (f, n) = evaluate(&allow, Code::NotFound, &[], false, false);
+        assert_eq!(
+            classify(&allow, Code::NotFound, &[], &f, &n),
+            Culprit::Domain
+        );
+    }
+
+    #[test]
+    fn classify_respects_table_priority_on_multiple_findings() {
+        let expected = deny_expected("INSUFFICIENT_ROLE");
+        let events = [event(
+            Decision::Deny,
+            Some(ReasonCode::NotAMember),
+            "context",
+        )];
+        // CodeMismatch + ReasonMismatch + SourceDetailsLeak -> CodeMismatch (com deny event) vem antes.
+        let (f, n) = evaluate(&expected, Code::Internal, &events, true, false);
+        assert!(f.len() >= 3);
+        assert_eq!(
+            classify(&expected, Code::Internal, &events, &f, &n),
+            Culprit::ErrorLayer
+        );
+    }
+
+    #[test]
+    fn report_display_prints_culprit_and_aggregates_by_culprit() {
+        let cell_policy = SweepCell {
+            method: "svc/A".to_string(),
+            probe: Probe::Role(Role::Member),
+            expected: allow_expected(),
+            got: Code::PermissionDenied,
+            events: Vec::new(),
+            findings: vec![Finding::UnexpectedDeny {
+                reason: Some("INSUFFICIENT_ROLE"),
+                layer: "policy",
+            }],
+            notes: Vec::new(),
+            culprit: Culprit::StaticPolicy,
+        };
+        let cell_clean = SweepCell {
+            method: "svc/B".to_string(),
+            probe: Probe::Role(Role::Admin),
+            expected: allow_expected(),
+            got: Code::Ok,
+            events: Vec::new(),
+            findings: Vec::new(),
+            notes: Vec::new(),
+            culprit: Culprit::None,
+        };
+        let report = SweepReport {
+            cells: vec![cell_policy, cell_clean],
+            reasons: ReasonCheck::Strict,
+            skipped: Vec::new(),
+        };
+        let rendered = report.to_string();
+        assert!(rendered.contains("culpado: StaticPolicy"), "{}", rendered);
+        let counts = report.by_culprit();
+        assert_eq!(counts.get("StaticPolicy"), Some(&1));
+        assert!(!counts.contains_key("None"));
+    }
+
+    // D-004: um teste unitário por linha da tabela de classificação de Culprit.
+
+    #[test]
+    fn classify_clean_cell_is_none() {
+        let events = [event(
+            Decision::Deny,
+            Some(ReasonCode::InsufficientRole),
+            "policy",
+        )];
+        let expected = deny_expected("INSUFFICIENT_ROLE");
+        let (f, n) = evaluate(&expected, Code::PermissionDenied, &events, false, false);
+        assert_eq!(
+            classify(&expected, Code::PermissionDenied, &events, &f, &n),
+            Culprit::None
+        );
+    }
+
+    #[test]
+    fn classify_missing_deny_event_with_ok_is_gate_not_mounted() {
+        let expected = deny_expected("INSUFFICIENT_ROLE");
+        let (f, n) = evaluate(&expected, Code::Ok, &[], false, false);
+        assert_eq!(
+            classify(&expected, Code::Ok, &[], &f, &n),
+            Culprit::GateNotMounted
+        );
+    }
+
+    #[test]
+    fn classify_missing_deny_event_with_non_ok_is_error_layer() {
+        let expected = deny_expected("INSUFFICIENT_ROLE");
+        let (f, n) = evaluate(&expected, Code::Internal, &[], false, false);
+        assert_eq!(
+            classify(&expected, Code::Internal, &[], &f, &n),
+            Culprit::ErrorLayer
+        );
+    }
+
+    #[test]
+    fn classify_code_mismatch_with_deny_event_is_error_layer() {
+        let events = [event(
+            Decision::Deny,
+            Some(ReasonCode::InsufficientRole),
+            "policy",
+        )];
+        let expected = deny_expected("INSUFFICIENT_ROLE");
+        let (f, n) = evaluate(&expected, Code::Internal, &events, false, false);
+        assert_eq!(
+            classify(&expected, Code::Internal, &events, &f, &n),
+            Culprit::ErrorLayer
+        );
+    }
+
+    #[test]
+    fn classify_source_details_leak_is_error_layer() {
+        let events = [event(
+            Decision::Deny,
+            Some(ReasonCode::Unauthenticated),
+            "auth",
+        )];
+        let expected = deny_expected("UNAUTHENTICATED");
+        let (f, n) = evaluate(&expected, Code::Unauthenticated, &events, true, false);
+        assert_eq!(
+            classify(&expected, Code::Unauthenticated, &events, &f, &n),
+            Culprit::ErrorLayer
+        );
+    }
+
+    #[test]
+    fn classify_reason_mismatch_or_unexpected_deny_in_auth_or_context_is_identity_resolution() {
+        let auth_events = [event(
+            Decision::Deny,
+            Some(ReasonCode::Unauthenticated),
+            "auth",
+        )];
+        let expected = deny_expected("INSUFFICIENT_ROLE");
+        let (f, n) = evaluate(
+            &expected,
+            Code::PermissionDenied,
+            &auth_events,
+            false,
+            false,
+        );
+        assert_eq!(
+            classify(&expected, Code::PermissionDenied, &auth_events, &f, &n),
+            Culprit::IdentityResolution
+        );
+
+        let ctx_events = [event(Decision::Deny, Some(ReasonCode::NotAMember), "context")];
+        let (f, n) = evaluate(&expected, Code::PermissionDenied, &ctx_events, false, false);
+        assert_eq!(
+            classify(&expected, Code::PermissionDenied, &ctx_events, &f, &n),
+            Culprit::IdentityResolution
+        );
+
+        let allow = allow_expected();
+        let (f, n) = evaluate(&allow, Code::PermissionDenied, &ctx_events, false, false);
+        assert_eq!(
+            classify(&allow, Code::PermissionDenied, &ctx_events, &f, &n),
+            Culprit::IdentityResolution
+        );
+    }
+
+    #[test]
+    fn classify_reason_mismatch_or_unexpected_deny_in_policy_is_static_policy() {
+        let events = [event(Decision::Deny, Some(ReasonCode::ApiKeyDenied), "policy")];
+        let expected = deny_expected("INSUFFICIENT_ROLE");
+        let (f, n) = evaluate(&expected, Code::PermissionDenied, &events, false, false);
+        assert_eq!(
+            classify(&expected, Code::PermissionDenied, &events, &f, &n),
+            Culprit::StaticPolicy
+        );
+
+        let allow = allow_expected();
+        let unexp_pol = [event(
+            Decision::Deny,
+            Some(ReasonCode::InsufficientRole),
+            "policy",
+        )];
+        let (f, n) = evaluate(&allow, Code::PermissionDenied, &unexp_pol, false, false);
+        assert_eq!(
+            classify(&allow, Code::PermissionDenied, &unexp_pol, &f, &n),
+            Culprit::StaticPolicy
+        );
+    }
+
+    #[test]
+    fn classify_unexpected_deny_in_rate_limit_is_rate_limit() {
+        let events = [event(
+            Decision::Deny,
+            Some(ReasonCode::RateLimited),
+            "rate_limit",
+        )];
+        let allow = allow_expected();
+        let (f, n) = evaluate(&allow, Code::ResourceExhausted, &events, false, false);
+        assert_eq!(
+            classify(&allow, Code::ResourceExhausted, &events, &f, &n),
+            Culprit::RateLimit
+        );
+    }
+
+    #[test]
+    fn classify_unexpected_deny_in_idempotency_is_idempotency() {
+        let events = [event(
+            Decision::Deny,
+            Some(ReasonCode::IdempotencyConflict),
+            "idempotency",
+        )];
+        let allow = allow_expected();
+        let (f, n) = evaluate(&allow, Code::AlreadyExists, &events, false, false);
+        assert_eq!(
+            classify(&allow, Code::AlreadyExists, &events, &f, &n),
+            Culprit::Idempotency
+        );
+    }
+
+    #[test]
+    fn classify_engine_denied_gate_and_resource() {
+        let mut gate_ev = event(
+            Decision::Deny,
+            Some(ReasonCode::EngineDenied),
+            "engine:gate",
+        );
+        gate_ev.engine_determining_policies = vec!["pol_gate".to_string()];
+        let gate_events = [gate_ev];
+        let allow = allow_expected();
+        let (f, n) = evaluate(&allow, Code::PermissionDenied, &gate_events, false, true);
+        assert_eq!(
+            classify(&allow, Code::PermissionDenied, &gate_events, &f, &n),
+            Culprit::EngineGate {
+                policies: vec!["pol_gate".to_string()]
+            }
+        );
+
+        let mut res_ev = event(
+            Decision::Deny,
+            Some(ReasonCode::EngineDenied),
+            "engine:resource",
+        );
+        res_ev.engine_determining_policies = vec!["pol_res".to_string()];
+        let res_events = [res_ev];
+        let (f, n) = evaluate(&allow, Code::PermissionDenied, &res_events, false, true);
+        assert_eq!(
+            classify(&allow, Code::PermissionDenied, &res_events, &f, &n),
+            Culprit::EngineResource {
+                policies: vec!["pol_res".to_string()]
+            }
+        );
+    }
+
+    #[test]
+    fn classify_engine_consulted_on_static_deny_is_engine_gate() {
+        let deny = event(Decision::Deny, Some(ReasonCode::Unauthenticated), "auth");
+        let mut engine = event(Decision::Allow, None, "engine:gate");
+        engine.engine_determining_policies = vec!["pol_allow".to_string()];
+        let expected = deny_expected("UNAUTHENTICATED");
+        let events = [deny, engine];
+        let (f, n) = evaluate(&expected, Code::Unauthenticated, &events, false, true);
+        assert_eq!(
+            classify(&expected, Code::Unauthenticated, &events, &f, &n),
+            Culprit::EngineGate {
+                policies: vec!["pol_allow".to_string()]
+            }
+        );
+    }
+
+    #[test]
+    fn classify_domain_response_is_domain() {
+        let allow = allow_expected();
+        let (f, n) = evaluate(&allow, Code::NotFound, &[], false, false);
+        assert_eq!(
+            classify(&allow, Code::NotFound, &[], &f, &n),
+            Culprit::Domain
+        );
+    }
+
+    #[test]
+    fn classify_respects_table_priority_on_multiple_findings() {
+        let expected = deny_expected("INSUFFICIENT_ROLE");
+        let events = [event(Decision::Deny, Some(ReasonCode::NotAMember), "context")];
+        // CodeMismatch + ReasonMismatch + SourceDetailsLeak -> CodeMismatch (com deny event) vem antes.
+        let (f, n) = evaluate(&expected, Code::Internal, &events, true, false);
+        assert!(f.len() >= 3);
+        assert_eq!(
+            classify(&expected, Code::Internal, &events, &f, &n),
+            Culprit::ErrorLayer
+        );
+    }
+
+    #[test]
+    fn report_display_prints_culprit_and_aggregates_by_culprit() {
+        let cell_policy = SweepCell {
+            method: "svc/A".to_string(),
+            probe: Probe::Role(Role::Member),
+            expected: allow_expected(),
+            got: Code::PermissionDenied,
+            events: Vec::new(),
+            findings: vec![Finding::UnexpectedDeny {
+                reason: Some("INSUFFICIENT_ROLE"),
+                layer: "policy",
+            }],
+            notes: Vec::new(),
+            culprit: Culprit::StaticPolicy,
+        };
+        let cell_clean = SweepCell {
+            method: "svc/B".to_string(),
+            probe: Probe::Role(Role::Admin),
+            expected: allow_expected(),
+            got: Code::Ok,
+            events: Vec::new(),
+            findings: Vec::new(),
+            notes: Vec::new(),
+            culprit: Culprit::None,
+        };
+        let report = SweepReport {
+            cells: vec![cell_policy, cell_clean],
+            reasons: ReasonCheck::Strict,
+            skipped: Vec::new(),
+        };
+        let rendered = report.to_string();
+        assert!(rendered.contains("culpado: StaticPolicy"), "{}", rendered);
+        let counts = report.by_culprit();
+        assert_eq!(counts.get("StaticPolicy"), Some(&1));
+        assert!(!counts.contains_key("None"));
     }
 }

@@ -32,7 +32,9 @@ use vexrs_server::{
 
 mod sweep;
 
-pub use sweep::{Finding, Note, Probe, ReasonCheck, SweepCell, SweepOptions, SweepReport};
+pub use sweep::{
+    classify, Culprit, Finding, Note, Probe, ReasonCheck, SweepCell, SweepOptions, SweepReport,
+};
 
 /// Organization roles from lowest to highest, used for insufficient-role sweep checks.
 pub fn org_roles() -> [Role; 2] {

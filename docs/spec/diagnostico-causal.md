@@ -1,6 +1,6 @@
 # Especificação de diagnóstico causal (`vexrs-testing`)
 
-> **Status:** proposta ([ADR 032](../adr/032-diagnostico-causal-em-testes.md)). A **fase 1** (varredura que coleta, seção 8.1) está implementada em `crates/vexrs-testing/src/sweep.rs`, com a primeira execução no CI pendente. As demais seções são propostas e as assinaturas podem mudar até `0.1.0`.
+> **Status:** em implementação ([ADR 032](../adr/032-diagnostico-causal-em-testes.md)). A **fase 1** (varredura que coleta, seção 8.1) e a **fase 2** (classificação de camada culpada `Culprit`, seção 4) estão implementadas em `crates/vexrs-testing/src/sweep.rs`. As demais seções são propostas e as assinaturas podem mudar até `0.1.0`.
 
 Veja também [ADR 022](../adr/022-eventos-decisao-seguranca.md) (eventos de decisão), [ADR 023](../adr/023-diagnostico-offline-explain.md) (`explain` offline), [ADR 020](../adr/020-isolamento-persistencia.md) (isolamento de persistência) e [`rls.md`](rls.md).
 
@@ -70,69 +70,69 @@ O modelo de segurança define que acesso a recurso de outro tenant retorna **`No
 - **P4. Coletar, depois falhar.** Nenhuma etapa de diagnóstico interrompe a varredura; a falha acontece no fim, com o relatório completo.
 - **P5. Compatível.** `sweep_policy` e `assert_isolated` mantêm o comportamento atual até `0.1.0`; o novo entra por funções novas.
 
-## 4. Três oráculos
+## 4. Três oráculos (implementada)
 
 Para cada célula (método × identidade), o harness registra:
 
 | Oráculo | Fonte | Representa |
 |---|---|---|
 | Intenção | `explain` | o que a política declarada no `.proto` exige |
-| Execução | `SecurityEvent` correlacionados por `trace_id` | o que o gate decidiu e em qual camada |
+| Execução | `SecurityEvent` correlacionados por intervalo de eventos | o que o gate decidiu e em qual camada |
 | Efeito | código da resposta | o que o cliente viu |
 
 ### 4.1 Tabela de classificação
 
-| Intenção | Execução | Efeito | `Culprit` |
-|---|---|---|---|
-| ALLOW | ALLOW | OK | `None` |
-| DENY `X` | DENY `X` | código público de `X` | `None` |
-| DENY | nenhum evento | OK | `GateNotMounted` |
-| DENY `X` | DENY `Y` (Y ≠ X) | negado | `IdentityResolution` ou `StaticPolicy` (seção 4.2) |
-| DENY | DENY | código diferente do mapeado | `ErrorLayer` |
-| ALLOW | DENY `layer = policy` | negado | `StaticPolicy` |
-| ALLOW | DENY `engine:gate` | negado | `EngineGate` |
-| ALLOW | ALLOW gate, DENY `engine:resource` | negado | `EngineResource` |
-| ALLOW | ALLOW | negado, sem evento de negação | `Domain` |
-| ALLOW | ALLOW | OK com canário de outro tenant | `DomainLeak` ou `StoreLeak` (seção 5) |
+| Condição | `Culprit` |
+|---|---|
+| sem `Finding` nem `Note` | `None` |
+| `MissingDenyEvent` e `got == Code::Ok` | `GateNotMounted` |
+| `MissingDenyEvent` e `got != Code::Ok` | `ErrorLayer` |
+| `CodeMismatch` com evento de negação presente | `ErrorLayer` |
+| `SourceDetailsLeak` | `ErrorLayer` |
+| `ReasonMismatch` ou `UnexpectedDeny` na camada `auth` ou `context` | `IdentityResolution` |
+| `ReasonMismatch` ou `UnexpectedDeny` na camada `policy` | `StaticPolicy` |
+| `UnexpectedDeny` na camada `rate_limit` | `RateLimit` |
+| `UnexpectedDeny` na camada `idempotency` | `Idempotency` |
+| `Note::EngineDenied` em `engine:gate` / `engine:resource` | `EngineGate` / `EngineResource` |
+| `EngineConsultedOnStaticDeny` | `EngineGate` |
+| `Note::DomainResponse` | `Domain` |
 
-Discordâncias em `engine:shadow` não mudam o resultado da célula; são registradas à parte (seção 8.6).
+Quando há múltiplos `Finding`s, vence o primeiro na ordem da tabela. Discordâncias em `engine:shadow` não mudam o resultado da célula; são registradas à parte (seção 8.6).
 
 ### 4.2 Desempate entre identidade e política
 
-Quando intenção e execução negam por motivos diferentes:
+Quando intenção e execução negam por motivos diferentes (`ReasonMismatch`):
 
-- `NotAMember`, `CredentialConflict` ou `Unauthenticated` na execução, mas não na intenção → `IdentityResolution` (`auth`, `role_cache`, `ContextResolver`).
-- `InsufficientRole`, `ApiKeyDenied` ou `SurfaceMismatch` divergentes → `StaticPolicy` (leitura do modelo no gate).
+- Evento de negação na camada `auth` ou `context` → `IdentityResolution` (`auth`, `role_cache`, `ContextResolver`).
+- Evento de negação na camada `policy` → `StaticPolicy` (leitura do modelo no gate).
 
-### 4.3 Tipos propostos
+### 4.3 Tipos implementados (`sweep.rs`)
 
 ```rust
-pub struct Observation {
-    pub method: String,
-    pub identity: TestIdentity,
-    pub intent: ExplainResult,
-    pub events: Vec<SecurityEvent>,
-    pub response: Code,
-}
-
 #[non_exhaustive]
 pub enum Culprit {
     None,
     GateNotMounted,
     IdentityResolution,
     StaticPolicy,
+    RateLimit,
+    Idempotency,
     EngineGate { policies: Vec<String> },
     EngineResource { policies: Vec<String> },
     ErrorLayer,
-    Domain { origin: Option<&'static str> },
-    DomainLeak,
-    StoreLeak,
+    Domain,
 }
 
-pub fn classify(obs: &Observation) -> Culprit;
+pub fn classify(
+    expected: &ExplainResult,
+    got: Code,
+    events: &[SecurityEvent],
+    findings: &[Finding],
+    notes: &[Note],
+) -> Culprit;
 ```
 
-`engine_determining_policies` preenche `policies`. `origin` vem da seção 9.
+`engine_determining_policies` preenche `policies`. `Domain { origin }` e `DomainLeak` / `StoreLeak` são adicionados nas fases seguintes (seções 5 e 9).
 
 ## 5. Isolamento com canários
 
