@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# Publicação ordenada dos pacotes npm do Vexrs (ADR-031).
+# Publicação ordenada dos pacotes npm do Vexrs.
 # Modo padrão: --dry-run (simulado). Use --execute para publicar de verdade.
 
 MODE="dry-run"

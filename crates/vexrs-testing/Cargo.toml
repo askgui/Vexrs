@@ -18,16 +18,18 @@ exclude = ["*.log"]
 workspace = true
 
 [dependencies]
+bytes = "1"
+getrandom = "0.4"
 http = "1"
+http-body-util = "0.1"
 tonic = { version = "0.14.6", default-features = false }
 tower-layer = "0.3"
 tower-service = "0.3"
 vexrs-core.workspace = true
 vexrs-errors.workspace = true
 vexrs-policy.workspace = true
-vexrs-server.workspace = true
+vexrs-server = { workspace = true, features = ["diagnostics"] }
 
 [dev-dependencies]
-bytes = "1"
 thiserror = "2"
 tokio = { version = "1", features = ["macros", "rt"] }

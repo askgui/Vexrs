@@ -14,8 +14,10 @@ use pin_project_lite::pin_project;
 use tower_layer::Layer;
 use tower_service::Service;
 use vexrs_core::headers::SOURCE_DETAILS_BIN;
+use vexrs_core::DomainOrigin;
 
 pub type DetailSink = Arc<dyn Fn(&str) + Send + Sync>;
+pub type OriginSink = Arc<dyn Fn(&'static str) + Send + Sync>;
 
 fn decode_bin_header(value: &HeaderValue) -> String {
     let raw = value.as_bytes();
@@ -47,20 +49,73 @@ fn strip_and_log(headers: &mut HeaderMap, sink: Option<&DetailSink>) {
     }
 }
 
-/// Camada tower que garante remoção de `x-vexrs-source-details-bin` em headers e trailers.
+fn origin_from_status(status: &tonic::Status) -> Option<&'static str> {
+    let mut current: Option<&(dyn std::error::Error + 'static)> = std::error::Error::source(status);
+    while let Some(err) = current {
+        if let Some(origin) = err.downcast_ref::<DomainOrigin>() {
+            return Some(origin.0);
+        }
+        current = err.source();
+    }
+    None
+}
+
+fn strip_domain_origin<ResBody>(response: &mut Response<ResBody>, sink: Option<&OriginSink>) {
+    let mut origin = response
+        .extensions_mut()
+        .remove::<DomainOrigin>()
+        .map(|o| o.0);
+    let status_origin = response
+        .extensions()
+        .get::<tonic::Status>()
+        .and_then(origin_from_status);
+    if status_origin.is_some() {
+        response.extensions_mut().remove::<tonic::Status>();
+    }
+    if origin.is_none() {
+        origin = status_origin;
+    }
+    if let Some(origin) = origin {
+        tracing::debug!(domain_origin = origin, "origem interna de erro de domínio");
+        if let Some(cb) = sink {
+            cb(origin);
+        }
+    }
+}
+
+/// Camada tower que garante remoção de `x-vexrs-source-details-bin` em headers e trailers,
+/// e remove o registro interno de [`DomainOrigin`] da extensão da resposta antes do cliente.
 #[derive(Clone, Default)]
 pub struct StripSourceDetailsLayer {
     sink: Option<DetailSink>,
+    origin_sink: Option<OriginSink>,
 }
 
 impl StripSourceDetailsLayer {
     pub fn new() -> Self {
-        Self { sink: None }
+        Self {
+            sink: None,
+            origin_sink: None,
+        }
     }
 
     /// Hook opcional para inspecionar os detalhes internos registrados (útil em testes/auditoria).
     pub fn with_sink(sink: DetailSink) -> Self {
-        Self { sink: Some(sink) }
+        Self {
+            sink: Some(sink),
+            origin_sink: None,
+        }
+    }
+
+    /// Hook opcional para capturar [`DomainOrigin`] removida das extensões da resposta.
+    pub fn with_origin_sink(mut self, origin_sink: OriginSink) -> Self {
+        self.origin_sink = Some(origin_sink);
+        self
+    }
+
+    /// Configura ambos os hooks de inspeção de detalhes internos e origem de domínio.
+    pub fn with_sinks(sink: Option<DetailSink>, origin_sink: Option<OriginSink>) -> Self {
+        Self { sink, origin_sink }
     }
 }
 
@@ -71,6 +126,7 @@ impl<S> Layer<S> for StripSourceDetailsLayer {
         StripSourceDetailsService {
             inner,
             sink: self.sink.clone(),
+            origin_sink: self.origin_sink.clone(),
         }
     }
 }
@@ -79,6 +135,7 @@ impl<S> Layer<S> for StripSourceDetailsLayer {
 pub struct StripSourceDetailsService<S> {
     inner: S,
     sink: Option<DetailSink>,
+    origin_sink: Option<OriginSink>,
 }
 
 impl<S, ReqBody, ResBody> Service<Request<ReqBody>> for StripSourceDetailsService<S>
@@ -98,6 +155,7 @@ where
         StripSourceDetailsFuture {
             inner: self.inner.call(req),
             sink: self.sink.clone(),
+            origin_sink: self.origin_sink.clone(),
         }
     }
 }
@@ -107,6 +165,7 @@ pin_project! {
         #[pin]
         inner: F,
         sink: Option<DetailSink>,
+        origin_sink: Option<OriginSink>,
     }
 }
 
@@ -124,6 +183,7 @@ where
             Poll::Ready(Err(err)) => Poll::Ready(Err(err)),
             Poll::Ready(Ok(mut response)) => {
                 strip_and_log(response.headers_mut(), this.sink.as_ref());
+                strip_domain_origin(&mut response, this.origin_sink.as_ref());
                 let sink = this.sink.clone();
                 Poll::Ready(Ok(
                     response.map(|body| StripSourceDetailsBody { inner: body, sink })
@@ -189,6 +249,12 @@ mod tests {
         #[error("sql failure on table secrets")]
         #[code(Internal)]
         Db(#[source] io::Error),
+
+        #[error("domain rule denied")]
+        #[code(PermissionDenied)]
+        #[public("operação não permitida")]
+        #[origin("sample.only_owner")]
+        DomainRule,
     }
 
     struct StaticResponseService {
@@ -297,5 +363,55 @@ mod tests {
 
         let logged = captured.lock().unwrap();
         assert_eq!(logged.as_slice(), &["secret stack trace"]);
+    }
+
+    #[tokio::test]
+    async fn strips_domain_origin_from_response_extensions_and_never_leaks() {
+        let origins = Arc::new(Mutex::new(Vec::<&'static str>::new()));
+        let origin_buf = origins.clone();
+        let details = Arc::new(Mutex::new(Vec::<String>::new()));
+        let details_buf = details.clone();
+
+        let layer = StripSourceDetailsLayer::with_sinks(
+            Some(Arc::new(move |msg| {
+                details_buf.lock().unwrap().push(msg.to_string());
+            })),
+            Some(Arc::new(move |orig| {
+                origin_buf.lock().unwrap().push(orig);
+            })),
+        );
+
+        let mut svc = layer.layer(StaticResponseService {
+            make_response: || {
+                let s: tonic::Status = SampleError::DomainRule.into();
+                s.into_http::<tonic::body::Body>()
+            },
+        });
+
+        let resp = svc.call(Request::new(Empty::new())).await.unwrap();
+        assert!(resp.extensions().get::<DomainOrigin>().is_none());
+        assert!(resp.extensions().get::<tonic::Status>().is_none());
+        assert!(!resp.headers().contains_key(SOURCE_DETAILS_BIN));
+        assert_eq!(origins.lock().unwrap().as_slice(), &["sample.only_owner"]);
+        {
+            let logged_details = details.lock().unwrap();
+            assert_eq!(logged_details.len(), 1);
+            assert!(!logged_details[0].contains("sample.only_owner"));
+        }
+
+        // Verifica também remoção quando o serviço anexa DomainOrigin diretamente na extensão.
+        let mut ext_svc = layer.layer(StaticResponseService {
+            make_response: || {
+                let mut r = Response::new(tonic::body::Body::empty());
+                r.extensions_mut().insert(DomainOrigin("direct.extension"));
+                r
+            },
+        });
+        let ext_resp = ext_svc.call(Request::new(Empty::new())).await.unwrap();
+        assert!(ext_resp.extensions().get::<DomainOrigin>().is_none());
+        assert_eq!(
+            origins.lock().unwrap().as_slice(),
+            &["sample.only_owner", "direct.extension"]
+        );
     }
 }

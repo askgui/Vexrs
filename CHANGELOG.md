@@ -5,6 +5,14 @@ Todas as mudanças relevantes deste repositório pré-`v1.0` são documentadas a
 ## [Unreleased]
 
 ### Adicionado
+- **Diagnóstico causal completo em `vexrs-testing` e `vexrs-cli` ([ADR-032](docs/adr/032-diagnostico-causal-em-testes.md), [`docs/spec/diagnostico-causal.md`](docs/spec/diagnostico-causal.md)):**
+  - **Fase 1 (`TestApp::sweep` + `SweepReport`):** varredura que coleta todas as células sem `panic` no meio, deriva expectativa via `explain`, confere `reason_code`, exercita o caminho positivo, cobre conflito de credencial e `PLATFORM_ADMIN` e reporta `ReasonCode` ausentes.
+  - **Fase 2 (`Culprit` + `classify`):** classificação determinística da camada culpada (`GateNotMounted`, `IdentityResolution`, `StaticPolicy`, `RateLimit`, `Idempotency`, `EngineGate`, `EngineResource`, `ErrorLayer`, `Domain`) e agregação `SweepReport::by_culprit()`.
+  - **Fase 3 (`TestApp::prove_isolation` + `TenantSeeder`):** prova de isolamento com canários aleatórios (`vxc-<tenant>-<16 hex>`), captura de corpo (`TestResponse::body_bytes`) e trailers, verificação com mesmo slug em organizações distintas, checagem de `NotFound` por ID e suporte a `StoreIsolationProbe` (`DomainLeak` vs `StoreLeak`, integrado em `tests/rls_live.rs`).
+  - **Fase 4 (feature `diagnostics` em `vexrs-server`):** trace por etapa do portão (`Stage`, `StageOutcome`, `StageRecord`, `StageRecorder`, `VexrsBuilder::stage_recorder`), macro `stage!` no-op sem a feature e `first_divergent_stage()` no harness.
+  - **Fase 5 (contrafactuais e `ddmin`):** variação discreta por `Dimension` (`Credential`, `Role`, `Membership`, `Context`, `Idempotency`) via `SweepOptions::counterfactuals: Option<CounterfactualBudget>`, `Note::SecurityNotApplied` e redução 1-mínima `ddmin` para causas compostas.
+  - **Fase 6 (ferramentas complementares):** `SweepOptions::require_reason_coverage`, `TestApp::assert_monotonic()`, `mutate()` + `TestApp::mutation_score()`, `SecurityEventsView::shadow_disagreements()` e subcomando `vexrs diff --base <descriptor|proto-dir> --target <descriptor|proto-dir> [--json]`.
+  - **Fase 7 (origem tipada no domínio):** atributo opcional `#[origin("dominio.regra")]` em `vexrs-errors-derive`, canal interno `DomainOrigin` removido por `StripSourceDetailsLayer` antes do cliente (nunca em `grpc-message` ou `x-vexrs-source-details-bin`), preenchido em `Culprit::Domain { origin }` e exercitado em `examples/notes` (`notes.only_author_can_delete`).
 - Plano de endurecimento consolidado em [`docs/roadmap.md`](docs/roadmap.md) e [`docs/QUICKSTART.md`](docs/QUICKSTART.md).
 - ADRs `025`–`029` (replay no `JobContext`, streaming/I13 e `scan_depth`, decoder manual + `protoc >= 3.15`, `vexrs-store-postgres` com `sqlx`, política de MSRV).
 - Especificações [`docs/spec/jobcontext.md`](docs/spec/jobcontext.md), [`docs/spec/rls.md`](docs/spec/rls.md), [`docs/msrv.md`](docs/msrv.md) e [`SECURITY.md`](SECURITY.md).
@@ -13,7 +21,7 @@ Todas as mudanças relevantes deste repositório pré-`v1.0` são documentadas a
 - Envelope `JobContext` **v2** (14 campos com `job_id` aleatório de 128 bits), `ReplayGuard`/`InMemoryReplayGuard`, limites de tamanho/TTL/clock skew, chave mínima de 32 bytes, revogação para `ApiKey`/`ResourceHolder` e suíte de vetores FIPS 180-4 + RFC 4231 em `vexrs-outbox`.
 - Testes reais por TCP (HTTP/2 gRPC + HTTP/1.1 gRPC-Web + pré-voo `OPTIONS` + cenários negativos) em `examples/notes/server`.
 - Higiene do repositório: `.gitattributes`, `deny.toml`, `.github/dependabot.yml`, `.github/PULL_REQUEST_TEMPLATE.md` e melhorias no `.github/workflows/ci.yml`.
-- Preparação para reserva de nomes `0.0.x` em crates.io, npm e Buf Schema Registry ([ADR-031](docs/adr/031-reserva-de-nomes-em-registros.md)): crate guarda-chuva `vexrs`, avisos de pré-lançamento nos `README.md`, módulo `buf.build/vexrs/vexrs` em `buf.yaml`, guia [`docs/releasing.md`](docs/releasing.md) e scripts `scripts/publish-crates.sh` e `scripts/publish-npm.sh`.
+- Preparação para publicação `0.0.x` em crates.io, npm e Buf Schema Registry: crate guarda-chuva `vexrs`, avisos de pré-lançamento nos `README.md`, módulo `buf.build/vexrs/vexrs` em `buf.yaml`, guia [`docs/releasing.md`](docs/releasing.md) e scripts `scripts/publish-crates.sh` e `scripts/publish-npm.sh`.
 - **Motor de autorização plugável e `vexrs-cedar` ([ADR-030](docs/adr/030-motor-cedar-plugavel.md)):**
   - `EngineStage` / `EnginePolicy` no `policy.proto`, invariantes opt-in **I14–I18**, `PolicyModel::CURRENT_SCHEMA_VERSION = 2` com trava no boot e coluna `ENGINE` / `POLÍTICAS` em `vexrs report`.
   - Trait neutro `AuthorizationEngine`, `EngineQuery`, `AuthzHandle` (`req.authz().check(&resource)`), `Allowed<T>`, guarda `ENGINE_NOT_CONSULTED`, eventos `SecurityEvent` com hash/políticas e Stage 7b no `VexrsGateLayer`.
@@ -21,6 +29,7 @@ Todas as mudanças relevantes deste repositório pré-`v1.0` são documentadas a
   - Subcomandos CLI `vexrs gen --cedar-schema [--check]`, `vexrs check --engine cedar [--deny-warnings] [--review-days N]`, `vexrs explain --engine cedar [--resource-type ...]`, esqueleto `.cedar` em `vexrs new service`, helpers de motor em `vexrs-testing` e suíte de conformidade `C-011`–`C-020`.
 
 ### Corrigido
+- **`explain` fora de ordem em relação ao gate:** `vexrs explain` / `TestApp::explain` passam a avaliar API key e pertencimento antes da superfície `INTERNAL`, e aplicam a regra da superfície `ADMIN` (`PLATFORM_ADMIN`) como o gate. Antes, serviços `INTERNAL` recebiam `SURFACE_MISMATCH` previsto onde o gate registrava `API_KEY_DENIED` ou `NOT_A_MEMBER` (encontrado pela varredura que coleta, ADR-032).
 - **Falha aberta em `vexrs-build`:** `policy_model_from_descriptor_bytes` passa a rejeitar `input_type` não resolvido (`UnresolvedRequestType`) em vez de cair em lista vazia; rejeita também serviços sem `package` e arquivos `proto2` (ADR-026).
 - **Vazamento de chave via `Debug`:** `JobKeyRing` substitui `Vec<u8>` por `SecretBytes` redigido e com zeragem no `Drop`, removendo `Clone` implícito.
 - **CORS aberto no exemplo:** `grpc_web_cors_layer()` passa a ler `VEXRS_ALLOWED_ORIGINS` negando origens por padrão (o binário de exemplo configura `http://localhost:5173` explicitamente).

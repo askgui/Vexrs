@@ -172,3 +172,233 @@ async fn live_postgres_rls_enforces_cross_tenant_isolation_and_role_safety() {
         assert_eq!(title, "Acme Secret");
     }
 }
+
+// D-006: RLS desligado no teste live gera `StoreLeak`; sem VEXRS_TEST_POSTGRES_URL,
+// registra a variante de store como "não executada" sem falhar e sem #[ignore].
+#[tokio::test]
+async fn prove_isolation_detects_store_leak_when_rls_disabled_or_reports_not_executed() {
+    use std::convert::Infallible;
+    use std::sync::Arc;
+    use std::task::{Context, Poll};
+
+    use bytes::Bytes;
+    use http::{Request, Response};
+    use http_body_util::{BodyExt, Full};
+    use tower_service::Service;
+    use vexrs_core::AuthorizedState;
+    use vexrs_policy::demo;
+    use vexrs_server::BoxFuture;
+    use vexrs_testing::{
+        IsolationOptions, LeakKind, SeededIds, StoreIsolationProbe, StoreProbeStatus,
+        TenantFixture, TenantSeeder, TestApp,
+    };
+
+    struct NoopSeeder;
+    impl<S: Send + Sync> TenantSeeder<S> for NoopSeeder {
+        fn seed<'a>(
+            &'a self,
+            _app: &'a TestApp<S>,
+            _tenant: &'a TenantFixture,
+            _canary: &'a str,
+        ) -> BoxFuture<'a, SeededIds> {
+            Box::pin(async move { SeededIds::new() })
+        }
+    }
+
+    let Ok(admin_url) = std::env::var("VEXRS_TEST_POSTGRES_URL") else {
+        let app = TestApp::with_model(demo::valid_model()).unwrap();
+        let report = app
+            .prove_isolation(&NoopSeeder, &IsolationOptions::default())
+            .await;
+        assert!(report
+            .store_status
+            .iter()
+            .all(|(_, st)| matches!(st, StoreProbeStatus::NotExecuted { .. })));
+        let rendered = report.to_string();
+        assert!(rendered.contains("não executada"), "{}", rendered);
+        return;
+    };
+
+    let admin_pool = PgPoolOptions::new()
+        .max_connections(2)
+        .connect(&admin_url)
+        .await
+        .expect("connect admin Postgres");
+
+    sqlx::raw_sql(
+        r#"
+        DO $$
+        BEGIN
+            IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'vexrs_app_test') THEN
+                CREATE ROLE vexrs_app_test LOGIN PASSWORD 'vexrs_app_pw'
+                    NOSUPERUSER NOBYPASSRLS NOCREATEDB NOCREATEROLE;
+            END IF;
+        END
+        $$;
+
+        DROP TABLE IF EXISTS rls_leak_test;
+        CREATE TABLE rls_leak_test (
+            id              text PRIMARY KEY,
+            organization_id text NOT NULL,
+            tenant_id       text NOT NULL,
+            title           text NOT NULL
+        );
+        ALTER TABLE rls_leak_test DISABLE ROW LEVEL SECURITY;
+        GRANT SELECT, INSERT, UPDATE, DELETE ON rls_leak_test TO vexrs_app_test;
+        "#,
+    )
+    .execute(&admin_pool)
+    .await
+    .expect("setup unisolated table");
+
+    let app_url = admin_url.replacen("postgres:postgres@", "vexrs_app_test:vexrs_app_pw@", 1);
+    let app_pool = PgPoolOptions::new()
+        .max_connections(2)
+        .connect(&app_url)
+        .await
+        .expect("connect app Postgres");
+    let app_store = PostgresRlsStore::new(app_pool);
+
+    #[derive(Clone)]
+    struct PgNotesSvc {
+        store: PostgresRlsStore,
+    }
+
+    impl Service<Request<tonic::body::Body>> for PgNotesSvc {
+        type Response = Response<tonic::body::Body>;
+        type Error = Infallible;
+        type Future = BoxFuture<'static, Result<Self::Response, Self::Error>>;
+
+        fn poll_ready(&mut self, _cx: &mut Context<'_>) -> Poll<Result<(), Self::Error>> {
+            Poll::Ready(Ok(()))
+        }
+
+        fn call(&mut self, req: Request<tonic::body::Body>) -> Self::Future {
+            let store = self.store.clone();
+            let path = req.uri().path().to_string();
+            let scope = req
+                .extensions()
+                .get::<AuthorizedState>()
+                .and_then(|s| s.tenant_scope().ok());
+            Box::pin(async move {
+                let body_bytes = req
+                    .into_body()
+                    .collect()
+                    .await
+                    .map(|c| c.to_bytes())
+                    .unwrap_or_default();
+                let Some(scope) = scope else {
+                    return Ok(Response::builder()
+                        .status(http::StatusCode::OK)
+                        .header("grpc-status", "7")
+                        .body(tonic::body::Body::empty())
+                        .unwrap());
+                };
+                if path.ends_with("/CreateNote") {
+                    let title = String::from_utf8_lossy(&body_bytes).into_owned();
+                    let mut tx = store.begin_scoped(&scope).await.unwrap();
+                    sqlx::query(
+                        "INSERT INTO rls_leak_test (id, organization_id, tenant_id, title) VALUES ($1, $2, $3, $4)",
+                    )
+                    .bind(&title)
+                    .bind(scope.organization().as_str())
+                    .bind(scope.tenant().as_str())
+                    .bind(&title)
+                    .execute(&mut **tx.tx_mut())
+                    .await
+                    .unwrap();
+                    tx.commit().await.unwrap();
+                    return Ok(Response::builder()
+                        .status(http::StatusCode::OK)
+                        .header("grpc-status", "0")
+                        .body(tonic::body::Body::empty())
+                        .unwrap());
+                }
+                if path.ends_with("/ListNotes") {
+                    let mut tx = store.begin_scoped(&scope).await.unwrap();
+                    let rows = sqlx::query("SELECT title FROM rls_leak_test")
+                        .fetch_all(&mut **tx.tx_mut())
+                        .await
+                        .unwrap();
+                    let joined: Vec<String> = rows
+                        .iter()
+                        .map(|r| r.try_get::<String, _>("title").unwrap())
+                        .collect();
+                    return Ok(Response::builder()
+                        .status(http::StatusCode::OK)
+                        .header("grpc-status", "0")
+                        .body(tonic::body::Body::new(
+                            Full::new(Bytes::from(joined.join("\n")))
+                                .map_err(|never: Infallible| -> tonic::Status { match never {} }),
+                        ))
+                        .unwrap());
+                }
+                Ok(Response::builder()
+                    .status(http::StatusCode::OK)
+                    .header("grpc-status", "5")
+                    .body(tonic::body::Body::empty())
+                    .unwrap())
+            })
+        }
+    }
+
+    struct PgSeeder;
+    impl TenantSeeder<PgNotesSvc> for PgSeeder {
+        fn seed<'a>(
+            &'a self,
+            app: &'a TestApp<PgNotesSvc>,
+            tenant: &'a TenantFixture,
+            canary: &'a str,
+        ) -> BoxFuture<'a, SeededIds> {
+            Box::pin(async move {
+                app.call("app.api.notes.v1.NotesService/CreateNote")
+                    .with_identity(tenant.user(Role::Member))
+                    .body(canary.as_bytes().to_vec())
+                    .send()
+                    .await
+                    .assert_code(vexrs_errors::Code::Ok);
+                SeededIds::new()
+            })
+        }
+    }
+
+    struct PgProbe(PostgresRlsStore);
+    impl StoreIsolationProbe for PgProbe {
+        fn check_canary<'a>(
+            &'a self,
+            scope_b: &'a TenantScope,
+            canary_a: &'a str,
+        ) -> BoxFuture<'a, StoreProbeStatus> {
+            Box::pin(async move {
+                let mut tx = self.0.begin_scoped(scope_b).await.unwrap();
+                let rows = sqlx::query("SELECT title FROM rls_leak_test WHERE title = $1")
+                    .bind(canary_a)
+                    .fetch_all(&mut **tx.tx_mut())
+                    .await
+                    .unwrap();
+                StoreProbeStatus::Executed {
+                    canary_found: !rows.is_empty(),
+                }
+            })
+        }
+    }
+
+    let app = TestApp::with_model_and_service(
+        demo::valid_model(),
+        PgNotesSvc {
+            store: app_store.clone(),
+        },
+    )
+    .unwrap();
+    let opts = IsolationOptions {
+        store_probe: Some(Arc::new(PgProbe(app_store))),
+        ..IsolationOptions::default()
+    };
+    let report = app.prove_isolation(&PgSeeder, &opts).await;
+    assert!(!report.is_clean(), "{}", report);
+    assert!(
+        report.leaks.iter().any(|l| l.kind == LeakKind::StoreLeak),
+        "{}",
+        report
+    );
+}

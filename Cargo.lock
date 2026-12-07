@@ -2878,10 +2878,19 @@ dependencies = [
 name = "vexrs-store-postgres"
 version = "0.0.1"
 dependencies = [
+ "bytes",
+ "http",
+ "http-body-util",
  "sqlx",
  "tokio",
+ "tonic",
+ "tower-service",
  "vexrs-core",
+ "vexrs-errors",
+ "vexrs-policy",
+ "vexrs-server",
  "vexrs-store",
+ "vexrs-testing",
 ]
 
 [[package]]
@@ -2889,7 +2898,9 @@ name = "vexrs-testing"
 version = "0.0.1"
 dependencies = [
  "bytes",
+ "getrandom 0.4.3",
  "http",
+ "http-body-util",
  "thiserror",
  "tokio",
  "tonic",

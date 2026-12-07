@@ -56,6 +56,12 @@ pub enum NotesError {
         tenant_id: TenantId,
     },
 
+    #[error("ator não é o autor da nota {note_id}")]
+    #[code(PermissionDenied)]
+    #[public("operação não permitida")]
+    #[origin("notes.only_author_can_delete")]
+    NotAuthor { note_id: NoteId },
+
     #[error("falha ao registrar evento de outbox: {0}")]
     #[code(Internal)]
     Outbox(#[from] OutboxError),
@@ -65,6 +71,7 @@ pub enum NotesError {
 pub struct NotePayload {
     pub title: String,
     pub body: String,
+    pub author: Actor,
 }
 
 #[derive(Debug, Clone)]
@@ -122,7 +129,7 @@ impl NotesStore {
                 organization: scope.organization().clone(),
                 tenant: scope.tenant().clone(),
             },
-            actor,
+            actor.clone(),
             "notes.created",
             format!("note_created_{}", id),
             format!(
@@ -135,9 +142,15 @@ impl NotesStore {
 
         let scoped = self.outbox.commit_with(
             || -> Result<_, NotesError> {
-                Ok(self
-                    .records
-                    .insert(scope, id.clone(), NotePayload { title, body }))
+                Ok(self.records.insert(
+                    scope,
+                    id.clone(),
+                    NotePayload {
+                        title,
+                        body,
+                        author: actor.clone(),
+                    },
+                ))
             },
             vec![event],
         )?;
@@ -161,6 +174,26 @@ impl NotesStore {
                 },
                 _ => NotesError::MissingArgument("note_id"),
             })
+    }
+
+    /// Remove nota apenas quando o ator autenticador coincide com o autor original.
+    pub fn delete_by_actor(
+        &self,
+        scope: &TenantScope,
+        actor: &Actor,
+        note_id: NoteId,
+    ) -> Result<(), NotesError> {
+        let existing = self.records.get(scope, &note_id).map_err(|err| match err {
+            StoreError::NotFound(_) => NotesError::NotFound {
+                note_id: note_id.clone(),
+                tenant_id: scope.tenant().clone(),
+            },
+            _ => NotesError::MissingArgument("note_id"),
+        })?;
+        if existing.data.author != *actor {
+            return Err(NotesError::NotAuthor { note_id });
+        }
+        self.delete(scope, note_id)
     }
 }
 
@@ -230,10 +263,13 @@ impl proto::notes_service_server::NotesService for NotesRpc {
         request: Request<proto::DeleteNoteRequest>,
     ) -> Result<Response<proto::DeleteNoteResponse>, Status> {
         let scope = request.tenant_scope()?;
+        let actor = request.actor()?;
         let note_id = NoteId::from_proto(&request.into_inner().note_id)
             .map_err(NotesError::from)
             .map_err(Status::from)?;
-        self.store.delete(&scope, note_id).map_err(Status::from)?;
+        self.store
+            .delete_by_actor(&scope, &actor, note_id)
+            .map_err(Status::from)?;
         Ok(Response::new(proto::DeleteNoteResponse {}))
     }
 }

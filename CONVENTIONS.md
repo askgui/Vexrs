@@ -10,7 +10,7 @@ referenciando o ADR no código.
 - Obter escopo e ator **apenas** do `AuthorizedState`.
 - Usar IDs tipados entre camadas (`typed_id!`), nunca `String`/`Uuid` crus.
 - Usar `#[code(...)]` e `#[public("...")]` em toda variante de erro (exceto `Internal`).
-- Cobrir cada serviço novo com o teste de varredura e com teste de isolamento entre tenants.
+- Cobrir cada serviço novo com `TestApp::sweep(...).await.assert_clean()` e `TestApp::prove_isolation(...).await.assert_clean()`.
 - Passar `vexrs check`, `buf lint`, `buf breaking`, `cargo clippy`, `tsc --noEmit` no CI.
 
 ## NÃO DEVE
@@ -31,5 +31,5 @@ referenciando o ADR no código.
 - [ ] Handler fino
 - [ ] Serviço registrado no builder
 - [ ] Hooks TS usando `@vexrs/react`
-- [ ] Testes: caminho feliz, sem credencial, papel insuficiente, isolamento entre tenants
+- [ ] Testes: `sweep(...).assert_clean()`, `prove_isolation(...).assert_clean()`, caminho feliz, sem credencial, papel insuficiente, isolamento entre tenants
 - [ ] `vexrs check` verde

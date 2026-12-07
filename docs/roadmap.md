@@ -6,7 +6,7 @@
 
 | Area | Status | What remains |
 |---|---|---|
-| **Name reservation (`0.0.x`)** | Ready ([ADR 031](adr/031-reserva-de-nomes-em-registros.md)) | Run `scripts/publish-crates.sh --execute`, `scripts/publish-npm.sh --execute`, and `buf push --exclude-unnamed` ([releasing guide](releasing.md)) |
+| **Pre-release packaging (`0.0.x`)** | Ready | Run `scripts/publish-crates.sh --execute`, `scripts/publish-npm.sh --execute`, and `buf push --exclude-unnamed` ([releasing guide](releasing.md)) |
 | **`JobContext` cryptography (`vexrs-outbox`)** | Implemented | Uses RustCrypto (`sha2`, `hmac`, `zeroize`) with FIPS 180-4 and RFC 4231 test vectors; external review pending |
 | **Postgres RLS adapter (`vexrs-store-postgres`)** | Implemented, *CI pending* | Run the live adversarial suite (`tests/rls_live.rs`, `VEXRS_TEST_POSTGRES_URL`) in the CI `postgres-rls` job |
 | **Browser end-to-end (`examples/notes/web`)** | Implemented, *CI pending* | Run the Playwright flow in the CI `browser-e2e` job |
@@ -14,6 +14,18 @@
 | **Supply-chain audit (`cargo-deny` / `cargo-audit`)** | *CI pending* | Run the `deny` job and review the license allowlist in `deny.toml` |
 | **Protobuf extension registry ([ADR 009](adr/009-numeros-extensao-protobuf.md))** | Pending release | Submit the global extension registration PR to `protocolbuffers/protobuf` once the repository is public |
 | **External security review & release** | Pending | External review of `vexrs-server/src/gate.rs`, tag `0.1.0-rc.1`, publish release candidates |
+
+## Causal Diagnostics in `vexrs-testing` ([ADR 032](adr/032-diagnostico-causal-em-testes.md))
+
+| Phase | Status | Scope |
+|---|---|---|
+| **1. Collecting sweep** | Implemented | `TestApp::sweep` + `SweepReport`: no mid-run panic, `reason_code` checks (with `explain` aligned to gate order), positive path, generated fixtures, credential conflict |
+| **2. Three oracles** | Implemented | Compare `explain`, `SecurityEvent` and response code; classify the culprit layer (`Culprit` + `classify`) |
+| **3. Canary isolation** | Implemented (*Postgres live CI pending*) | `TestApp::prove_isolation` with `TenantSeeder`, response body inspection and optional `StoreIsolationProbe` (`DomainLeak` vs `StoreLeak`) |
+| **4. Stage trace** | Implemented | Per-stage pipeline trace behind Cargo feature `diagnostics` in `vexrs-server` (`first_divergent_stage`, zero cost when off) |
+| **5. Counterfactuals** | Implemented | Discrete `Dimension` counterfactuals, `Note::SecurityNotApplied` and `ddmin` under `CounterfactualBudget` |
+| **6. Tooling** | Implemented | `vexrs diff`, `TestApp::assert_monotonic()`, `mutate()` / `TestApp::mutation_score()`, `require_reason_coverage`, `shadow_disagreements()` |
+| **7. Domain origin** | Implemented | Optional `#[origin("dominio.regra")]` in `vexrs-errors-derive`, `DomainOrigin` stripped by `StripSourceDetailsLayer`, `Culprit::Domain { origin }` |
 
 ## Post-`v1.0` (Deferred)
 

@@ -5,6 +5,8 @@
 //! - I10: existe `Authenticator` para cada credencial que a política exige.
 
 use std::fmt;
+#[cfg(feature = "diagnostics")]
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 
 use vexrs_policy::{
@@ -13,6 +15,8 @@ use vexrs_policy::{
 };
 
 use crate::auth::{Authenticator, ContextResolver, CredentialKind, CredentialMode};
+#[cfg(feature = "diagnostics")]
+use crate::diagnostics::{Stage, StageOutcome, StageRecord, StageRecorder};
 use crate::engine::AuthorizationEngine;
 use crate::events::{SecurityEventSink, TracingSecurityEventSink};
 use crate::idempotency::{IdempotencyStore, InMemoryIdempotencyStore};
@@ -56,6 +60,10 @@ pub struct Vexrs {
     idempotency_store: Box<dyn IdempotencyStore>,
     rate_limiter: Box<dyn RateLimiter>,
     engine: Option<Arc<dyn AuthorizationEngine>>,
+    #[cfg(feature = "diagnostics")]
+    stage_recorder: Option<Arc<dyn StageRecorder>>,
+    #[cfg(feature = "diagnostics")]
+    stage_seq: AtomicU64,
 }
 
 impl Vexrs {
@@ -98,6 +106,18 @@ impl Vexrs {
     pub fn engine(&self) -> Option<&Arc<dyn AuthorizationEngine>> {
         self.engine.as_ref()
     }
+
+    #[cfg(feature = "diagnostics")]
+    pub(crate) fn record_stage(&self, stage: Stage, outcome: StageOutcome) {
+        if let Some(recorder) = &self.stage_recorder {
+            let seq = self.stage_seq.fetch_add(1, Ordering::Relaxed);
+            recorder.record(StageRecord {
+                stage,
+                outcome,
+                seq,
+            });
+        }
+    }
 }
 
 #[derive(Default)]
@@ -113,6 +133,8 @@ pub struct VexrsBuilder {
     idempotency_store: Option<Box<dyn IdempotencyStore>>,
     rate_limiter: Option<Box<dyn RateLimiter>>,
     engine: Option<Arc<dyn AuthorizationEngine>>,
+    #[cfg(feature = "diagnostics")]
+    stage_recorder: Option<Arc<dyn StageRecorder>>,
 }
 
 impl VexrsBuilder {
@@ -171,6 +193,13 @@ impl VexrsBuilder {
     /// Registra o motor de autorização plugável e ativa as invariantes opt-in I14–I18.
     pub fn engine(mut self, engine: impl AuthorizationEngine + 'static) -> Self {
         self.engine = Some(Arc::new(engine));
+        self
+    }
+
+    /// Registra um coletor de etapas para diagnóstico no harness (disponível apenas com `diagnostics`).
+    #[cfg(feature = "diagnostics")]
+    pub fn stage_recorder(mut self, recorder: impl StageRecorder + 'static) -> Self {
+        self.stage_recorder = Some(Arc::new(recorder));
         self
     }
 
@@ -240,6 +269,10 @@ impl VexrsBuilder {
                 .rate_limiter
                 .unwrap_or_else(|| Box::new(InMemoryRateLimiter::default())),
             engine: self.engine,
+            #[cfg(feature = "diagnostics")]
+            stage_recorder: self.stage_recorder,
+            #[cfg(feature = "diagnostics")]
+            stage_seq: AtomicU64::new(0),
         })
     }
 }

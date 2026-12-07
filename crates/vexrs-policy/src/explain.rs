@@ -200,43 +200,16 @@ pub fn explain(model: &PolicyModel, req: &ExplainRequest) -> ExplainResult {
         }
     };
 
-    if surface == Surface::Internal && !is_service {
-        steps.push(ExplainStep {
-            status: StepStatus::Fail,
-            stage: "Superfície",
-            detail: "INTERNAL exige credencial de serviço".to_string(),
-        });
-        return deny(steps, "SURFACE_MISMATCH");
-    }
-
+    // A ordem abaixo segue a do gate (`vexrs-server/src/gate.rs`): API key, pertencimento
+    // (resolvedor de contexto), superfície/escopo do estado, papel. Mantenha as duas em
+    // sincronia: `TestApp::sweep` compara os `reason_code` de ambas (ADR 032).
     if is_api_key && method_policy.api_key != ApiKeyAccess::Allowed {
         steps.push(ExplainStep {
             status: StepStatus::Fail,
-            stage: "Superfície",
+            stage: "API key",
             detail: format!("API key é {} neste método", method_policy.api_key.as_str()),
         });
         return deny(steps, "API_KEY_DENIED");
-    }
-
-    steps.push(ExplainStep {
-        status: StepStatus::Pass,
-        stage: "Superfície",
-        detail: surface.as_str().to_string(),
-    });
-
-    if let Some(requested_scope) = req.scope {
-        if requested_scope != scope {
-            steps.push(ExplainStep {
-                status: StepStatus::Fail,
-                stage: "Pertencimento ao escopo",
-                detail: format!(
-                    "exige {}, simulado {}",
-                    scope.as_str(),
-                    requested_scope.as_str()
-                ),
-            });
-            return deny(steps, "SURFACE_MISMATCH");
-        }
     }
 
     if matches!(scope, Scope::Tenant | Scope::Organization) && !req.is_member {
@@ -254,6 +227,36 @@ pub fn explain(model: &PolicyModel, req: &ExplainRequest) -> ExplainResult {
         detail: format!("{} simulado", scope.as_str().to_lowercase()),
     });
 
+    if surface == Surface::Internal && !is_service {
+        steps.push(ExplainStep {
+            status: StepStatus::Fail,
+            stage: "Superfície",
+            detail: "INTERNAL exige credencial de serviço".to_string(),
+        });
+        return deny(steps, "SURFACE_MISMATCH");
+    }
+
+    if let Some(requested_scope) = req.scope {
+        if requested_scope != scope {
+            steps.push(ExplainStep {
+                status: StepStatus::Fail,
+                stage: "Superfície",
+                detail: format!(
+                    "exige escopo {}, simulado {}",
+                    scope.as_str(),
+                    requested_scope.as_str()
+                ),
+            });
+            return deny(steps, "SURFACE_MISMATCH");
+        }
+    }
+
+    steps.push(ExplainStep {
+        status: StepStatus::Pass,
+        stage: "Superfície",
+        detail: surface.as_str().to_string(),
+    });
+
     if method_policy.min_role == MinRole::Unspecified {
         steps.push(ExplainStep {
             status: StepStatus::Fail,
@@ -261,6 +264,19 @@ pub fn explain(model: &PolicyModel, req: &ExplainRequest) -> ExplainResult {
             detail: "min_role está UNSPECIFIED".to_string(),
         });
         return deny(steps, "POLICY_MISSING");
+    }
+
+    // Defesa em profundidade do gate; em modelos válidos o I11 já exige PLATFORM_ADMIN.
+    if surface == Surface::Admin && actor_role != MinRole::PlatformAdmin {
+        steps.push(ExplainStep {
+            status: StepStatus::Fail,
+            stage: "Papel mínimo",
+            detail: format!(
+                "superfície ADMIN exige PLATFORM_ADMIN, simulado {}",
+                actor_role.as_str()
+            ),
+        });
+        return deny(steps, "INSUFFICIENT_ROLE");
     }
 
     if !role_satisfies(actor_role, method_policy.min_role) {
@@ -365,5 +381,78 @@ mod tests {
         let rendered = format_explain(&res);
         assert!(rendered.contains("[SKIP] Autorização do recurso"));
         assert!(rendered.contains("Decisão: ALLOW"));
+    }
+
+    fn internal_model() -> PolicyModel {
+        use crate::model::{MethodInfo, ServiceInfo};
+        use crate::types::{MethodPolicy, ServicePolicy};
+        PolicyModel {
+            services: vec![ServiceInfo {
+                package: "app.internal.sync.v1".to_string(),
+                name: "SyncService".to_string(),
+                policy: Some(ServicePolicy {
+                    surface: Surface::Internal,
+                    default_scope: Scope::Tenant,
+                    ..ServicePolicy::default()
+                }),
+                methods: vec![MethodInfo {
+                    name: "Push".to_string(),
+                    policy: Some(MethodPolicy {
+                        auth: Auth::Required,
+                        min_role: MinRole::Member,
+                        api_key: ApiKeyAccess::Denied,
+                        ..MethodPolicy::default()
+                    }),
+                    ..MethodInfo::default()
+                }],
+            }],
+            ..PolicyModel::default()
+        }
+    }
+
+    fn explain_internal(actor: SimulatedActor, is_member: bool) -> ExplainResult {
+        explain(
+            &internal_model(),
+            &ExplainRequest {
+                method: "app.internal.sync.v1.SyncService/Push".into(),
+                actor,
+                scope: None,
+                is_member,
+            },
+        )
+    }
+
+    // Ordem do gate: API key e pertencimento vêm antes da superfície INTERNAL (ADR 032).
+    #[test]
+    fn internal_api_key_is_denied_as_api_key_like_the_gate() {
+        let res = explain_internal(
+            SimulatedActor::ApiKey {
+                role: MinRole::Member,
+            },
+            true,
+        );
+        assert_eq!(res.reason_code, Some("API_KEY_DENIED"));
+    }
+
+    #[test]
+    fn internal_outsider_is_denied_as_not_a_member_like_the_gate() {
+        let res = explain_internal(
+            SimulatedActor::Bearer {
+                role: MinRole::Member,
+            },
+            false,
+        );
+        assert_eq!(res.reason_code, Some("NOT_A_MEMBER"));
+    }
+
+    #[test]
+    fn internal_member_bearer_is_denied_by_surface() {
+        let res = explain_internal(
+            SimulatedActor::Bearer {
+                role: MinRole::Member,
+            },
+            true,
+        );
+        assert_eq!(res.reason_code, Some("SURFACE_MISMATCH"));
     }
 }

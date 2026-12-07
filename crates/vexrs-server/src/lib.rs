@@ -14,9 +14,23 @@
 //! - [`request`]: `RequestExt` for `tonic::Request<T>`.
 //! - [`role_cache`]: role cache with TTL and explicit invalidation.
 
+#[cfg(feature = "diagnostics")]
+macro_rules! stage {
+    ($vexrs:expr, $stage:expr, $outcome:expr) => {
+        $vexrs.record_stage($stage, $outcome);
+    };
+}
+
+#[cfg(not(feature = "diagnostics"))]
+macro_rules! stage {
+    ($vexrs:expr, $stage:expr, $outcome:expr) => {};
+}
+
 pub mod auth;
 pub mod builder;
 pub mod context;
+#[cfg(feature = "diagnostics")]
+pub mod diagnostics;
 pub mod engine;
 pub mod error_layer;
 pub mod events;
@@ -38,6 +52,8 @@ pub use auth::{
 };
 pub use builder::{BuildError, Vexrs, VexrsBuilder};
 pub use context::{ContextParseError, RequestedContext};
+#[cfg(feature = "diagnostics")]
+pub use diagnostics::{Stage, StageOutcome, StageRecord, StageRecorder};
 pub use engine::{
     Allowed, AuthorizationEngine, AuthzError, AuthzHandle, DenyAs, EngineCredential,
     EngineDecision, EngineEnforcement, EngineError, EngineQuery, EngineQueryStage,

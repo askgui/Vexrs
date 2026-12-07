@@ -4,6 +4,8 @@
 //!
 //! - [`TestApp`]: executes live requests through `VexrsGateLayer` and `StripSourceDetailsLayer`.
 //! - [`TestApp::sweep_policy`]: automated policy sweep across all registered methods.
+//! - [`TestApp::sweep`]: collecting sweep that checks every probe against `explain` and
+//!   returns a [`SweepReport`] (ADR 032, phase 1).
 //! - [`SecurityEventsView`]: decision event inspection and secret-leak checks.
 //! - [`TestResponse`]: assertions (`assert_code`, `assert_replayed`, `assert_rate_limited`).
 
@@ -12,10 +14,14 @@ use std::future::Ready;
 use std::sync::{Arc, Mutex};
 use std::task::{Context, Poll};
 
+use bytes::Bytes;
 use http::{HeaderMap, HeaderName, HeaderValue, Request, Response};
+use http_body_util::{BodyExt, Full};
 use tower_layer::Layer;
 use tower_service::Service;
-use vexrs_core::{headers, Actor, AuthorizedState, OrganizationId, Role, TenantId, UserId};
+use vexrs_core::{
+    headers, Actor, AuthorizedState, OrganizationId, Role, TenantId, TenantScope, UserId,
+};
 use vexrs_errors::Code;
 use vexrs_policy::{
     explain, ApiKeyAccess, Auth, ExplainRequest, ExplainResult, MethodPolicy, MinRole, PolicyModel,
@@ -24,9 +30,26 @@ use vexrs_policy::{
 use vexrs_server::{
     AuthError, Authenticator, AuthorizationEngine, BoxFuture, BuildError, ContextResolver,
     CredentialKind, HeaderView, Principal, ReasonCode, RequestedContext, SecurityEvent,
-    SecurityEventSink, StripSourceDetailsLayer, StripSourceDetailsService, Vexrs, VexrsBuilder,
-    VexrsGateLayer, VexrsGateService,
+    SecurityEventSink, StageRecord, StageRecorder, StripSourceDetailsLayer,
+    StripSourceDetailsService, Vexrs, VexrsBuilder, VexrsGateLayer, VexrsGateService,
 };
+
+mod isolation;
+mod mutate;
+mod sweep;
+
+pub use isolation::{
+    IsolationCell, IsolationLeak, IsolationOptions, IsolationReport, LeakChannel, LeakKind,
+    SeededIds, StoreIsolationProbe, StoreProbeStatus, TenantSeeder,
+};
+pub use mutate::{mutate, MutationDesc, MutationReport};
+pub use sweep::{
+    classify, first_divergent_stage, ContextValue, Counterfactual, CounterfactualBudget,
+    CounterfactualStatus, CredentialValue, Culprit, Dimension, DimensionValue, Finding,
+    IdempotencyValue, MembershipValue, Note, Probe, ReasonCheck, SweepCell, SweepOptions,
+    SweepReport,
+};
+pub use vexrs_server::{Stage, StageOutcome};
 
 /// Organization roles from lowest to highest, used for insufficient-role sweep checks.
 pub fn org_roles() -> [Role; 2] {
@@ -60,13 +83,32 @@ fn code_from_grpc_i32(raw: i32) -> Code {
 pub struct TestResponse {
     pub status: http::StatusCode,
     pub headers: HeaderMap,
+    trailers: HeaderMap,
+    body: Vec<u8>,
+    domain_origin: Option<&'static str>,
 }
 
 impl TestResponse {
+    /// Corpo bruto capturado da resposta do pipeline.
+    pub fn body_bytes(&self) -> &[u8] {
+        &self.body
+    }
+
+    /// Trailers gRPC capturados da resposta.
+    pub fn trailers(&self) -> &HeaderMap {
+        &self.trailers
+    }
+
+    /// Origem interna de domínio capturada por `StripSourceDetailsLayer` antes do cliente.
+    pub fn domain_origin(&self) -> Option<&'static str> {
+        self.domain_origin
+    }
+
     pub fn code(&self) -> Code {
         match self
             .headers
             .get("grpc-status")
+            .or_else(|| self.trailers.get("grpc-status"))
             .and_then(|v| v.to_str().ok())
             .and_then(|s| s.parse::<i32>().ok())
         {
@@ -91,6 +133,7 @@ impl TestResponse {
 
     pub fn has_source_details(&self) -> bool {
         self.headers.contains_key(headers::SOURCE_DETAILS_BIN)
+            || self.trailers.contains_key(headers::SOURCE_DETAILS_BIN)
     }
 
     pub fn assert_code(&self, expected: Code) -> &Self {
@@ -124,6 +167,15 @@ impl TestResponse {
         );
         self
     }
+}
+
+/// Divergência registrada no modo sombra (`engine:shadow`), agrupada por método e política.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ShadowDisagreement {
+    pub method: String,
+    pub policy: String,
+    pub reason_code: Option<ReasonCode>,
+    pub count: usize,
 }
 
 #[derive(Clone, Default)]
@@ -189,6 +241,53 @@ impl SecurityEventsView {
             }
         }
     }
+
+    /// Agrupa eventos `engine:shadow` cuja decisão diverge do caminho efetivo
+    /// (ex.: shadow negou enquanto a chamada seguiu adiante), por método e política determinante.
+    pub fn shadow_disagreements(&self) -> Vec<ShadowDisagreement> {
+        use std::collections::BTreeMap;
+        use vexrs_server::Decision;
+
+        type ShadowKey = (String, String, Option<&'static str>);
+        let guard = self.events.lock().unwrap();
+        let mut grouped: BTreeMap<ShadowKey, (Option<ReasonCode>, usize)> = BTreeMap::new();
+
+        for ev in guard.iter() {
+            if ev.layer != "engine:shadow" || ev.decision != Decision::Deny {
+                continue;
+            }
+            let reason_key = ev.reason_code.map(ReasonCode::as_str);
+            if ev.engine_determining_policies.is_empty() {
+                let entry = grouped
+                    .entry((
+                        ev.method.clone(),
+                        "<sem política determinante>".to_string(),
+                        reason_key,
+                    ))
+                    .or_insert((ev.reason_code, 0));
+                entry.1 += 1;
+            } else {
+                for pol in &ev.engine_determining_policies {
+                    let entry = grouped
+                        .entry((ev.method.clone(), pol.clone(), reason_key))
+                        .or_insert((ev.reason_code, 0));
+                    entry.1 += 1;
+                }
+            }
+        }
+
+        grouped
+            .into_iter()
+            .map(
+                |((method, policy, _), (reason_code, count))| ShadowDisagreement {
+                    method,
+                    policy,
+                    reason_code,
+                    count,
+                },
+            )
+            .collect()
+    }
 }
 
 struct CollectingSink(Arc<Mutex<Vec<SecurityEvent>>>);
@@ -196,6 +295,14 @@ struct CollectingSink(Arc<Mutex<Vec<SecurityEvent>>>);
 impl SecurityEventSink for CollectingSink {
     fn emit(&self, event: &SecurityEvent) {
         self.0.lock().unwrap().push(event.clone());
+    }
+}
+
+struct CollectingStageRecorder(Arc<Mutex<Vec<StageRecord>>>);
+
+impl StageRecorder for CollectingStageRecorder {
+    fn record(&self, rec: StageRecord) {
+        self.0.lock().unwrap().push(rec);
     }
 }
 
@@ -413,6 +520,8 @@ pub struct TestApp<S = OkService> {
     vexrs: Arc<Vexrs>,
     service: Mutex<GatePipeline<S>>,
     events: SecurityEventsView,
+    stages: Arc<Mutex<Vec<StageRecord>>>,
+    origins: Arc<Mutex<Vec<&'static str>>>,
 }
 
 impl<S> TestApp<S>
@@ -428,17 +537,26 @@ where
 {
     pub fn from_builder(builder: VexrsBuilder, inner: S) -> Result<Self, BuildError> {
         let events_buf = Arc::new(Mutex::new(Vec::new()));
+        let stages_buf = Arc::new(Mutex::new(Vec::new()));
+        let origins_buf = Arc::new(Mutex::new(Vec::new()));
+        let origins_sink_buf = origins_buf.clone();
         let vexrs = Arc::new(
             builder
                 .event_sink(CollectingSink(events_buf.clone()))
+                .stage_recorder(CollectingStageRecorder(stages_buf.clone()))
                 .build()?,
         );
-        let pipeline =
-            StripSourceDetailsLayer::new().layer(VexrsGateLayer::new(vexrs.clone()).layer(inner));
+        let pipeline = StripSourceDetailsLayer::new()
+            .with_origin_sink(Arc::new(move |origin| {
+                origins_sink_buf.lock().unwrap().push(origin);
+            }))
+            .layer(VexrsGateLayer::new(vexrs.clone()).layer(inner));
         Ok(Self {
             vexrs,
             service: Mutex::new(pipeline),
             events: SecurityEventsView { events: events_buf },
+            stages: stages_buf,
+            origins: origins_buf,
         })
     }
 
@@ -471,6 +589,11 @@ where
         &self.events
     }
 
+    /// Registros por etapa do portão coletados durante as chamadas deste [`TestApp`].
+    pub fn stage_records(&self) -> Vec<StageRecord> {
+        self.stages.lock().unwrap().clone()
+    }
+
     /// Simulates an offline policy decision against the loaded policy table.
     pub fn explain(&self, req: &ExplainRequest) -> ExplainResult {
         explain(self.vexrs.model(), req)
@@ -483,7 +606,11 @@ where
         }
     }
 
-    /// Runs a cross-tenant isolation check between two tenant fixtures.
+    /// Executa apenas a closure fornecida com duas fixtures de tenant.
+    ///
+    /// Este método **não** semeia dados, **não** inspeciona respostas nem toca no store;
+    /// toda a garantia depende do que a closure testar. Prefira [`TestApp::prove_isolation`]
+    /// para prova automática de isolamento com canários e verificação de `NotFound`.
     pub async fn assert_isolated<'a, F, Fut>(
         &'a self,
         t1: TenantFixture,
@@ -528,6 +655,7 @@ where
             method: full_method.to_string(),
             identity: TestIdentity::Anonymous,
             headers: HeaderMap::new(),
+            body: None,
         }
     }
 
@@ -619,6 +747,18 @@ impl TenantFixture {
             context: Some(self.context()),
         }
     }
+
+    /// Constrói um [`TenantScope`] de teste correspondente a este tenant.
+    pub fn tenant_scope(&self) -> TenantScope {
+        AuthorizedState::Tenant {
+            organization: OrganizationId::from_proto(&self.org).expect("org de fixture válida"),
+            tenant: TenantId::from_proto(&self.tenant).expect("tenant de fixture válido"),
+            actor: Actor::User(UserId::from_proto("usr_fixture").unwrap()),
+            role: Role::Member,
+        }
+        .tenant_scope()
+        .unwrap()
+    }
 }
 
 impl TestApp<OkService> {
@@ -648,6 +788,7 @@ pub struct CallBuilder<'a, S> {
     method: String,
     identity: TestIdentity,
     headers: HeaderMap,
+    body: Option<Vec<u8>>,
 }
 
 impl<'a, S> CallBuilder<'a, S>
@@ -719,6 +860,26 @@ where
         self
     }
 
+    /// Define o corpo bruto da requisição.
+    pub fn body(mut self, bytes: impl Into<Vec<u8>>) -> Self {
+        self.body = Some(bytes.into());
+        self
+    }
+
+    /// Codifica um payload protobuf dentro de um frame gRPC de 5 bytes e ajusta `content-type`.
+    pub fn grpc_frame(mut self, payload: &[u8]) -> Self {
+        let mut frame = Vec::with_capacity(5 + payload.len());
+        frame.push(0);
+        frame.extend_from_slice(&(payload.len() as u32).to_be_bytes());
+        frame.extend_from_slice(payload);
+        self.body = Some(frame);
+        if !self.headers.contains_key("content-type") {
+            self.headers
+                .insert("content-type", HeaderValue::from_static("application/grpc"));
+        }
+        self
+    }
+
     pub async fn send(mut self) -> TestResponse {
         match self.identity {
             TestIdentity::Anonymous => {}
@@ -764,7 +925,21 @@ where
             }
         }
 
-        let mut req = Request::new(tonic::body::Body::empty());
+        let body_bytes = match self.body {
+            Some(bytes) => Bytes::from(bytes),
+            None => {
+                if !self.headers.contains_key("content-type") {
+                    self.headers
+                        .insert("content-type", HeaderValue::from_static("application/grpc"));
+                }
+                Bytes::from_static(&[0, 0, 0, 0, 0])
+            }
+        };
+        let body = tonic::body::Body::new(
+            Full::new(body_bytes).map_err(|never: Infallible| -> tonic::Status { match never {} }),
+        );
+
+        let mut req = Request::new(body);
         let path = if self.method.starts_with('/') {
             self.method
         } else {
@@ -773,14 +948,26 @@ where
         *req.uri_mut() = path.parse().unwrap();
         *req.headers_mut() = self.headers;
 
+        let before_origins = self.app.origins.lock().unwrap().len();
         let fut = {
             let mut svc = self.app.service.lock().unwrap();
             svc.call(req)
         };
         let resp = fut.await.unwrap();
+        let domain_origin = {
+            let guard = self.app.origins.lock().unwrap();
+            guard[before_origins..].last().copied()
+        };
+        let (parts, resp_body) = resp.into_parts();
+        let collected = resp_body.collect().await.unwrap();
+        let trailers = collected.trailers().cloned().unwrap_or_default();
+        let bytes = collected.to_bytes().to_vec();
         TestResponse {
-            status: resp.status(),
-            headers: resp.headers().clone(),
+            status: parts.status,
+            headers: parts.headers,
+            trailers,
+            body: bytes,
+            domain_origin,
         }
     }
 }
@@ -891,5 +1078,111 @@ mod tests {
                 .assert_code(Code::PermissionDenied);
         })
         .await;
+    }
+
+    #[tokio::test]
+    async fn shadow_disagreements_groups_engine_shadow_denies_by_method_and_policy() {
+        use vexrs_policy::{
+            EnginePolicy, EngineStage, MethodInfo, MethodPolicy, ServiceInfo, ServicePolicy,
+            Violation,
+        };
+        use vexrs_server::{
+            AuthorizationEngine, EngineDecision, EngineEnforcement, EngineError, EngineQuery,
+        };
+
+        struct ShadowDenyEngine;
+        impl AuthorizationEngine for ShadowDenyEngine {
+            fn decide<'a>(
+                &'a self,
+                query: &'a EngineQuery,
+            ) -> BoxFuture<'a, Result<EngineDecision, EngineError>> {
+                Box::pin(async move {
+                    if query.method().ends_with("/CreateNote") {
+                        Ok(EngineDecision::Deny {
+                            determining: vec!["pol_forbid_create".into()],
+                        })
+                    } else {
+                        Ok(EngineDecision::Allow {
+                            determining: vec!["pol_allow_list".into()],
+                        })
+                    }
+                })
+            }
+            fn verify(&self, _: &PolicyModel) -> Result<(), Vec<Violation>> {
+                Ok(())
+            }
+            fn enforcement(&self) -> EngineEnforcement {
+                EngineEnforcement::Shadow
+            }
+        }
+
+        let model = PolicyModel {
+            services: vec![ServiceInfo {
+                package: "app.api.notes.v1".to_string(),
+                name: "NotesService".to_string(),
+                policy: Some(ServicePolicy {
+                    surface: Surface::Api,
+                    default_scope: Scope::Tenant,
+                    ..ServicePolicy::default()
+                }),
+                methods: vec![
+                    MethodInfo {
+                        name: "ListNotes".to_string(),
+                        policy: Some(MethodPolicy {
+                            auth: Auth::Required,
+                            min_role: MinRole::Member,
+                            api_key: ApiKeyAccess::Allowed,
+                            engine: Some(EnginePolicy {
+                                stage: EngineStage::Gate,
+                                ..EnginePolicy::default()
+                            }),
+                            ..MethodPolicy::default()
+                        }),
+                        ..MethodInfo::default()
+                    },
+                    MethodInfo {
+                        name: "CreateNote".to_string(),
+                        policy: Some(MethodPolicy {
+                            auth: Auth::Required,
+                            min_role: MinRole::Member,
+                            api_key: ApiKeyAccess::Allowed,
+                            engine: Some(EnginePolicy {
+                                stage: EngineStage::Gate,
+                                ..EnginePolicy::default()
+                            }),
+                            ..MethodPolicy::default()
+                        }),
+                        ..MethodInfo::default()
+                    },
+                ],
+            }],
+            ..PolicyModel::default()
+        };
+
+        let app = TestApp::with_engine(model, ShadowDenyEngine).unwrap();
+        // Duas chamadas em CreateNote (shadow nega, efetivo permite) e uma em ListNotes (shadow permite).
+        for _ in 0..2 {
+            app.call("app.api.notes.v1.NotesService/CreateNote")
+                .as_role(Role::Member, "acme", "prod")
+                .send()
+                .await
+                .assert_code(Code::Ok);
+        }
+        app.call("app.api.notes.v1.NotesService/ListNotes")
+            .as_role(Role::Member, "acme", "prod")
+            .send()
+            .await
+            .assert_code(Code::Ok);
+
+        let disagreements = app.security_events().shadow_disagreements();
+        assert_eq!(
+            disagreements,
+            vec![ShadowDisagreement {
+                method: "app.api.notes.v1.NotesService/CreateNote".to_string(),
+                policy: "pol_forbid_create".to_string(),
+                reason_code: Some(ReasonCode::EngineDenied),
+                count: 2,
+            }]
+        );
     }
 }

@@ -26,6 +26,8 @@ jobs:
       - uses: Swatinem/rust-cache@v2
       - run: cargo fmt --all -- --check
       - run: cargo clippy --workspace --all-targets --locked -- -D warnings
+      - run: cargo check -p vexrs-server --no-default-features --locked
+      - run: cargo test -p vexrs-server --no-default-features --locked
       - run: cargo test --workspace --locked
       - run: cargo run -q -p vexrs-cli --locked -- check --report
       - run: cargo run -q -p vexrs-cli --locked -- check --demo-ok

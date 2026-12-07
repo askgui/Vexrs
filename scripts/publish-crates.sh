@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# Publicação ordenada das crates Vexrs no crates.io (ADR-031).
+# Publicação ordenada das crates Vexrs no crates.io.
 # Modo padrão: --dry-run (simulado). Use --execute para publicar de verdade.
 
 MODE="dry-run"
