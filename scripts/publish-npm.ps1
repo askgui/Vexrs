@@ -1,11 +1,11 @@
-<#
+﻿<#
 .SYNOPSIS
 Publicação ordenada dos pacotes npm do Vexrs no Windows PowerShell.
 
 .DESCRIPTION
-Modo padrão: -DryRun (simulado). Use -Execute para publicar de verdade.
-Se $env:NPM_TOKEN não estiver definido e não houver sessão em `npm whoami`,
-o script solicita que você cole o token no terminal (entrada oculta).
+Por padrão publica de verdade no npm (se $env:NPM_TOKEN não estiver definido e
+não houver sessão ativa em `npm whoami`, solicita colar o token no terminal).
+Use -DryRun para apenas simular sem publicar.
 #>
 [CmdletBinding()]
 param(
@@ -21,9 +21,24 @@ if ($DryRun -and $Execute) {
     exit 2
 }
 
-$Mode = if ($Execute) { "execute" } else { "dry-run" }
+$Mode = if ($DryRun) { "dry-run" } else { "execute" }
 $RootDir = (Resolve-Path (Join-Path $PSScriptRoot "..")).Path
 Set-Location $RootDir
+
+function Invoke-QuietExit {
+    param([scriptblock]$Block)
+    $prev = $ErrorActionPreference
+    $ErrorActionPreference = "Continue"
+    try {
+        $out = (& $Block 2>&1 | Out-String)
+        return [PSCustomObject]@{
+            ExitCode = $LASTEXITCODE
+            Output   = $out
+        }
+    } finally {
+        $ErrorActionPreference = $prev
+    }
+}
 
 $PkgDirs = [System.Collections.Generic.List[string]]::new()
 $PkgDirs.Add("packages/client")
@@ -67,8 +82,8 @@ try {
     if ($Mode -eq "execute") {
         $token = $env:NPM_TOKEN
         if ([string]::IsNullOrWhiteSpace($token)) {
-            $null = npm whoami 2>$null
-            if ($LASTEXITCODE -ne 0) {
+            $who = Invoke-QuietExit { npm whoami }
+            if ($who.ExitCode -ne 0) {
                 $sec = Read-Host "Cole o NPM_TOKEN (entrada oculta)" -AsSecureString
                 $bstr = [System.Runtime.InteropServices.Marshal]::SecureStringToBSTR($sec)
                 try {
@@ -89,8 +104,8 @@ try {
             $env:NPM_CONFIG_USERCONFIG = $TmpNpmrc
             $env:npm_config_userconfig = $TmpNpmrc
         } else {
-            $null = npm whoami 2>$null
-            if ($LASTEXITCODE -ne 0) {
+            $who = Invoke-QuietExit { npm whoami }
+            if ($who.ExitCode -ne 0) {
                 Write-Error "NPM_TOKEN não informado e nenhuma sessão ativa do npm (npm whoami falhou)."
                 exit 1
             }
@@ -112,40 +127,40 @@ try {
         Write-Host "==> Processando $($p.Name)@$($p.Version) ($($p.Dir))..."
 
         if ($Mode -eq "dry-run") {
-            & pnpm publish $p.Dir --dry-run --access public --no-git-checks
-            if ($LASTEXITCODE -ne 0) {
+            $sim = Invoke-QuietExit { pnpm publish $p.Dir --dry-run --access public --no-git-checks }
+            Write-Host $sim.Output
+            if ($sim.ExitCode -ne 0) {
                 Show-Summary
-                exit $LASTEXITCODE
+                exit $sim.ExitCode
             }
             $Published.Add("$($p.Name) (simulado)")
             $null = $Pending.Remove($p.Name)
             continue
         }
 
-        $existing = (npm view "$($p.Name)@$($p.Version)" version 2>$null | Out-String).Trim()
-        if ($LASTEXITCODE -eq 0 -and $existing -eq $p.Version) {
+        $viewRes = Invoke-QuietExit { npm view "$($p.Name)@$($p.Version)" version }
+        if ($viewRes.ExitCode -eq 0 -and $viewRes.Output.Trim() -eq $p.Version) {
             Write-Host "    [skip] $($p.Name)@$($p.Version) já publicado no npm."
             $Skipped.Add($p.Name)
             $null = $Pending.Remove($p.Name)
             continue
         }
 
-        $pubOut = (& pnpm publish $p.Dir --access public --no-git-checks 2>&1 | Out-String)
-        $pubExit = $LASTEXITCODE
-        if ($pubExit -eq 0) {
-            Write-Host $pubOut
+        $pubRes = Invoke-QuietExit { pnpm publish $p.Dir --access public --no-git-checks }
+        if ($pubRes.ExitCode -eq 0) {
+            Write-Host $pubRes.Output
             $Published.Add($p.Name)
             $null = $Pending.Remove($p.Name)
-        } elseif ($pubOut -match "EPUBLISHCONFLICT|cannot publish over the previously published versions|already exists") {
+        } elseif ($pubRes.Output -match "EPUBLISHCONFLICT|cannot publish over the previously published versions|already exists") {
             Write-Host "    [skip] $($p.Name)@$($p.Version) já publicado no npm."
             $Skipped.Add($p.Name)
             $null = $Pending.Remove($p.Name)
         } else {
-            [Console]::Error.WriteLine($pubOut)
+            [Console]::Error.WriteLine($pubRes.Output)
             [Console]::Error.WriteLine("ERRO: falha ao publicar $($p.Name)@$($p.Version).")
-            [Console]::Error.WriteLine("Retome com: .\scripts\publish-npm.ps1 -Execute -From $($p.Name)")
+            [Console]::Error.WriteLine("Retome com: .\scripts\publish-npm.ps1 -From $($p.Name)")
             Show-Summary
-            exit $pubExit
+            exit $pubRes.ExitCode
         }
     }
 

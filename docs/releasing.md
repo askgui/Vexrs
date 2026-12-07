@@ -73,13 +73,13 @@ export NPM_TOKEN="npm_..."
 bash scripts/publish-npm.sh --execute
 ```
 
-No Windows PowerShell (aceita `$env:NPM_TOKEN` ou solicita colar o token de forma oculta):
+No Windows PowerShell (publica por padrão e solicita colar o token de forma oculta; use `-DryRun` para simular):
 
 ```powershell
-.\scripts\publish-npm.ps1 -Execute
+.\scripts\publish-npm.ps1
 ```
 
-Alternativamente, faça login interativo antes com `npm login` e execute `bash scripts/publish-npm.sh --execute` (via Git Bash/WSL) ou `.\scripts\publish-npm.ps1 -Execute`. Para retomar a partir de um pacote específico, use `--from @vexrs/react` (ou `-From @vexrs/react`).
+Alternativamente, faça login interativo antes com `npm login` e execute `bash scripts/publish-npm.sh --execute` (via Git Bash/WSL) ou `.\scripts\publish-npm.ps1`. Para retomar a partir de um pacote específico, use `--from @vexrs/react` (ou `-From @vexrs/react`).
 
 ## 4. Publicar módulo `.proto` no Buf Schema Registry (BSR)
 
