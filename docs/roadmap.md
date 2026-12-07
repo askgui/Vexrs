@@ -19,13 +19,13 @@
 
 | Phase | Status | Scope |
 |---|---|---|
-| **1. Collecting sweep** | Implemented, *CI pending* | `TestApp::sweep` + `SweepReport`: no mid-run panic, `reason_code` checks, positive path, generated fixtures, credential conflict |
-| **2. Three oracles** | Proposed | Compare `explain`, `SecurityEvent` and response code; classify the culprit layer (`Culprit`) |
-| **3. Canary isolation** | Proposed | `TestApp::prove_isolation` with `TenantSeeder`; RPC and store variants (`DomainLeak` vs `StoreLeak`) |
-| **4. Stage trace** | Proposed | Per-stage pipeline trace behind `testutil` only; never in production builds |
-| **5. Counterfactuals** | Proposed | One-dimension counterfactuals, then `ddmin` with a call budget |
-| **6. Tooling** | Proposed | `vexrs diff`, monotonicity properties, policy mutation, `ReasonCode` coverage, shadow report |
-| **7. Domain origin** | Proposed | `#[origin(...)]` in `vexrs-errors-derive`, internal channel only |
+| **1. Collecting sweep** | Implemented | `TestApp::sweep` + `SweepReport`: no mid-run panic, `reason_code` checks (with `explain` aligned to gate order), positive path, generated fixtures, credential conflict |
+| **2. Three oracles** | Implemented | Compare `explain`, `SecurityEvent` and response code; classify the culprit layer (`Culprit` + `classify`) |
+| **3. Canary isolation** | Implemented (*Postgres live CI pending*) | `TestApp::prove_isolation` with `TenantSeeder`, response body inspection and optional `StoreIsolationProbe` (`DomainLeak` vs `StoreLeak`) |
+| **4. Stage trace** | Implemented | Per-stage pipeline trace behind Cargo feature `diagnostics` in `vexrs-server` (`first_divergent_stage`, zero cost when off) |
+| **5. Counterfactuals** | Implemented | Discrete `Dimension` counterfactuals, `Note::SecurityNotApplied` and `ddmin` under `CounterfactualBudget` |
+| **6. Tooling** | Implemented | `vexrs diff`, `TestApp::assert_monotonic()`, `mutate()` / `TestApp::mutation_score()`, `require_reason_coverage`, `shadow_disagreements()` |
+| **7. Domain origin** | Implemented | Optional `#[origin("dominio.regra")]` in `vexrs-errors-derive`, `DomainOrigin` stripped by `StripSourceDetailsLayer`, `Culprit::Domain { origin }` |
 
 ## Post-`v1.0` (Deferred)
 

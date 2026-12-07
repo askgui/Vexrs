@@ -1,6 +1,6 @@
 # Especificação de diagnóstico causal (`vexrs-testing`)
 
-> **Status:** em implementação ([ADR 032](../adr/032-diagnostico-causal-em-testes.md)). A **fase 1** (varredura que coleta, seção 8.1) e a **fase 2** (classificação de camada culpada `Culprit`, seção 4) estão implementadas em `crates/vexrs-testing/src/sweep.rs`. As demais seções são propostas e as assinaturas podem mudar até `0.1.0`.
+> **Status:** implementada ([ADR 032](../adr/032-diagnostico-causal-em-testes.md)). Todas as fases da especificação (fases 1 a 7, etapas 1 a 8) estão implementadas em `vexrs-testing`, `vexrs-server` (feature `diagnostics`), `vexrs-errors-derive`, `vexrs-cli` e `examples/notes`. As APIs podem passar por ajustes pontuais até a `0.1.0`.
 
 Veja também [ADR 022](../adr/022-eventos-decisao-seguranca.md) (eventos de decisão), [ADR 023](../adr/023-diagnostico-offline-explain.md) (`explain` offline), [ADR 020](../adr/020-isolamento-persistencia.md) (isolamento de persistência) e [`rls.md`](rls.md).
 
@@ -64,7 +64,7 @@ O modelo de segurança define que acesso a recurso de outro tenant retorna **`No
 
 ## 3. Princípios
 
-- **P1. Só no harness.** Todo diagnóstico existe em `vexrs-testing` ou atrás da feature `testutil`. Nada é acessível por RPC (ADR 023).
+- **P1. Só no harness.** Todo diagnóstico existe em `vexrs-testing` ou atrás da feature `diagnostics` em `vexrs-server` (nunca habilitada por padrão). Nada é acessível por RPC (ADR 023).
 - **P2. Sem segredos.** Relatórios seguem as regras do ADR 022: apenas IDs opacos, nunca credenciais ou payload, exceto canários gerados pelo próprio harness.
 - **P3. Mesma lógica.** O oráculo de intenção usa `vexrs_policy::explain`, a mesma avaliação de política do servidor.
 - **P4. Coletar, depois falhar.** Nenhuma etapa de diagnóstico interrompe a varredura; a falha acontece no fim, com o relatório completo.
@@ -120,7 +120,7 @@ pub enum Culprit {
     EngineGate { policies: Vec<String> },
     EngineResource { policies: Vec<String> },
     ErrorLayer,
-    Domain,
+    Domain { origin: Option<&'static str> },
 }
 
 pub fn classify(
@@ -132,21 +132,21 @@ pub fn classify(
 ) -> Culprit;
 ```
 
-`engine_determining_policies` preenche `policies`. `Domain { origin }` e `DomainLeak` / `StoreLeak` são adicionados nas fases seguintes (seções 5 e 9).
+`engine_determining_policies` preenche `policies`. Em `Domain { origin }`, `origin` é preenchida quando o erro de domínio declara `#[origin("dominio.regra")]` (seção 9).
 
-## 5. Isolamento com canários
+## 5. Isolamento com canários (implementada)
 
 ### 5.1 Fluxo
 
-1. O harness gera um canário único por tenant (ex.: `vxc-<tenant>-<aleatório>`).
-2. O usuário fornece um *seeder* que grava o canário no tenant A pelos RPCs normais.
-3. O harness chama todos os métodos de leitura como tenant B (usuário e API key, mesmo slug de tenant em organizações diferentes inclusive).
-4. Procura o canário de A no corpo, nos headers e nos `SecurityEvent`.
-5. Para acesso direto a recurso de A (ID conhecido), espera `NotFound`.
+1. O harness gera um canário único por tenant: `vxc-<tenant>-<16 hex aleatórios>`.
+2. O usuário fornece um `TenantSeeder<S>` que grava o canário no tenant A pelos RPCs normais e devolve `SeededIds`.
+3. O harness chama todos os métodos com `read_only = true` como tenant B (usuário `Member`/papel mínimo e `API key` quando permitida em escopo `TENANT`, além da repetição com o mesmo slug de tenant em organizações diferentes).
+4. Procura o canário de A no corpo (`TestResponse::body_bytes`), nos headers, nos trailers e nos `SecurityEvent`.
+5. Para cada ID devolvido em `SeededIds`, chama os métodos alvo como tenant B e exige `NotFound`.
 
 ### 5.2 Variante no store
 
-Com `vexrs-store-postgres`, o harness repete a leitura direto no store usando o `TenantScope` de B:
+Com uma `StoreIsolationProbe` configurada em `IsolationOptions::store_probe` (por exemplo em `crates/vexrs-store-postgres/tests/rls_live.rs` quando `VEXRS_TEST_POSTGRES_URL` está definida), o harness repete a leitura direto no store usando o `TenantScope` de B:
 
 | Via RPC | Via store | Resultado |
 |---|---|---|
@@ -154,67 +154,92 @@ Com `vexrs-store-postgres`, o harness repete a leitura direto no store usando o 
 | com canário | sem canário | `DomainLeak` (domínio contorna o escopo) |
 | com canário | com canário | `StoreLeak` (RLS não filtrou) |
 
-Roda no job `postgres-rls` do CI, junto de `tests/rls_live.rs`.
+Quando `VEXRS_TEST_POSTGRES_URL` não está definida, o teste live registra a variante como `não executada` no relatório sem usar `#[ignore]`.
 
-### 5.3 API proposta
+### 5.3 API implementada (`crates/vexrs-testing/src/isolation.rs`)
 
 ```rust
-pub trait TenantSeeder {
-    async fn seed(&self, app: &TestApp, tenant: &TenantFixture, canary: &str) -> SeededIds;
+pub trait TenantSeeder<S> {
+    fn seed<'a>(
+        &'a self,
+        app: &'a TestApp<S>,
+        tenant: &'a TenantFixture,
+        canary: &'a str,
+    ) -> BoxFuture<'a, SeededIds>;
 }
 
-impl TestApp {
-    pub async fn prove_isolation(&self, seeder: &impl TenantSeeder) -> IsolationReport;
+impl<S> TestApp<S> {
+    pub async fn prove_isolation(
+        &self,
+        seeder: &impl TenantSeeder<S>,
+        opts: &IsolationOptions,
+    ) -> IsolationReport;
 }
 ```
 
 `assert_isolated` continua aceitando closure; `prove_isolation` é a forma recomendada.
 
-## 6. Trace por etapa
+## 6. Trace por etapa (implementada)
 
 ### 6.1 Etapas
 
 ```text
-version → credential → authenticate → context → membership → role
-       → surface → api_key → rate_limit → idempotency → engine:gate
-       → handler → engine:resource → store → error_layer → response
+Version → Credential → Authenticate → Context → Membership → Role
+       → Surface → ApiKey → RateLimit → Idempotency → EngineGate
+       → Handler → EngineResource → ErrorLayer → Response
 ```
 
 ```rust
-#[cfg(feature = "testutil")]
-pub enum Stage { Version, Credential, Authenticate, Context, Membership, Role,
-                 Surface, ApiKey, RateLimit, Idempotency, EngineGate,
-                 Handler, EngineResource, Store, ErrorLayer, Response }
+// Disponível apenas com `--features diagnostics` em `vexrs-server`:
+pub enum Stage {
+    Version,
+    Credential,
+    Authenticate,
+    Context,
+    Membership,
+    Role,
+    Surface,
+    ApiKey,
+    RateLimit,
+    Idempotency,
+    EngineGate,
+    Handler,
+    EngineResource,
+    ErrorLayer,
+    Response,
+}
 
-#[cfg(feature = "testutil")]
-pub struct StageRecord { pub stage: Stage, pub outcome: StepStatus, pub trace_id: String }
+pub enum StageOutcome { Pass, Fail, Skip }
+
+pub struct StageRecord { pub stage: Stage, pub outcome: StageOutcome, pub seq: u64 }
+
+// Em `vexrs-testing`:
+pub fn first_divergent_stage(expected: &ExplainResult, stages: &[StageRecord]) -> Option<Stage>;
 ```
 
-O ponto causal é a primeira etapa em que o resultado observado diverge do previsto por `explain`.
+`TestApp` registra um coletor em `VexrsBuilder::stage_recorder(...)`, popula `SweepCell::stages` e calcula o primeiro ponto causal via `first_divergent_stage`.
 
 ### 6.2 Regras
 
-- Compilado apenas com `testutil`. Um teste de build sem a feature deve falhar ao referenciar `Stage`.
-- Gravado em memória do `TestApp`, correlacionado por `trace_id`; nunca em headers de resposta.
-- Custo zero quando a feature está desligada (verificado em `benches/gate_bench.rs`).
+- Compilado apenas com a feature `diagnostics` de `vexrs-server` (desligada por padrão; `vexrs-testing` a habilita). Sem `diagnostics`, `Stage` não existe no crate (`diagnostics_feature.rs` e checagem no CI com `--no-default-features`).
+- Gravado em memória via `StageRecorder` do `TestApp`, nunca em headers ou trailers de resposta.
+- Custo zero quando a feature está desligada (verificado em `benches/gate_bench.rs` com macro `stage!` no-op).
 
-## 7. Contrafactuais
+## 7. Contrafactuais (implementada)
 
 ### 7.1 Dimensões
 
-| Dimensão | Valores |
+| Dimensão (`enum Dimension`) | Valores discretos |
 |---|---|
-| Credencial | anônimo, bearer, API key, service, conflito |
-| Papel | `Member`, `Admin`, `PlatformAdmin` |
-| Membership | membro, não membro |
-| Contexto | próprio tenant, outro tenant, outra organização |
-| Superfície | `PUBLIC`, `INTERNAL` |
-| Idempotência | sem chave, chave nova, chave repetida |
-| Rate limit | abaixo, acima do limite |
+| `Credential` | `Anonymous`, `Bearer`, `ApiKey`, `Conflict` |
+| `Role` | `Member`, `Admin`, `PlatformAdmin` |
+| `Membership` | `Member`, `Outsider` |
+| `Context` | `OwnTenant`, `OtherTenant`, `OtherOrganization` |
+| `Idempotency` | `None`, `FreshKey`, `RepeatedKey` |
 
 ### 7.2 Uma dimensão por vez
 
-Para uma célula com divergência, o harness refaz a chamada alterando uma dimensão de cada vez e registra se o efeito inverte. Se nenhuma dimensão de segurança altera o efeito, o relatório conclui que a segurança não é aplicada naquele método.
+Quando `SweepOptions::counterfactuals` está configurado (`Some(CounterfactualBudget)`), para cada célula com `Finding` o harness varia uma dimensão por vez a partir do estado da sonda original e registra em `SweepCell::counterfactuals` se o código público inverte (`flipped`). Se nenhuma dimensão de segurança (`Credential`, `Role`, `Membership`, `Context`) altera o efeito, o relatório adiciona `Note::SecurityNotApplied` ("nenhuma dimensão de segurança altera o resultado; verificar registro no builder").
 
 ```text
 FALHA  app.api.notes.v1.NotesService/DeleteNote  como Member@acme/prod
@@ -230,15 +255,18 @@ FALHA  app.api.notes.v1.NotesService/DeleteNote  como Member@acme/prod
 
 ### 7.3 `ddmin`
 
-Para causas compostas (o efeito só inverte com duas ou mais dimensões alteradas), aplica o algoritmo `ddmin` (Zeller & Hildebrandt, 2002), que encontra um conjunto 1-mínimo de diferenças: remover qualquer elemento faz a falha sumir.
+Quando nenhuma mudança de dimensão única inverte o efeito (causa composta com duas ou mais variáveis), o algoritmo `ddmin` (Zeller & Hildebrandt, 2002) encontra um conjunto 1-mínimo de diferenças em `SweepCell::minimal_cause`, dentro do orçamento.
 
 ### 7.4 Orçamento
 
 ```rust
-pub struct CounterfactualBudget { pub max_calls_per_cell: usize, pub max_total_calls: usize }
+pub struct CounterfactualBudget {
+    pub max_calls_per_cell: usize,
+    pub max_total_calls: usize,
+}
 ```
 
-Padrão: 16 chamadas por célula, 2 000 por varredura. Ao estourar, o relatório marca a célula como `inconclusivo`.
+Padrão do struct: `max_calls_per_cell = 16`, `max_total_calls = 2000`. Em `SweepOptions::default()`, `counterfactuals` inicia desligado (`None`). Ao estourar o orçamento, `SweepCell::counterfactual_status` é marcado como `CounterfactualStatus::Inconclusive`.
 
 ## 8. Ferramentas complementares
 
@@ -289,48 +317,49 @@ auth (anônimo, conflito) → API key → pertencimento → superfície INTERNAL
 
 A primeira versão do `explain` checava a superfície `INTERNAL` antes de API key e pertencimento, o que gerava `ReasonMismatch` em serviços `INTERNAL`. A varredura que coleta expôs a divergência e o `explain` foi alinhado. Qualquer mudança de ordem no gate deve ser refletida no `explain`; o teste `sweep_is_strictly_clean_on_internal_service` protege esse acordo.
 
-### 8.2 `vexrs diff`
-`vexrs diff <ref-base> <ref-alvo>` compara as matrizes de permissão de dois commits e lista mudanças (ex.: método passou a aceitar API key, `min_role` caiu). Saída em texto e JSON para comentário em PR.
+### 8.2 `vexrs diff` (implementada)
+`vexrs diff --base <descriptor|proto-dir> --target <descriptor|proto-dir> [--json]` compara as matrizes de permissão de dois descritores ou diretórios `.proto` e lista mudanças por método (adições, remoções, troca de `auth`, queda ou aumento de `min_role`, troca de `api_key`, `scope`, `surface`, `rate` e `engine`). Saída em texto e JSON para comentário em PR.
 
-### 8.3 Monotonicidade
-Invariantes verificados por propriedade (`proptest`): papel maior nunca tem menos acesso; virar membro nunca remove acesso; `INTERNAL` nunca aceita chamada externa. Relevante com Cedar, onde `forbid` pode quebrar monotonicidade.
+### 8.3 Monotonicidade (implementada)
+Invariantes verificados por `TestApp::assert_monotonic()`: papel maior nunca tem menos acesso do que papel inferior; virar membro nunca remove acesso; superfície `INTERNAL` nunca aceita credencial de usuário externa; também detecta violações causadas por `AuthorizationEngine` (ex.: `forbid` no Cedar).
 
-### 8.4 Mutação de política
-`vexrs mutate` gera variantes do modelo (baixa `min_role`, troca `api_key`, muda `scope`/`surface`) e exige que a suíte falhe em cada uma. Variante sobrevivente indica teste ausente.
+### 8.4 Mutação de política (implementada)
+`vexrs_testing::mutate(&PolicyModel)` gera variantes válidas do modelo (baixa `min_role`, troca `api_key` para `ALLOWED`, muda `scope` e `surface`) e `TestApp::mutation_score(build_app, suite)` executa a suíte contra cada mutante, produzindo `MutationReport` com mutantes eliminados e sobreviventes.
 
-### 8.5 Cobertura de `ReasonCode`
-`SweepReport` lista quais dos 12 códigos foram exercitados. O CI pode exigir cobertura total.
+### 8.5 Cobertura de `ReasonCode` (implementada)
+`SweepReport::reason_codes_hit()` / `reason_codes_missing()` listam quais dos 12 códigos foram exercitados, e `SweepOptions::require_reason_coverage` reprova a varredura quando algum `ReasonCode` exigido fica sem prova.
 
-### 8.6 Relatório do modo shadow
-Agrupa eventos `engine:shadow` cuja decisão diverge do caminho efetivo, por método e por política determinante.
+### 8.6 Relatório do modo shadow (implementada)
+`SecurityEventsView::shadow_disagreements() -> Vec<ShadowDisagreement>` agrupa eventos `engine:shadow` de negação divergentes do caminho efetivo por método, política determinante e `reason_code`.
 
-## 9. Fronteira do domínio
+## 9. Fronteira do domínio (implementada)
 
-O diagnóstico identifica `Domain`, mas não a regra de negócio. Para descer um nível, `vexrs-errors-derive` passa a aceitar uma origem opcional:
+O diagnóstico identifica `Domain`, e `vexrs-errors-derive` aceita o atributo opcional `#[origin("dominio.regra")]` por variante (validando literal não vazio no formato `[a-z0-9_.]+`):
 
 ```rust
-#[derive(VexrsError)]
-enum NotesError {
+#[derive(Debug, thiserror::Error, VexrsError)]
+pub enum NotesError {
+    #[error("ator não é o autor da nota {note_id}")]
     #[code(PermissionDenied)]
     #[public("operação não permitida")]
     #[origin("notes.only_author_can_delete")]
-    NotAuthor,
+    NotAuthor { note_id: NoteId },
 }
 ```
 
-A origem é gravada só no canal interno (como `reason_code`) e aparece em `Culprit::Domain { origin }`. Nunca vai para `grpc-message` nem para `x-vexrs-source-details-bin`.
+A origem é exposta apenas via `VexrsError::internal_origin(&self) -> Option<&'static str>` e transportada internamente via `DomainOrigin(&'static str)` (anexado como `source` de `tonic::Status` ou extensão da resposta HTTP), sendo removida por `StripSourceDetailsLayer` antes do cliente e capturada em `TestResponse::domain_origin()` e `Culprit::Domain { origin }`. Nunca vai para `grpc-message` nem para `x-vexrs-source-details-bin`.
 
-## 10. Testes de aceitação
+## 10. Testes de aceitação (implementada)
 
-| ID | Verifica |
-|---|---|
-| D-001 | Política com `min_role` errado gera relatório com todas as divergências, não só a primeira |
-| D-002 | `PermissionDenied` com `reason_code` errado é reportado |
-| D-003 | Política fechada demais (papel exato negado) é reportada |
-| D-004 | Cada linha da tabela 4.1 é reproduzida por um cenário forçado |
-| D-005 | Canário vazado pelo domínio gera `DomainLeak` |
-| D-006 | Canário vazado com RLS desligado gera `StoreLeak` |
-| D-007 | Build sem `testutil` não expõe `Stage` |
-| D-008 | Método sem gate gera conclusão "nenhuma dimensão altera o resultado" |
-| D-009 | Causa composta é isolada por `ddmin` em conjunto 1-mínimo |
-| D-010 | Relatórios passam em `assert_no_secrets` |
+| ID | Verifica | Teste |
+|---|---|---|
+| D-001 | Política com `min_role` errado gera relatório com todas as divergências, não só a primeira | `sweep_is_clean_on_valid_demo_model` / `report_display_prints_culprit_and_aggregates_by_culprit` (`vexrs-testing`) |
+| D-002 | `PermissionDenied` com `reason_code` errado é reportado | `right_code_wrong_reason_is_reason_mismatch` (`vexrs-testing`) |
+| D-003 | Política fechada demais (papel exato negado) é reportada | `allowed_by_policy_but_denied_by_gate_is_unexpected_deny` e `sweep_exercises_positive_path` (`vexrs-testing`) |
+| D-004 | Cada linha da tabela 4.1 é reproduzida por um cenário forçado | `classify_clean_cell_is_none`, `classify_missing_deny_event_with_ok_is_gate_not_mounted`, `classify_missing_deny_event_with_non_ok_is_error_layer`, `classify_code_mismatch_with_deny_event_is_error_layer`, `classify_source_details_leak_is_error_layer`, `classify_reason_mismatch_or_unexpected_deny_in_auth_or_context_is_identity_resolution`, `classify_reason_mismatch_or_unexpected_deny_in_policy_is_static_policy`, `classify_unexpected_deny_in_rate_limit_is_rate_limit`, `classify_unexpected_deny_in_idempotency_is_idempotency`, `classify_engine_denied_gate_and_resource`, `classify_engine_consulted_on_static_deny_is_engine_gate`, `classify_domain_response_is_domain`, `classify_respects_table_priority_on_multiple_findings` (`vexrs-testing`) |
+| D-005 | Canário vazado pelo domínio gera `DomainLeak` | `domain_leak_is_classified_as_domain_leak` (`vexrs-testing`) |
+| D-006 | Canário vazado com RLS desligado gera `StoreLeak` | `store_probe_finding_canary_classifies_as_store_leak` (`vexrs-testing`) e `prove_isolation_detects_store_leak_when_rls_disabled_or_reports_not_executed` (`vexrs-store-postgres`, via `VEXRS_TEST_POSTGRES_URL`) |
+| D-007 | Build sem `diagnostics` não expõe `Stage` | `gate_builds_and_runs_without_diagnostics_feature` (`vexrs-server`) e `--no-default-features` no CI |
+| D-008 | Método sem gate gera conclusão "nenhuma dimensão altera o resultado" | `counterfactuals_detect_security_not_applied_when_no_dimension_flips` (`vexrs-testing`) |
+| D-009 | Causa composta é isolada por `ddmin` em conjunto 1-mínimo | `ddmin_isolates_compound_cause_for_org_api_key_engine` (`vexrs-testing`) |
+| D-010 | Relatórios passam em `assert_no_secrets` | `domain_origin_propagates_to_sweep_culprit_and_passes_d010` (`vexrs-testing`) e `notes_domain_origin_flows_only_internally_and_never_leaks_to_client` (`notes-server`) |

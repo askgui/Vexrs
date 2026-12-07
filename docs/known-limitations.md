@@ -23,9 +23,6 @@ The default server stores in `vexrs-server` are **in-memory and process-local**:
 
 ## 4. Test Harness Diagnostics
 
-- `TestApp::sweep_policy` stops at the first mismatch, compares gRPC codes only (not `reason_code`), does not exercise the positive path, and skips the lower-role check for `Member` and `PlatformAdmin` methods (`Role::below` returns `None`).
-- `TestApp::assert_isolated` only runs the supplied closure; it does not seed data or search responses for another tenant's data.
-- A failing test reports the observed code, not the layer that produced it.
-- `TestApp::sweep` (phase 1) addresses the sweep limits above. `vexrs explain` now evaluates checks in the same order as the gate, so strict `reason_code` checks hold on every surface.
-
-Planned evolution: [`docs/spec/diagnostico-causal.md`](spec/diagnostico-causal.md) ([ADR 032](adr/032-diagnostico-causal-em-testes.md)).
+- `TestApp::sweep_policy` and `TestApp::assert_isolated` are kept as legacy APIs until `0.1.0` (`sweep_policy` stops at the first mismatch without `reason_code` checks; `assert_isolated` only runs the user closure).
+- New suites should use `TestApp::sweep(&SweepOptions::default())` and `TestApp::prove_isolation`, which provide causal culprit classification (`Culprit`), `Stage` traces (under the `diagnostics` feature), counterfactuals/`ddmin`, canary isolation, and domain origin tracking; see [`docs/spec/diagnostico-causal.md`](spec/diagnostico-causal.md) ([ADR 032](adr/032-diagnostico-causal-em-testes.md)).
+- The live Postgres store probe in `tests/rls_live.rs` requires `VEXRS_TEST_POSTGRES_URL` (CI job `postgres-rls`); when unset, it records `"não executada"` without failing or using `#[ignore]`.
