@@ -15,6 +15,18 @@
 | **Protobuf extension registry ([ADR 009](adr/009-numeros-extensao-protobuf.md))** | Pending release | Submit the global extension registration PR to `protocolbuffers/protobuf` once the repository is public |
 | **External security review & release** | Pending | External review of `vexrs-server/src/gate.rs`, tag `0.1.0-rc.1`, publish release candidates |
 
+## Causal Diagnostics in `vexrs-testing` ([ADR 032](adr/032-diagnostico-causal-em-testes.md))
+
+| Phase | Status | Scope |
+|---|---|---|
+| **1. Collecting sweep** | Implemented, *CI pending* | `TestApp::sweep` + `SweepReport`: no mid-run panic, `reason_code` checks, positive path, generated fixtures, credential conflict |
+| **2. Three oracles** | Proposed | Compare `explain`, `SecurityEvent` and response code; classify the culprit layer (`Culprit`) |
+| **3. Canary isolation** | Proposed | `TestApp::prove_isolation` with `TenantSeeder`; RPC and store variants (`DomainLeak` vs `StoreLeak`) |
+| **4. Stage trace** | Proposed | Per-stage pipeline trace behind `testutil` only; never in production builds |
+| **5. Counterfactuals** | Proposed | One-dimension counterfactuals, then `ddmin` with a call budget |
+| **6. Tooling** | Proposed | `vexrs diff`, monotonicity properties, policy mutation, `ReasonCode` coverage, shadow report |
+| **7. Domain origin** | Proposed | `#[origin(...)]` in `vexrs-errors-derive`, internal channel only |
+
 ## Post-`v1.0` (Deferred)
 
 - Optional shared Redis backends for `IdempotencyStore` and `RateLimiter` ([ADR 007](adr/007-backend-idempotencia-rate-limit.md)).

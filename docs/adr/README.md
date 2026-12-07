@@ -40,6 +40,7 @@ To propose a new decision, copy [`TEMPLATE.md`](TEMPLATE.md) to `NNN-short-title
 | [016](016-mensagens-publicas-erro.md) | Mandatory literal `#[public("...")]` error messages | Accepted |
 | [022](022-eventos-decisao-seguranca.md) | Structured `SecurityEventSink` audit events without secrets | Accepted |
 | [023](023-diagnostico-offline-explain.md) | Offline-only `vexrs explain` diagnostics (never an endpoint) | Accepted |
+| [032](032-diagnostico-causal-em-testes.md) | Causal diagnostics in the test harness (three oracles, canaries, counterfactuals) | Proposed |
 
 ## Persistence & Async Jobs
 

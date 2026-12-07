@@ -5,6 +5,7 @@ Todas as mudanças relevantes deste repositório pré-`v1.0` são documentadas a
 ## [Unreleased]
 
 ### Adicionado
+- **Diagnóstico causal, fase 1 ([ADR-032](docs/adr/032-diagnostico-causal-em-testes.md)):** `TestApp::sweep(&SweepOptions) -> SweepReport` em `vexrs-testing`. Varredura que não para no primeiro erro, usa o `explain` como oráculo, confere `reason_code`, testa o caminho positivo, cobre conflito de credencial e `PLATFORM_ADMIN`, classifica divergências (`Finding`/`Note`) e reporta `ReasonCode` não exercitados. Especificação em [`docs/spec/diagnostico-causal.md`](docs/spec/diagnostico-causal.md).
 - Plano de endurecimento consolidado em [`docs/roadmap.md`](docs/roadmap.md) e [`docs/QUICKSTART.md`](docs/QUICKSTART.md).
 - ADRs `025`–`029` (replay no `JobContext`, streaming/I13 e `scan_depth`, decoder manual + `protoc >= 3.15`, `vexrs-store-postgres` com `sqlx`, política de MSRV).
 - Especificações [`docs/spec/jobcontext.md`](docs/spec/jobcontext.md), [`docs/spec/rls.md`](docs/spec/rls.md), [`docs/msrv.md`](docs/msrv.md) e [`SECURITY.md`](SECURITY.md).

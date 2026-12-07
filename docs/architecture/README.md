@@ -24,8 +24,8 @@
 - [Pluggable Cedar Engine](cedar-engine.md) — Opt-in ABAC with `vexrs-cedar`, `GATE`/`RESOURCE` stages, invariants I14–I18, shadow mode, and Cedar CLI checks.
 - [TypeScript Client, Interop & CLI](client.md) — `@vexrs/client`, `@vexrs/react`, gRPC-Web transport, `buf` codegen, CLI commands, and AI agent skills.
 - [Wire Protocol, Security Model & Testing](security-model.md) — Threats & mitigations, guarantees/limits, `TestApp`, `sweep_policy`, conformance suite (`C-001`..`C-020`), benchmarks, and FAQ.
-- [Normative Specs](../spec/wire-protocol.md) — [`wire-protocol.md`](../spec/wire-protocol.md), [`jobcontext.md`](../spec/jobcontext.md), [`rls.md`](../spec/rls.md).
-- [Architectural Decision Records](../adr/README.md) — ADRs `001`–`031`.
+- [Normative Specs](../spec/wire-protocol.md) — [`wire-protocol.md`](../spec/wire-protocol.md), [`jobcontext.md`](../spec/jobcontext.md), [`rls.md`](../spec/rls.md), [`diagnostico-causal.md`](../spec/diagnostico-causal.md) (proposed).
+- [Architectural Decision Records](../adr/README.md) — ADRs `001`–`032`.
 
 ## Layer Stack
 

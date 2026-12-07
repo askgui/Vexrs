@@ -33,9 +33,10 @@ See [`docs/spec/wire-protocol.md`](../spec/wire-protocol.md) for the full normat
 
 `TestApp` executes requests through the real server pipeline without mocking the gate:
 
-1. **Policy sweep (`sweep_policy`):** Iterates every registered method and verifies unauthenticated calls return `Unauthenticated`, lower roles return `PermissionDenied`, out-of-scope principals return `PermissionDenied`, and disallowed API keys return `PermissionDenied`.
-2. **Cross-tenant isolation (`assert_isolated`):** Creates data in Tenant A and asserts Tenant B receives `NotFound` (for both user and API key credentials).
-3. **Security & conformance suites:** `tests/conformance/` (`C-001`..`C-010`) and `tests/security/` verify error stripping, idempotency isolation, credential conflict rejection, rate limiting, and event redaction.
+1. **Policy sweep (`sweep_policy`):** Iterates every registered method and verifies unauthenticated calls return `Unauthenticated`, lower roles return `PermissionDenied`, out-of-scope principals return `PermissionDenied`, and disallowed API keys return `PermissionDenied`. It stops at the first mismatch, checks the gRPC code only (not `reason_code`), and does not test the positive path; see [Known Limitations](../known-limitations.md#4-test-harness-diagnostics).
+2. **Cross-tenant isolation (`assert_isolated`):** Runs a user-supplied check closure with two tenant fixtures. The isolation guarantee depends entirely on that closure: the helper itself does not seed data, inspect responses for foreign data, or touch the store. Tests should create data in Tenant A and assert Tenant B receives `NotFound` (for both user and API key credentials). Automatic canary-based isolation proofs are proposed in [`docs/spec/diagnostico-causal.md`](../spec/diagnostico-causal.md) ([ADR 032](../adr/032-diagnostico-causal-em-testes.md)).
+3. **Collecting sweep (`sweep`):** Runs every probe, derives the expected code and `reason_code` from `explain`, includes the positive path, and returns a `SweepReport` instead of panicking on the first mismatch ([ADR 032](../adr/032-diagnostico-causal-em-testes.md), phase 1).
+4. **Security & conformance suites:** `tests/conformance/` (`C-001`..`C-010`) and `tests/security/` verify error stripping, idempotency isolation, credential conflict rejection, rate limiting, and event redaction.
 
 ## 4. Baseline Benchmarks
 

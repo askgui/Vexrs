@@ -4,6 +4,8 @@
 //!
 //! - [`TestApp`]: executes live requests through `VexrsGateLayer` and `StripSourceDetailsLayer`.
 //! - [`TestApp::sweep_policy`]: automated policy sweep across all registered methods.
+//! - [`TestApp::sweep`]: collecting sweep that checks every probe against `explain` and
+//!   returns a [`SweepReport`] (ADR 032, phase 1).
 //! - [`SecurityEventsView`]: decision event inspection and secret-leak checks.
 //! - [`TestResponse`]: assertions (`assert_code`, `assert_replayed`, `assert_rate_limited`).
 
@@ -27,6 +29,10 @@ use vexrs_server::{
     SecurityEventSink, StripSourceDetailsLayer, StripSourceDetailsService, Vexrs, VexrsBuilder,
     VexrsGateLayer, VexrsGateService,
 };
+
+mod sweep;
+
+pub use sweep::{Finding, Note, Probe, ReasonCheck, SweepCell, SweepOptions, SweepReport};
 
 /// Organization roles from lowest to highest, used for insufficient-role sweep checks.
 pub fn org_roles() -> [Role; 2] {

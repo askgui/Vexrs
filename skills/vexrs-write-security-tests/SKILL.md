@@ -9,12 +9,16 @@ Siga os requisitos de [testes e modelo de segurança](../../docs/architecture/se
 
 ## Cobertura mínima exigida por serviço
 
-1. **Varredura automática de política (`TestApp::sweep_policy`):**
+1. **Varredura que coleta (`TestApp::sweep`), preferida para serviços novos:**
+   - `app.sweep(&SweepOptions::default()).await.assert_clean()` roda todas as sondas, compara cada uma com o `explain` (código e `reason_code`), inclui o caminho positivo e falha no fim com a tabela completa.
+   - Em serviços `INTERNAL`, use `ReasonCheck::Lenient` (divergência conhecida de ordem, ver `docs/spec/diagnostico-causal.md`).
+   - Verifique `report.reason_codes_missing()` para achar caminhos de negação sem prova.
+2. **Varredura automática de política (`TestApp::sweep_policy`):**
    - Garanta que todos os métodos registrados passam pela varredura (sem credencial -> `Unauthenticated`, papel inferior -> `PermissionDenied`, outsider fora da organização/tenant -> `PermissionDenied`, `x-api-key` quando `DENIED` -> `PermissionDenied`).
-2. **Isolamento entre tenants:**
+3. **Isolamento entre tenants:**
    - Crie recurso no tenant A e tente ler/alterar/remover a partir do tenant B (inclusive com mesmo slug de tenant em organizações diferentes): a resposta deve ser `NotFound` (nunca `PermissionDenied`), tanto para usuário quanto para API key de outro tenant.
-3. **Proteção de erros e eventos:**
+4. **Proteção de erros e eventos:**
    - Verifique que `x-vexrs-source-details-bin` não chega na resposta HTTP/gRPC e que `grpc-message` traz apenas o texto público.
    - Inspecione `app.security_events()` com `assert_denied(...)` e `assert_no_secrets(&[...])`.
-4. **Execução:**
+5. **Execução:**
    - Rode `cargo test --workspace` e confirme que todos os testes passam sem `#[ignore]`.

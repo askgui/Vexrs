@@ -20,3 +20,12 @@ The default server stores in `vexrs-server` are **in-memory and process-local**:
 ## 3. Protobuf Extension Numbers
 
 `proto/vexrs/policy/v1/policy.proto` uses internal-range extension numbers `50100..=50102`. Global registration is tracked before `v1.0` ([ADR 009](adr/009-numeros-extensao-protobuf.md)).
+
+## 4. Test Harness Diagnostics
+
+- `TestApp::sweep_policy` stops at the first mismatch, compares gRPC codes only (not `reason_code`), does not exercise the positive path, and skips the lower-role check for `Member` and `PlatformAdmin` methods (`Role::below` returns `None`).
+- `TestApp::assert_isolated` only runs the supplied closure; it does not seed data or search responses for another tenant's data.
+- A failing test reports the observed code, not the layer that produced it.
+- `TestApp::sweep` (phase 1) addresses the sweep limits above; `vexrs explain` still checks the `INTERNAL` surface before API key and membership, unlike the gate, so strict reason checks flag those probes on `INTERNAL` services.
+
+Planned evolution: [`docs/spec/diagnostico-causal.md`](spec/diagnostico-causal.md) ([ADR 032](adr/032-diagnostico-causal-em-testes.md)).
