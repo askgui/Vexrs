@@ -2800,6 +2800,7 @@ dependencies = [
  "vexrs-core",
  "vexrs-policy",
  "vexrs-server",
+ "vexrs-testing",
 ]
 
 [[package]]

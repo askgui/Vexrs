@@ -463,7 +463,7 @@ fn format_markdown(r: &PolicyReport) -> String {
     out
 }
 
-fn json_escape(s: &str) -> String {
+pub fn json_escape(s: &str) -> String {
     let mut out = String::with_capacity(s.len() + 2);
     out.push('"');
     for ch in s.chars() {

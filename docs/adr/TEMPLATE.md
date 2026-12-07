@@ -1,6 +1,7 @@
 # ADR NNNN: título
 
-- **Status:** proposta | aceita | substituída por NNNN
+- **Status:** proposta | aceita | substituída por NNNN *(no índice `README.md`, usar o equivalente em inglês: `Proposed` | `Accepted` | `Superseded by NNNN`)*
+- **Evolui / Substitui:** *(opcional)* [ADR NNNN](NNNN-titulo.md)
 - **Data:** AAAA-MM-DD
 
 ## Problema

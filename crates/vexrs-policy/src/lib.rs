@@ -19,7 +19,8 @@ pub use explain::{
 pub use model::{FieldInfo, MethodInfo, PolicyModel, ServiceInfo};
 pub use report::{
     analyze as analyze_report, analyze_with_engine as analyze_report_with_engine, format_report,
-    MethodReportRow, PolicyReport, ReportFormat, ReportWarning, StalePolicyReview, TargetException,
+    json_escape, MethodReportRow, PolicyReport, ReportFormat, ReportWarning, StalePolicyReview,
+    TargetException,
 };
 pub use types::{
     ApiKeyAccess, Auth, EnginePolicy, EngineStage, FieldPolicy, MethodPolicy, MinRole, RateKey,

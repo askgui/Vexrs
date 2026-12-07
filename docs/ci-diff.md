@@ -99,15 +99,16 @@ O `vexrs` exige `protoc >= 3.15` externo ([ADR 027](adr/027-decoder-manual-e-pro
 - Fixe `version` e passe `repo-token: ${{ secrets.GITHUB_TOKEN }}` em `arduino/setup-protoc@v3` para evitar deriva de versão e limite de taxa da API do GitHub.
 - Para apontar um binário específico localmente ou em runners customizados, passe `--protoc /caminho/para/protoc` ou defina a variável de ambiente `PROTOC`. Se `PROTOC` apontar para um caminho inexistente, o `vexrs diff` emite aviso e usa `protoc` do `PATH`; `--protoc` inexistente falha imediatamente com código `2`.
 
-## Segurança no CI
+## Segurança e waivers no CI
 
 - Use sempre o gatilho `pull_request`, **nunca** `pull_request_target`: o `protoc` lê arquivos `.proto` controlados pelo autor da PR.
 - Passe `${{ github.base_ref }}` via variável de ambiente (`env: BASE_REF: ...`), nunca interpolado diretamente no shell.
 - PRs vindas de forks recebem token somente leitura (`head.repo.full_name != github.repository`); por isso o passo do comentário sticky fica restrito ao mesmo repositório, enquanto o `$GITHUB_STEP_SUMMARY` continua funcionando normalmente.
-- Enquanto não houver mecanismo formal de aceite (waiver), use `--fail-on none` apenas de forma temporária e explícita quando uma abertura intencional precisar passar.
+- **Aceite formal (waivers):** para aberturas intencionais e aprovadas, declare uma entrada `[[waiver]]` em `.vexrs/waivers.toml` (detectado automaticamente, ou informe `--waivers <ARQ>`) com `method` (ou `policy_id`), `field`, `reason`, `owner` e `expires` (`YYYY-MM-DD`), protegendo `.vexrs/waivers.toml` via `CODEOWNERS`. Aberturas dispensadas viram `[DISPENSADO]` e não disparam falha no gate; waivers vencidos falham com código `2`. Use `--fail-on none` apenas para relatórios informativos sem bloqueio.
+- Para relatórios em inglês no CI, passe `--lang en`.
 
 ## Limites conhecidos
 
 - **Cedar:** a comparação é estrutural e conservadora (sem provador SMT). Mudanças que não podem ser classificadas por monotonicidade estrutural aparecem como `REVISAR`.
 - **Configuração de runtime:** `Enforcement::Shadow` e opções configuradas apenas no builder do servidor não são visíveis ao `vexrs diff`.
-- **Serviço sem `option` de serviço:** serviços sem `option (vexrs.policy.v1.service)` viram `Surface::Unspecified` sem sinalização dedicada.
+- **Serviço sem `option` de serviço:** serviços sem `option (vexrs.policy.v1.service)` agora são sinalizados no resumo de serviços como `[ABERTURA]` (`ServiceDiff`), embora métodos declarados continuem herdando `Surface::Unspecified` até que o serviço declare política própria.
