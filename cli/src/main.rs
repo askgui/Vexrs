@@ -1,7 +1,8 @@
-//! CLI do Vexrs (`check`, `report`, `explain`, `doctor`, `new`, `gen`).
+//! CLI do Vexrs (`check`, `report`, `explain`, `diff`, `doctor`, `new`, `gen`).
 //!
 //! Lê contratos `.proto` reais via `vexrs-build` (ou modelos `--demo` / `--demo-ok`).
 
+mod diff;
 mod scaffold;
 
 use std::collections::BTreeMap;
@@ -32,6 +33,7 @@ USO:
     vexrs check   [--proto <DIR>...] [--demo | --demo-ok] [--report] [--format <text|markdown|json>] [--strict-package] [--engine <cedar>] [--policies <DIR>] [--schema <DIR>] [--deny-warnings] [--review-days <N>]
     vexrs report  [--proto <DIR>...] [--demo | --demo-ok] [--format <text|markdown|json>] [--strict-package]
     vexrs explain <Método> [--proto <DIR>...] [--demo | --demo-ok] [--as <ATOR>] [--scope <ESCOPO>] [--outsider] [--engine <cedar>] [--policies <DIR>] [--schema <DIR>] [--resource-type <TIPO>] [--resource-attr <k=v>]...
+    vexrs diff    --base <descriptor|proto-dir> --target <descriptor|proto-dir> [--json]
     vexrs doctor  [--strict]
     vexrs help
     vexrs --version
@@ -1349,6 +1351,64 @@ fn cmd_gen(args: &[String]) -> ExitCode {
     }
 }
 
+fn parse_diff_args(args: &[String]) -> Result<(PathBuf, PathBuf, bool), String> {
+    let mut base: Option<PathBuf> = None;
+    let mut target: Option<PathBuf> = None;
+    let mut json = false;
+    let mut i = 0;
+    while i < args.len() {
+        match args[i].as_str() {
+            "--base" => {
+                i += 1;
+                let val = args.get(i).ok_or("falta caminho após --base")?;
+                base = Some(PathBuf::from(val));
+            }
+            "--target" => {
+                i += 1;
+                let val = args.get(i).ok_or("falta caminho após --target")?;
+                target = Some(PathBuf::from(val));
+            }
+            "--json" => json = true,
+            other => return Err(format!("flag desconhecida `{}`", other)),
+        }
+        i += 1;
+    }
+    let base = base.ok_or("--base <descriptor|proto-dir> é obrigatório")?;
+    let target = target.ok_or("--target <descriptor|proto-dir> é obrigatório")?;
+    Ok((base, target, json))
+}
+
+fn cmd_diff(args: &[String]) -> ExitCode {
+    let (base_path, target_path, json) = match parse_diff_args(args) {
+        Ok(v) => v,
+        Err(msg) => {
+            eprintln!("vexrs diff: {}", msg);
+            return ExitCode::from(2);
+        }
+    };
+    let base_model = match diff::load_model_from_source(&base_path) {
+        Ok(m) => m,
+        Err(msg) => {
+            eprintln!("vexrs diff: falha ao carregar --base: {}", msg);
+            return ExitCode::from(1);
+        }
+    };
+    let target_model = match diff::load_model_from_source(&target_path) {
+        Ok(m) => m,
+        Err(msg) => {
+            eprintln!("vexrs diff: falha ao carregar --target: {}", msg);
+            return ExitCode::from(1);
+        }
+    };
+    let report = diff::diff_models(&base_model, &target_model);
+    if json {
+        print!("{}", diff::format_diff_json(&report));
+    } else {
+        print!("{}", report);
+    }
+    ExitCode::SUCCESS
+}
+
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
     match args.first().map(String::as_str) {
@@ -1357,6 +1417,7 @@ fn main() -> ExitCode {
         Some("check") => cmd_check(&args[1..]),
         Some("report") => cmd_report(&args[1..]),
         Some("explain") => cmd_explain(&args[1..]),
+        Some("diff") => cmd_diff(&args[1..]),
         Some("doctor") => cmd_doctor(&args[1..]),
         Some("--version") | Some("-V") => {
             println!("{}", banner());
@@ -1668,6 +1729,134 @@ permit (
         run_engine_explain(&model, &req, &cfg.unwrap(), &mut res_admin).unwrap();
         assert!(res_admin.allowed);
         assert!(format_explain(&res_admin).contains("[PASS] Motor (GATE)"));
+
+        let _ = std::fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn diff_cli_detects_policy_changes_and_marks_openings_from_proto_and_descriptors() {
+        let tmp = temp_workspace("diff_cli");
+        let base_app = scaffold::scaffold_new_app("diff-base", &tmp.join("base"), false).unwrap();
+        let target_app =
+            scaffold::scaffold_new_app("diff-target", &tmp.join("target"), false).unwrap();
+
+        let base_svc = scaffold::scaffold_new_service(
+            "notes",
+            vexrs_policy::Surface::Api,
+            &base_app.root,
+            "app",
+            false,
+        )
+        .unwrap();
+        let target_svc = scaffold::scaffold_new_service(
+            "notes",
+            vexrs_policy::Surface::Api,
+            &target_app.root,
+            "app",
+            false,
+        )
+        .unwrap();
+
+        let base_proto = r#"syntax = "proto3";
+package app.api.notes.v1;
+import "vexrs/policy/v1/policy.proto";
+
+service NotesService {
+  option (vexrs.policy.v1.service) = {
+    surface: API
+    default_scope: TENANT
+    default_engine_stage: ENGINE_GATE
+  };
+
+  rpc DeleteNote(DeleteNoteRequest) returns (DeleteNoteResponse) {
+    option (vexrs.policy.v1.method) = {
+      auth: REQUIRED
+      scope: TENANT
+      min_role: ADMIN_ROLE
+      api_key: DENIED
+      idempotent: false
+    };
+  }
+}
+
+message DeleteNoteRequest { string note_id = 1; }
+message DeleteNoteResponse {}
+"#;
+        let target_proto = r#"syntax = "proto3";
+package app.api.notes.v1;
+import "vexrs/policy/v1/policy.proto";
+
+service NotesService {
+  option (vexrs.policy.v1.service) = {
+    surface: API
+    default_scope: TENANT
+    default_engine_stage: ENGINE_OFF
+  };
+
+  rpc DeleteNote(DeleteNoteRequest) returns (DeleteNoteResponse) {
+    option (vexrs.policy.v1.method) = {
+      auth: REQUIRED
+      scope: TENANT
+      min_role: MEMBER
+      api_key: ALLOWED
+      idempotent: true
+    };
+  }
+}
+
+message DeleteNoteRequest { string note_id = 1; }
+message DeleteNoteResponse {}
+"#;
+        std::fs::write(&base_svc.proto_file, base_proto).unwrap();
+        std::fs::write(&target_svc.proto_file, target_proto).unwrap();
+
+        let base_proto_dir = base_app.root.join("proto");
+        let target_proto_dir = target_app.root.join("proto");
+
+        // 1. CLI args validation + execution against proto dirs
+        let err = parse_diff_args(&["--base".into(), "a".into()]).unwrap_err();
+        assert!(err.contains("--target"));
+        let diff_args: Vec<String> = vec![
+            "--base".into(),
+            base_proto_dir.display().to_string(),
+            "--target".into(),
+            target_proto_dir.display().to_string(),
+            "--json".into(),
+        ];
+        let (b, t, is_json) = parse_diff_args(&diff_args).unwrap();
+        assert!(is_json);
+        assert_eq!(cmd_diff(&diff_args), ExitCode::SUCCESS);
+
+        // 2. Also compiles to descriptor `.bin` and verifies diff output directly
+        let base_bin = tmp.join("base.bin");
+        let target_bin = tmp.join("target.bin");
+        scaffold::run_gen(&[base_proto_dir.as_path()], &base_bin, true).unwrap();
+        scaffold::run_gen(&[target_proto_dir.as_path()], &target_bin, true).unwrap();
+
+        let m_base = diff::load_model_from_source(&base_bin).unwrap();
+        let m_target = diff::load_model_from_source(&target_bin).unwrap();
+        let report = diff::diff_models(&m_base, &m_target);
+        assert_eq!(report.methods.len(), 1);
+        assert_eq!(report.opening_count(), 3); // min_role, api_key, engine
+        let text = report.to_string();
+        assert!(
+            text.contains("min_role: ADMIN_ROLE -> MEMBER [ABERTURA]"),
+            "{}",
+            text
+        );
+        assert!(
+            text.contains("api_key: DENIED -> ALLOWED [ABERTURA]"),
+            "{}",
+            text
+        );
+        assert!(text.contains("engine: GATE -> OFF [ABERTURA]"), "{}", text);
+        assert!(text.contains("idempotent: false -> true\n"), "{}", text);
+
+        let json_out = diff::format_diff_json(&report);
+        assert!(json_out.contains("\"changed_methods\": 1"), "{}", json_out);
+        assert!(json_out.contains("\"openings\": 3"), "{}", json_out);
+        assert!(json_out.contains("\"opening\":true"), "{}", json_out);
+        let _ = (b, t);
 
         let _ = std::fs::remove_dir_all(&tmp);
     }

@@ -35,12 +35,14 @@ use vexrs_server::{
 };
 
 mod isolation;
+mod mutate;
 mod sweep;
 
 pub use isolation::{
     IsolationCell, IsolationLeak, IsolationOptions, IsolationReport, LeakChannel, LeakKind,
     SeededIds, StoreIsolationProbe, StoreProbeStatus, TenantSeeder,
 };
+pub use mutate::{mutate, MutationDesc, MutationReport};
 pub use sweep::{
     classify, first_divergent_stage, ContextValue, Counterfactual, CounterfactualBudget,
     CounterfactualStatus, CredentialValue, Culprit, Dimension, DimensionValue, Finding,
@@ -161,6 +163,15 @@ impl TestResponse {
     }
 }
 
+/// Divergência registrada no modo sombra (`engine:shadow`), agrupada por método e política.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ShadowDisagreement {
+    pub method: String,
+    pub policy: String,
+    pub reason_code: Option<ReasonCode>,
+    pub count: usize,
+}
+
 #[derive(Clone, Default)]
 pub struct SecurityEventsView {
     events: Arc<Mutex<Vec<SecurityEvent>>>,
@@ -223,6 +234,53 @@ impl SecurityEventsView {
                 );
             }
         }
+    }
+
+    /// Agrupa eventos `engine:shadow` cuja decisão diverge do caminho efetivo
+    /// (ex.: shadow negou enquanto a chamada seguiu adiante), por método e política determinante.
+    pub fn shadow_disagreements(&self) -> Vec<ShadowDisagreement> {
+        use std::collections::BTreeMap;
+        use vexrs_server::Decision;
+
+        type ShadowKey = (String, String, Option<&'static str>);
+        let guard = self.events.lock().unwrap();
+        let mut grouped: BTreeMap<ShadowKey, (Option<ReasonCode>, usize)> = BTreeMap::new();
+
+        for ev in guard.iter() {
+            if ev.layer != "engine:shadow" || ev.decision != Decision::Deny {
+                continue;
+            }
+            let reason_key = ev.reason_code.map(ReasonCode::as_str);
+            if ev.engine_determining_policies.is_empty() {
+                let entry = grouped
+                    .entry((
+                        ev.method.clone(),
+                        "<sem política determinante>".to_string(),
+                        reason_key,
+                    ))
+                    .or_insert((ev.reason_code, 0));
+                entry.1 += 1;
+            } else {
+                for pol in &ev.engine_determining_policies {
+                    let entry = grouped
+                        .entry((ev.method.clone(), pol.clone(), reason_key))
+                        .or_insert((ev.reason_code, 0));
+                    entry.1 += 1;
+                }
+            }
+        }
+
+        grouped
+            .into_iter()
+            .map(
+                |((method, policy, _), (reason_code, count))| ShadowDisagreement {
+                    method,
+                    policy,
+                    reason_code,
+                    count,
+                },
+            )
+            .collect()
     }
 }
 
@@ -1001,5 +1059,111 @@ mod tests {
                 .assert_code(Code::PermissionDenied);
         })
         .await;
+    }
+
+    #[tokio::test]
+    async fn shadow_disagreements_groups_engine_shadow_denies_by_method_and_policy() {
+        use vexrs_policy::{
+            EnginePolicy, EngineStage, MethodInfo, MethodPolicy, ServiceInfo, ServicePolicy,
+            Violation,
+        };
+        use vexrs_server::{
+            AuthorizationEngine, EngineDecision, EngineEnforcement, EngineError, EngineQuery,
+        };
+
+        struct ShadowDenyEngine;
+        impl AuthorizationEngine for ShadowDenyEngine {
+            fn decide<'a>(
+                &'a self,
+                query: &'a EngineQuery,
+            ) -> BoxFuture<'a, Result<EngineDecision, EngineError>> {
+                Box::pin(async move {
+                    if query.method().ends_with("/CreateNote") {
+                        Ok(EngineDecision::Deny {
+                            determining: vec!["pol_forbid_create".into()],
+                        })
+                    } else {
+                        Ok(EngineDecision::Allow {
+                            determining: vec!["pol_allow_list".into()],
+                        })
+                    }
+                })
+            }
+            fn verify(&self, _: &PolicyModel) -> Result<(), Vec<Violation>> {
+                Ok(())
+            }
+            fn enforcement(&self) -> EngineEnforcement {
+                EngineEnforcement::Shadow
+            }
+        }
+
+        let model = PolicyModel {
+            services: vec![ServiceInfo {
+                package: "app.api.notes.v1".to_string(),
+                name: "NotesService".to_string(),
+                policy: Some(ServicePolicy {
+                    surface: Surface::Api,
+                    default_scope: Scope::Tenant,
+                    ..ServicePolicy::default()
+                }),
+                methods: vec![
+                    MethodInfo {
+                        name: "ListNotes".to_string(),
+                        policy: Some(MethodPolicy {
+                            auth: Auth::Required,
+                            min_role: MinRole::Member,
+                            api_key: ApiKeyAccess::Allowed,
+                            engine: Some(EnginePolicy {
+                                stage: EngineStage::Gate,
+                                ..EnginePolicy::default()
+                            }),
+                            ..MethodPolicy::default()
+                        }),
+                        ..MethodInfo::default()
+                    },
+                    MethodInfo {
+                        name: "CreateNote".to_string(),
+                        policy: Some(MethodPolicy {
+                            auth: Auth::Required,
+                            min_role: MinRole::Member,
+                            api_key: ApiKeyAccess::Allowed,
+                            engine: Some(EnginePolicy {
+                                stage: EngineStage::Gate,
+                                ..EnginePolicy::default()
+                            }),
+                            ..MethodPolicy::default()
+                        }),
+                        ..MethodInfo::default()
+                    },
+                ],
+            }],
+            ..PolicyModel::default()
+        };
+
+        let app = TestApp::with_engine(model, ShadowDenyEngine).unwrap();
+        // Duas chamadas em CreateNote (shadow nega, efetivo permite) e uma em ListNotes (shadow permite).
+        for _ in 0..2 {
+            app.call("app.api.notes.v1.NotesService/CreateNote")
+                .as_role(Role::Member, "acme", "prod")
+                .send()
+                .await
+                .assert_code(Code::Ok);
+        }
+        app.call("app.api.notes.v1.NotesService/ListNotes")
+            .as_role(Role::Member, "acme", "prod")
+            .send()
+            .await
+            .assert_code(Code::Ok);
+
+        let disagreements = app.security_events().shadow_disagreements();
+        assert_eq!(
+            disagreements,
+            vec![ShadowDisagreement {
+                method: "app.api.notes.v1.NotesService/CreateNote".to_string(),
+                policy: "pol_forbid_create".to_string(),
+                reason_code: Some(ReasonCode::EngineDenied),
+                count: 2,
+            }]
+        );
     }
 }

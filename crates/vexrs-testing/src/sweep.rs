@@ -69,6 +69,8 @@ pub struct SweepOptions {
     /// Orçamento opcional para análise contrafactual e `ddmin` em células com `Finding`.
     /// Desligado por padrão (`None`).
     pub counterfactuals: Option<CounterfactualBudget>,
+    /// `ReasonCode`s cuja cobertura é obrigatória: a varredura falha se algum não for exercitado.
+    pub require_reason_coverage: Vec<ReasonCode>,
 }
 
 impl Default for SweepOptions {
@@ -81,6 +83,7 @@ impl Default for SweepOptions {
             positive_path: true,
             credential_conflict: true,
             counterfactuals: None,
+            require_reason_coverage: Vec::new(),
         }
     }
 }
@@ -401,6 +404,8 @@ pub struct SweepReport {
     pub reasons: ReasonCheck,
     /// Métodos sem sondas autenticadas nesta fase, com o motivo.
     pub skipped: Vec<(String, &'static str)>,
+    /// `ReasonCode`s exigidos por `SweepOptions::require_reason_coverage` que não foram exercitados.
+    pub missing_required_reasons: Vec<ReasonCode>,
 }
 
 impl SweepReport {
@@ -434,7 +439,7 @@ impl SweepReport {
     }
 
     pub fn is_clean(&self) -> bool {
-        self.failures().is_empty()
+        self.failures().is_empty() && self.missing_required_reasons.is_empty()
     }
 
     /// Reprova com a tabela completa se houver qualquer falha.
@@ -569,6 +574,18 @@ impl fmt::Display for SweepReport {
         if !missing.is_empty() {
             writeln!(f)?;
             writeln!(f, "ReasonCode não exercitados: {}", missing.join(", "))?;
+        }
+        if !self.missing_required_reasons.is_empty() {
+            let names: Vec<&str> = self
+                .missing_required_reasons
+                .iter()
+                .map(|r| r.as_str())
+                .collect();
+            writeln!(
+                f,
+                "FALHA cobertura obrigatória de ReasonCode ausente: {}",
+                names.join(", ")
+            )?;
         }
         Ok(())
     }
@@ -1581,10 +1598,23 @@ where
             }
         }
 
+        let hit: BTreeSet<&'static str> = cells
+            .iter()
+            .flat_map(|c| c.events.iter())
+            .filter_map(|e| e.reason_code.map(ReasonCode::as_str))
+            .collect();
+        let missing_required_reasons = opts
+            .require_reason_coverage
+            .iter()
+            .copied()
+            .filter(|r| !hit.contains(r.as_str()))
+            .collect();
+
         SweepReport {
             cells,
             reasons: opts.reasons,
             skipped,
+            missing_required_reasons,
         }
     }
 }
@@ -1775,11 +1805,13 @@ mod tests {
             cells: vec![cell.clone()],
             reasons: ReasonCheck::Strict,
             skipped: Vec::new(),
+            missing_required_reasons: Vec::new(),
         };
         let lenient = SweepReport {
             cells: vec![cell],
             reasons: ReasonCheck::Lenient,
             skipped: Vec::new(),
+            missing_required_reasons: Vec::new(),
         };
         assert!(!strict.is_clean());
         assert!(lenient.is_clean());
@@ -2126,6 +2158,7 @@ mod tests {
             cells: vec![cell_policy, cell_clean],
             reasons: ReasonCheck::Strict,
             skipped: Vec::new(),
+            missing_required_reasons: Vec::new(),
         };
         let rendered = report.to_string();
         assert!(rendered.contains("culpado: StaticPolicy"), "{}", rendered);
@@ -2466,5 +2499,32 @@ mod tests {
         assert!(!sec_not_applied);
         assert_eq!(cfs.len(), 2);
         assert_eq!(total, 2);
+    }
+
+    #[tokio::test]
+    async fn require_reason_coverage_fails_when_expected_reason_not_hit() {
+        let app = TestApp::with_model(demo::valid_model()).unwrap();
+        let ok_opts = SweepOptions {
+            require_reason_coverage: vec![
+                ReasonCode::Unauthenticated,
+                ReasonCode::InsufficientRole,
+            ],
+            ..SweepOptions::default()
+        };
+        app.sweep(&ok_opts).await.assert_clean();
+
+        let missing_opts = SweepOptions {
+            require_reason_coverage: vec![ReasonCode::RateLimited],
+            ..SweepOptions::default()
+        };
+        let failed = app.sweep(&missing_opts).await;
+        assert!(!failed.is_clean());
+        assert_eq!(
+            failed.missing_required_reasons,
+            vec![ReasonCode::RateLimited]
+        );
+        assert!(failed
+            .to_string()
+            .contains("FALHA cobertura obrigatória de ReasonCode ausente: RATE_LIMITED"));
     }
 }
