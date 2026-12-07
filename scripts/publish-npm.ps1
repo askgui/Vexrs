@@ -1,4 +1,4 @@
-﻿<#
+<#
 .SYNOPSIS
 Publicação ordenada dos pacotes npm do Vexrs no Windows PowerShell.
 
