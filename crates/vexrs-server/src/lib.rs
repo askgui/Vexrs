@@ -39,6 +39,7 @@ pub mod idempotency;
 pub mod rate_limit;
 pub mod request;
 pub mod role_cache;
+pub mod store;
 mod store_bounds;
 pub mod telemetry;
 
@@ -67,7 +68,8 @@ pub use events::{
 pub use gate::{authorize_request, VexrsGateLayer, VexrsGateService};
 pub use idempotency::{
     validate_idempotency_key, CachedResponse, IdempotencyKey, IdempotencyLookup, IdempotencyStore,
-    InMemoryIdempotencyStore, DEFAULT_INFLIGHT_LEASE,
+    InMemoryIdempotencyStore, OwnershipToken, DEFAULT_INFLIGHT_LEASE,
+    DEFAULT_MAX_CACHED_RESPONSE_BYTES,
 };
 pub use rate_limit::{
     InMemoryRateLimiter, IpCidr, PeerAddr, RateLimitDecision, RateLimiter, TrustedProxies,
@@ -76,6 +78,7 @@ pub use request::RequestExt;
 pub use role_cache::{
     CachedContextResolver, InMemoryRoleCache, RoleCache, RoleCacheKey, DEFAULT_ROLE_CACHE_TTL,
 };
+pub use store::{DeploymentMode, StoreError, StoreFailurePolicy};
 pub use telemetry::{
     is_health_check_path, InMemoryMetrics, MethodMetricSnapshot, MetricKey, MetricsRecorder,
     TracingMetrics, VexrsTelemetryLayer, VexrsTelemetryService, GRPC_HEALTH_PREFIX,

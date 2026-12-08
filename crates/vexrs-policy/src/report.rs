@@ -383,6 +383,7 @@ fn format_text(r: &PolicyReport) -> String {
     for p in &r.unreviewed_policies {
         let _ = writeln!(out, "REVISÃO {}  {}", p.policy_id, p.detail);
     }
+    out.push_str("\nstores: em memória (só instância única)\n");
     out
 }
 
@@ -460,6 +461,7 @@ fn format_markdown(r: &PolicyReport) -> String {
             let _ = writeln!(out, "- `{}` — {}", p.policy_id, p.detail);
         }
     }
+    out.push_str("\nstores: em memória (só instância única)\n");
     out
 }
 
@@ -493,9 +495,10 @@ fn format_json(r: &PolicyReport) -> String {
     let _ = writeln!(out, "    \"warnings\": {},", r.warnings.len());
     let _ = writeln!(
         out,
-        "    \"target_exceptions\": {}",
+        "    \"target_exceptions\": {},",
         r.target_exceptions.len()
     );
+    let _ = writeln!(out, "    \"stores\": \"em memória (só instância única)\"");
     let _ = writeln!(out, "  }},");
 
     out.push_str("  \"methods\": [");
@@ -694,6 +697,7 @@ mod tests {
         let text = format_report(&analyzed, ReportFormat::Text);
         assert!(text.contains("3 válidos · 0 com erro · 2 avisos"));
         assert!(text.contains("AVISO"));
+        assert!(text.contains("stores: em memória (só instância única)"));
     }
 
     #[test]

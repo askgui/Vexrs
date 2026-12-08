@@ -42,6 +42,8 @@ pub enum AuthError {
     Unauthenticated(String),
     /// Vira `PermissionDenied`.
     PermissionDenied(String),
+    /// Vira `Unavailable` (ex.: backend de cache de papéis indisponível em `FailClosed`).
+    Unavailable(String),
 }
 
 pub trait Authenticator: Send + Sync {
@@ -58,11 +60,30 @@ pub trait Authenticator: Send + Sync {
 
 /// Resolves whether the authenticated principal belongs to the requested organization/tenant.
 pub trait ContextResolver: Send + Sync {
+    /// Indica se este resolver mantém um cache local em memória (não compartilhado entre réplicas).
+    fn uses_in_memory_cache(&self) -> bool {
+        false
+    }
+
     fn resolve<'a>(
         &'a self,
         principal: &'a Principal,
         context: &'a RequestedContext,
     ) -> BoxFuture<'a, Result<AuthorizedState, AuthError>>;
+}
+
+impl ContextResolver for Box<dyn ContextResolver> {
+    fn uses_in_memory_cache(&self) -> bool {
+        (**self).uses_in_memory_cache()
+    }
+
+    fn resolve<'a>(
+        &'a self,
+        principal: &'a Principal,
+        context: &'a RequestedContext,
+    ) -> BoxFuture<'a, Result<AuthorizedState, AuthError>> {
+        (**self).resolve(principal, context)
+    }
 }
 
 /// Credential selection behavior; defaults to rejecting multiple credentials (`Strict`).

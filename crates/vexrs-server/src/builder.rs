@@ -8,6 +8,7 @@ use std::fmt;
 #[cfg(feature = "diagnostics")]
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
+use std::time::Duration;
 
 use vexrs_policy::{
     effective_engine_stage, format_violations, validate, ApiKeyAccess, Auth, EngineStage,
@@ -19,8 +20,12 @@ use crate::auth::{Authenticator, ContextResolver, CredentialKind, CredentialMode
 use crate::diagnostics::{Stage, StageOutcome, StageRecord, StageRecorder};
 use crate::engine::AuthorizationEngine;
 use crate::events::{SecurityEventSink, TracingSecurityEventSink};
-use crate::idempotency::{IdempotencyStore, InMemoryIdempotencyStore};
+use crate::idempotency::{
+    IdempotencyStore, InMemoryIdempotencyStore, DEFAULT_MAX_CACHED_RESPONSE_BYTES,
+};
 use crate::rate_limit::{InMemoryRateLimiter, RateLimiter, TrustedProxies};
+use crate::role_cache::{CachedContextResolver, RoleCache, DEFAULT_ROLE_CACHE_TTL};
+use crate::store::{DeploymentMode, StoreFailurePolicy};
 
 #[derive(Debug)]
 pub enum BuildError {
@@ -30,6 +35,10 @@ pub enum BuildError {
     Violations(Vec<Violation>),
     /// Modelo de política incompatível (decoder de versão diferente da esperada).
     IncompatibleModelVersion { expected: u32, found: u32 },
+    /// Implantação multi-instância configurada com stores em memória (por processo).
+    InMemoryStoresInMultiInstance(Vec<&'static str>),
+    /// Configuração de ambiente/builder inválida.
+    InvalidConfiguration(String),
 }
 
 impl fmt::Display for BuildError {
@@ -44,6 +53,12 @@ impl fmt::Display for BuildError {
                 "vexrs: versão incompatível do modelo de política (esperado v{}, encontrado v{}; recompile o descriptor com a versão atual de `vexrs-build`)",
                 expected, found
             ),
+            BuildError::InMemoryStoresInMultiInstance(stores) => write!(
+                f,
+                "vexrs: implantação MultiInstance (ou VEXRS_REPLICAS > 1) recusa stores em memória por processo ({}); configure backends compartilhados",
+                stores.join(", ")
+            ),
+            BuildError::InvalidConfiguration(msg) => write!(f, "vexrs: configuração inválida: {}", msg),
         }
     }
 }
@@ -59,6 +74,11 @@ pub struct Vexrs {
     emit_allow_events: bool,
     idempotency_store: Box<dyn IdempotencyStore>,
     rate_limiter: Box<dyn RateLimiter>,
+    role_cache: Option<Arc<dyn RoleCache>>,
+    idempotency_failure_policy: StoreFailurePolicy,
+    rate_limit_failure_policy: StoreFailurePolicy,
+    max_idempotency_response_bytes: usize,
+    deployment: DeploymentMode,
     trusted_proxies: TrustedProxies,
     engine: Option<Arc<dyn AuthorizationEngine>>,
     #[cfg(feature = "diagnostics")]
@@ -104,6 +124,26 @@ impl Vexrs {
         self.rate_limiter.as_ref()
     }
 
+    pub fn role_cache(&self) -> Option<&Arc<dyn RoleCache>> {
+        self.role_cache.as_ref()
+    }
+
+    pub fn idempotency_failure_policy(&self) -> StoreFailurePolicy {
+        self.idempotency_failure_policy
+    }
+
+    pub fn rate_limit_failure_policy(&self) -> StoreFailurePolicy {
+        self.rate_limit_failure_policy
+    }
+
+    pub fn max_idempotency_response_bytes(&self) -> usize {
+        self.max_idempotency_response_bytes
+    }
+
+    pub fn deployment(&self) -> DeploymentMode {
+        self.deployment
+    }
+
     pub fn trusted_proxies(&self) -> &TrustedProxies {
         &self.trusted_proxies
     }
@@ -137,6 +177,13 @@ pub struct VexrsBuilder {
     emit_allow_events: bool,
     idempotency_store: Option<Box<dyn IdempotencyStore>>,
     rate_limiter: Option<Box<dyn RateLimiter>>,
+    role_cache: Option<Arc<dyn RoleCache>>,
+    role_cache_ttl: Option<Duration>,
+    role_cache_failure_policy: Option<StoreFailurePolicy>,
+    idempotency_failure_policy: StoreFailurePolicy,
+    rate_limit_failure_policy: StoreFailurePolicy,
+    max_idempotency_response_bytes: Option<usize>,
+    deployment: Option<DeploymentMode>,
     trusted_proxies: TrustedProxies,
     engine: Option<Arc<dyn AuthorizationEngine>>,
     #[cfg(feature = "diagnostics")]
@@ -193,6 +240,59 @@ impl VexrsBuilder {
 
     pub fn rate_limiter(mut self, limiter: impl RateLimiter + 'static) -> Self {
         self.rate_limiter = Some(Box::new(limiter));
+        self
+    }
+
+    /// Registra um cache de papéis ([`RoleCache`]) envolvendo o [`ContextResolver`]
+    /// configurado com [`CachedContextResolver`].
+    pub fn role_cache(mut self, cache: impl RoleCache + 'static) -> Self {
+        self.role_cache = Some(Arc::new(cache));
+        self
+    }
+
+    /// Define o TTL do cache de papéis quando [`VexrsBuilder::role_cache`] é utilizado
+    /// (padrão: 60 s; `Duration::ZERO` desativa o cache).
+    pub fn role_cache_ttl(mut self, ttl: Duration) -> Self {
+        self.role_cache_ttl = Some(ttl);
+        self
+    }
+
+    /// Política de falha para [`RoleCache`] quando configurado via [`VexrsBuilder::role_cache`]
+    /// (padrão: `FailOpen` no cache, recorrendo ao `ContextResolver` autoritativo).
+    pub fn role_cache_failure_policy(mut self, policy: StoreFailurePolicy) -> Self {
+        self.role_cache_failure_policy = Some(policy);
+        self
+    }
+
+    /// Define a política de falha para `IdempotencyStore` e `RateLimiter` (padrão: `FailClosed`).
+    pub fn store_failure_policy(mut self, policy: StoreFailurePolicy) -> Self {
+        self.idempotency_failure_policy = policy;
+        self.rate_limit_failure_policy = policy;
+        self
+    }
+
+    /// Política de falha aplicada em erros de `IdempotencyStore` (padrão: `FailClosed`).
+    pub fn idempotency_failure_policy(mut self, policy: StoreFailurePolicy) -> Self {
+        self.idempotency_failure_policy = policy;
+        self
+    }
+
+    /// Política de falha aplicada em erros de `RateLimiter` (padrão: `FailClosed`).
+    pub fn rate_limit_failure_policy(mut self, policy: StoreFailurePolicy) -> Self {
+        self.rate_limit_failure_policy = policy;
+        self
+    }
+
+    /// Teto de bytes por resposta armazenada em `IdempotencyStore`
+    /// (padrão: [`DEFAULT_MAX_CACHED_RESPONSE_BYTES`], 1 MiB).
+    pub fn max_idempotency_response_bytes(mut self, max_bytes: usize) -> Self {
+        self.max_idempotency_response_bytes = Some(max_bytes);
+        self
+    }
+
+    /// Define a topologia de implantação verificada no boot ([`DeploymentMode`]).
+    pub fn deployment(mut self, mode: DeploymentMode) -> Self {
+        self.deployment = Some(mode);
         self
     }
 
@@ -264,9 +364,50 @@ impl VexrsBuilder {
             return Err(BuildError::Violations(violations));
         }
 
-        let resolver = self
+        let raw_resolver = self
             .resolver
             .ok_or(BuildError::Missing("o `ContextResolver`"))?;
+
+        let idempotency_store = self
+            .idempotency_store
+            .unwrap_or_else(|| Box::new(InMemoryIdempotencyStore::default()));
+        let rate_limiter = self
+            .rate_limiter
+            .unwrap_or_else(|| Box::new(InMemoryRateLimiter::default()));
+
+        let role_cache = self.role_cache;
+        let resolver: Box<dyn ContextResolver> = match role_cache.clone() {
+            Some(cache) => Box::new(
+                CachedContextResolver::with_cache_and_ttl(
+                    raw_resolver,
+                    cache,
+                    self.role_cache_ttl.unwrap_or(DEFAULT_ROLE_CACHE_TTL),
+                )
+                .with_failure_policy(
+                    self.role_cache_failure_policy
+                        .unwrap_or(StoreFailurePolicy::FailOpen),
+                ),
+            ),
+            None => raw_resolver,
+        };
+
+        let env_replicas = std::env::var("VEXRS_REPLICAS").ok();
+        let deployment = resolve_deployment_from(self.deployment, env_replicas.as_deref())?;
+        if deployment == DeploymentMode::MultiInstance {
+            let mut non_shared = Vec::new();
+            if !idempotency_store.is_shared() {
+                non_shared.push("IdempotencyStore");
+            }
+            if !rate_limiter.is_shared() {
+                non_shared.push("RateLimiter");
+            }
+            if resolver.uses_in_memory_cache() {
+                non_shared.push("RoleCache");
+            }
+            if !non_shared.is_empty() {
+                return Err(BuildError::InMemoryStoresInMultiInstance(non_shared));
+            }
+        }
 
         Ok(Vexrs {
             model,
@@ -277,12 +418,15 @@ impl VexrsBuilder {
                 .event_sink
                 .unwrap_or_else(|| Box::new(TracingSecurityEventSink)),
             emit_allow_events: self.emit_allow_events,
-            idempotency_store: self
-                .idempotency_store
-                .unwrap_or_else(|| Box::new(InMemoryIdempotencyStore::default())),
-            rate_limiter: self
-                .rate_limiter
-                .unwrap_or_else(|| Box::new(InMemoryRateLimiter::default())),
+            idempotency_store,
+            rate_limiter,
+            role_cache,
+            idempotency_failure_policy: self.idempotency_failure_policy,
+            rate_limit_failure_policy: self.rate_limit_failure_policy,
+            max_idempotency_response_bytes: self
+                .max_idempotency_response_bytes
+                .unwrap_or(DEFAULT_MAX_CACHED_RESPONSE_BYTES),
+            deployment,
             trusted_proxies: self.trusted_proxies,
             engine: self.engine,
             #[cfg(feature = "diagnostics")]
@@ -291,6 +435,32 @@ impl VexrsBuilder {
             stage_seq: AtomicU64::new(0),
         })
     }
+}
+
+fn resolve_deployment_from(
+    configured: Option<DeploymentMode>,
+    env_replicas: Option<&str>,
+) -> Result<DeploymentMode, BuildError> {
+    if configured == Some(DeploymentMode::MultiInstance) {
+        return Ok(DeploymentMode::MultiInstance);
+    }
+    if let Some(raw) = env_replicas.map(str::trim).filter(|s| !s.is_empty()) {
+        let replicas: usize = raw.parse().map_err(|_| {
+            BuildError::InvalidConfiguration(format!(
+                "VEXRS_REPLICAS=`{}` deve ser um inteiro positivo",
+                raw
+            ))
+        })?;
+        if replicas == 0 {
+            return Err(BuildError::InvalidConfiguration(
+                "VEXRS_REPLICAS deve ser >= 1".to_string(),
+            ));
+        }
+        if replicas > 1 {
+            return Ok(DeploymentMode::MultiInstance);
+        }
+    }
+    Ok(configured.unwrap_or(DeploymentMode::SingleInstance))
 }
 
 fn check_no_active_engine_stage(model: &PolicyModel, out: &mut Vec<Violation>) {
@@ -597,5 +767,150 @@ mod tests {
             .build()
             .unwrap();
         assert!(ok.engine().is_some());
+    }
+
+    #[test]
+    fn multi_instance_deployment_rejects_in_memory_stores_and_accepts_shared() {
+        use crate::idempotency::{
+            CachedResponse, IdempotencyKey, IdempotencyLookup, OwnershipToken,
+        };
+        use crate::rate_limit::{RateLimitDecision, RateLimiter};
+        use crate::role_cache::{InMemoryRoleCache, RoleCacheKey};
+        use crate::store::StoreError;
+
+        struct SharedIdem;
+        impl IdempotencyStore for SharedIdem {
+            fn is_shared(&self) -> bool {
+                true
+            }
+            fn acquire<'a>(
+                &'a self,
+                _key: &'a IdempotencyKey,
+            ) -> crate::auth::BoxFuture<'a, Result<IdempotencyLookup, StoreError>> {
+                Box::pin(async { Ok(IdempotencyLookup::Acquired(OwnershipToken::new("t"))) })
+            }
+            fn complete<'a>(
+                &'a self,
+                _key: &'a IdempotencyKey,
+                _token: &'a OwnershipToken,
+                _response: CachedResponse,
+            ) -> crate::auth::BoxFuture<'a, Result<(), StoreError>> {
+                Box::pin(async { Ok(()) })
+            }
+            fn release<'a>(
+                &'a self,
+                _key: &'a IdempotencyKey,
+                _token: &'a OwnershipToken,
+            ) -> crate::auth::BoxFuture<'a, Result<(), StoreError>> {
+                Box::pin(async { Ok(()) })
+            }
+        }
+
+        struct SharedRate;
+        impl RateLimiter for SharedRate {
+            fn is_shared(&self) -> bool {
+                true
+            }
+            fn check_and_record<'a>(
+                &'a self,
+                _bucket_key: &'a str,
+                _limit: &'a vexrs_policy::RateLimit,
+            ) -> crate::auth::BoxFuture<'a, Result<RateLimitDecision, StoreError>> {
+                Box::pin(async { Ok(RateLimitDecision::Allowed) })
+            }
+        }
+
+        struct SharedRoleCache;
+        impl RoleCache for SharedRoleCache {
+            fn is_shared(&self) -> bool {
+                true
+            }
+            fn get<'a>(
+                &'a self,
+                _key: &'a RoleCacheKey,
+            ) -> crate::auth::BoxFuture<'a, Result<Option<vexrs_core::AuthorizedState>, StoreError>>
+            {
+                Box::pin(async { Ok(None) })
+            }
+            fn put<'a>(
+                &'a self,
+                _key: RoleCacheKey,
+                _state: vexrs_core::AuthorizedState,
+                _ttl: Duration,
+            ) -> crate::auth::BoxFuture<'a, Result<(), StoreError>> {
+                Box::pin(async { Ok(()) })
+            }
+            fn invalidate_user<'a>(
+                &'a self,
+                _user_id: &'a str,
+            ) -> crate::auth::BoxFuture<'a, Result<(), StoreError>> {
+                Box::pin(async { Ok(()) })
+            }
+            fn invalidate_org<'a>(
+                &'a self,
+                _org_id: &'a str,
+            ) -> crate::auth::BoxFuture<'a, Result<(), StoreError>> {
+                Box::pin(async { Ok(()) })
+            }
+        }
+
+        // Default InMemory* stores devem ser recusados em MultiInstance.
+        let err = Vexrs::builder()
+            .policy_model(demo::valid_model())
+            .authenticator(bearer())
+            .authenticator(api_key())
+            .context_resolver(DenyAllResolver)
+            .role_cache(InMemoryRoleCache::default())
+            .deployment(DeploymentMode::MultiInstance)
+            .build()
+            .err()
+            .unwrap();
+        match err {
+            BuildError::InMemoryStoresInMultiInstance(stores) => {
+                assert!(stores.contains(&"IdempotencyStore"));
+                assert!(stores.contains(&"RateLimiter"));
+                assert!(stores.contains(&"RoleCache"));
+            }
+            other => panic!("esperava InMemoryStoresInMultiInstance, veio {:?}", other),
+        }
+
+        // Com todos os stores compartilhados, sobe normalmente.
+        let ok = Vexrs::builder()
+            .policy_model(demo::valid_model())
+            .authenticator(bearer())
+            .authenticator(api_key())
+            .context_resolver(DenyAllResolver)
+            .idempotency_store(SharedIdem)
+            .rate_limiter(SharedRate)
+            .role_cache(SharedRoleCache)
+            .deployment(DeploymentMode::MultiInstance)
+            .build()
+            .unwrap();
+        assert_eq!(ok.deployment(), DeploymentMode::MultiInstance);
+        assert!(ok.role_cache().is_some());
+    }
+
+    #[test]
+    fn resolve_deployment_detects_vexrs_replicas() {
+        assert_eq!(
+            resolve_deployment_from(None, None).unwrap(),
+            DeploymentMode::SingleInstance
+        );
+        assert_eq!(
+            resolve_deployment_from(None, Some("1")).unwrap(),
+            DeploymentMode::SingleInstance
+        );
+        assert_eq!(
+            resolve_deployment_from(None, Some("2")).unwrap(),
+            DeploymentMode::MultiInstance
+        );
+        assert!(matches!(
+            resolve_deployment_from(None, Some("0")),
+            Err(BuildError::InvalidConfiguration(_))
+        ));
+        assert!(matches!(
+            resolve_deployment_from(None, Some("abc")),
+            Err(BuildError::InvalidConfiguration(_))
+        ));
     }
 }

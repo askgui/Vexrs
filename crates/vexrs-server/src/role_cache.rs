@@ -11,6 +11,7 @@ use vexrs_core::AuthorizedState;
 
 use crate::auth::{AuthError, BoxFuture, ContextResolver, CredentialKind, Principal};
 use crate::context::RequestedContext;
+use crate::store::{StoreError, StoreFailurePolicy};
 use crate::store_bounds::{evict_to_fit, DEFAULT_MAX_ENTRIES};
 
 pub const DEFAULT_ROLE_CACHE_TTL: Duration = Duration::from_secs(60);
@@ -39,11 +40,35 @@ impl RoleCacheKey {
     }
 }
 
+/// Cache assíncrono de papéis e pertencimento com TTL e invalidação explícita.
+///
+/// Contrato de implementação para backends compartilhados (ex.: Redis):
+/// - Todos os métodos retornam `Result<_, StoreError>` via [`BoxFuture`] para não
+///   bloquear o runtime Tokio com I/O síncrono.
+/// - Backends compartilhados devem sobrescrever [`RoleCache::is_shared`] para retornar `true`.
+/// - `invalidate_user` e `invalidate_org` devem propagar entre réplicas (ex.: índice
+///   de chaves no Redis + `DEL`, pub/sub para invalidar cache L1, ou TTL curto).
 pub trait RoleCache: Send + Sync {
-    fn get(&self, key: &RoleCacheKey) -> Option<AuthorizedState>;
-    fn put(&self, key: RoleCacheKey, state: AuthorizedState, ttl: Duration);
-    fn invalidate_user(&self, user_id: &str);
-    fn invalidate_org(&self, org_id: &str);
+    /// Indica se o cache é compartilhado entre instâncias (`false` por padrão).
+    fn is_shared(&self) -> bool {
+        false
+    }
+
+    fn get<'a>(
+        &'a self,
+        key: &'a RoleCacheKey,
+    ) -> BoxFuture<'a, Result<Option<AuthorizedState>, StoreError>>;
+
+    fn put<'a>(
+        &'a self,
+        key: RoleCacheKey,
+        state: AuthorizedState,
+        ttl: Duration,
+    ) -> BoxFuture<'a, Result<(), StoreError>>;
+
+    fn invalidate_user<'a>(&'a self, user_id: &'a str) -> BoxFuture<'a, Result<(), StoreError>>;
+
+    fn invalidate_org<'a>(&'a self, org_id: &'a str) -> BoxFuture<'a, Result<(), StoreError>>;
 }
 
 struct CachedEntry {
@@ -104,59 +129,79 @@ impl InMemoryRoleCache {
 }
 
 impl RoleCache for InMemoryRoleCache {
-    fn get(&self, key: &RoleCacheKey) -> Option<AuthorizedState> {
-        let now = Instant::now();
-        let mut state = self.lock_entries();
-        let seq = state.next_seq();
-        match state.map.get_mut(key) {
-            Some(entry) if entry.expires_at > now => {
-                let res = entry.state.clone();
-                entry.seq = seq;
-                Some(res)
+    fn get<'a>(
+        &'a self,
+        key: &'a RoleCacheKey,
+    ) -> BoxFuture<'a, Result<Option<AuthorizedState>, StoreError>> {
+        Box::pin(async move {
+            let now = Instant::now();
+            let mut state = self.lock_entries();
+            let seq = state.next_seq();
+            match state.map.get_mut(key) {
+                Some(entry) if entry.expires_at > now => {
+                    let res = entry.state.clone();
+                    entry.seq = seq;
+                    Ok(Some(res))
+                }
+                Some(_) => {
+                    state.map.remove(key);
+                    Ok(None)
+                }
+                None => Ok(None),
             }
-            Some(_) => {
-                state.map.remove(key);
-                None
-            }
-            None => None,
-        }
+        })
     }
 
-    fn put(&self, key: RoleCacheKey, state_val: AuthorizedState, ttl: Duration) {
-        if ttl.is_zero() {
-            return;
-        }
-        let now = Instant::now();
-        let mut state = self.lock_entries();
-        let seq = state.next_seq();
-        if !state.map.contains_key(&key) {
-            evict_to_fit(
-                &mut state.map,
-                self.max_entries,
-                |e| e.expires_at > now,
-                |e| (0, e.seq),
+    fn put<'a>(
+        &'a self,
+        key: RoleCacheKey,
+        state_val: AuthorizedState,
+        ttl: Duration,
+    ) -> BoxFuture<'a, Result<(), StoreError>> {
+        Box::pin(async move {
+            if ttl.is_zero() {
+                return Ok(());
+            }
+            let now = Instant::now();
+            let mut state = self.lock_entries();
+            let seq = state.next_seq();
+            if !state.map.contains_key(&key) {
+                evict_to_fit(
+                    &mut state.map,
+                    self.max_entries,
+                    |e| e.expires_at > now,
+                    |e| (0, e.seq),
+                );
+            }
+            state.map.insert(
+                key,
+                CachedEntry {
+                    state: state_val,
+                    expires_at: now + ttl,
+                    seq,
+                },
             );
-        }
-        state.map.insert(
-            key,
-            CachedEntry {
-                state: state_val,
-                expires_at: now + ttl,
-                seq,
-            },
-        );
+            Ok(())
+        })
     }
 
-    fn invalidate_user(&self, user_id: &str) {
-        let mut state = self.lock_entries();
-        state.map.retain(|k, v| {
-            k.subject != user_id && v.state.actor_user().ok().map(|u| u.as_str()) != Some(user_id)
-        });
+    fn invalidate_user<'a>(&'a self, user_id: &'a str) -> BoxFuture<'a, Result<(), StoreError>> {
+        Box::pin(async move {
+            let mut state = self.lock_entries();
+            state.map.retain(|k, v| {
+                k.subject != user_id
+                    && v.state.actor_user().ok().map(|u| u.as_str()) != Some(user_id)
+            });
+            Ok(())
+        })
     }
 
-    fn invalidate_org(&self, org_id: &str) {
-        let mut state = self.lock_entries();
-        state.map.retain(|k, _| k.organization != org_id);
+    fn invalidate_org<'a>(&'a self, org_id: &'a str) -> BoxFuture<'a, Result<(), StoreError>> {
+        Box::pin(async move {
+            let mut state = self.lock_entries();
+            state.map.retain(|k, _| k.organization != org_id);
+            Ok(())
+        })
     }
 }
 
@@ -165,6 +210,7 @@ pub struct CachedContextResolver<R> {
     inner: R,
     cache: Arc<dyn RoleCache>,
     ttl: Duration,
+    failure_policy: StoreFailurePolicy,
 }
 
 impl<R> CachedContextResolver<R> {
@@ -173,11 +219,22 @@ impl<R> CachedContextResolver<R> {
             inner,
             cache: Arc::new(InMemoryRoleCache::default()),
             ttl: DEFAULT_ROLE_CACHE_TTL,
+            failure_policy: StoreFailurePolicy::FailOpen,
         }
     }
 
     pub fn with_cache_and_ttl(inner: R, cache: Arc<dyn RoleCache>, ttl: Duration) -> Self {
-        Self { inner, cache, ttl }
+        Self {
+            inner,
+            cache,
+            ttl,
+            failure_policy: StoreFailurePolicy::FailOpen,
+        }
+    }
+
+    pub fn with_failure_policy(mut self, policy: StoreFailurePolicy) -> Self {
+        self.failure_policy = policy;
+        self
     }
 
     pub fn cache(&self) -> &dyn RoleCache {
@@ -186,6 +243,10 @@ impl<R> CachedContextResolver<R> {
 }
 
 impl<R: ContextResolver> ContextResolver for CachedContextResolver<R> {
+    fn uses_in_memory_cache(&self) -> bool {
+        !self.cache.is_shared()
+    }
+
     fn resolve<'a>(
         &'a self,
         principal: &'a Principal,
@@ -196,11 +257,35 @@ impl<R: ContextResolver> ContextResolver for CachedContextResolver<R> {
                 return self.inner.resolve(principal, context).await;
             }
             let key = RoleCacheKey::new(principal, context);
-            if let Some(hit) = self.cache.get(&key) {
-                return Ok(hit);
+            match self.cache.get(&key).await {
+                Ok(Some(hit)) => return Ok(hit),
+                Ok(None) => {}
+                Err(err) => {
+                    tracing::warn!(
+                        event = "role_cache.error",
+                        op = "get",
+                        error = %err,
+                        policy = ?self.failure_policy,
+                        "falha no backend de RoleCache"
+                    );
+                    if self.failure_policy == StoreFailurePolicy::FailClosed {
+                        return Err(AuthError::Unavailable(err.to_string()));
+                    }
+                }
             }
             let resolved = self.inner.resolve(principal, context).await?;
-            self.cache.put(key, resolved.clone(), self.ttl);
+            if let Err(err) = self.cache.put(key, resolved.clone(), self.ttl).await {
+                tracing::warn!(
+                    event = "role_cache.error",
+                    op = "put",
+                    error = %err,
+                    policy = ?self.failure_policy,
+                    "falha ao gravar no backend de RoleCache"
+                );
+                if self.failure_policy == StoreFailurePolicy::FailClosed {
+                    return Err(AuthError::Unavailable(err.to_string()));
+                }
+            }
             Ok(resolved)
         })
     }
@@ -273,7 +358,7 @@ mod tests {
         assert_eq!(resolver.inner.calls.load(Ordering::SeqCst), 1);
 
         // After invalidate_user, denial is immediate.
-        resolver.cache().invalidate_user("usr_1");
+        resolver.cache().invalidate_user("usr_1").await.unwrap();
         assert!(resolver.resolve(&p, &ctx).await.is_err());
         assert_eq!(resolver.inner.calls.load(Ordering::SeqCst), 2);
     }
@@ -288,7 +373,7 @@ mod tests {
         let ctx = sample_ctx();
 
         assert!(resolver.resolve(&p, &ctx).await.is_ok());
-        resolver.cache().invalidate_org("org_1");
+        resolver.cache().invalidate_org("org_1").await.unwrap();
         assert!(resolver.resolve(&p, &ctx).await.is_ok());
         assert_eq!(resolver.inner.calls.load(Ordering::SeqCst), 2);
     }
@@ -330,14 +415,17 @@ mod tests {
         assert_eq!(resolver.inner.calls.load(Ordering::SeqCst), 2);
     }
 
-    #[test]
-    fn poisoned_mutex_clears_cache_and_does_not_panic() {
+    #[tokio::test]
+    async fn poisoned_mutex_clears_cache_and_does_not_panic() {
         let cache = Arc::new(InMemoryRoleCache::default());
         let key = RoleCacheKey::new(&sample_principal(), &sample_ctx());
         let state = AuthorizedState::User {
             user: UserId::from_proto("usr_1").unwrap(),
         };
-        cache.put(key.clone(), state, Duration::from_secs(60));
+        cache
+            .put(key.clone(), state, Duration::from_secs(60))
+            .await
+            .unwrap();
 
         let cloned = cache.clone();
         let _ = std::thread::spawn(move || {
@@ -346,13 +434,13 @@ mod tests {
         })
         .join();
 
-        assert!(cache.get(&key).is_none());
-        cache.invalidate_user("usr_1");
-        cache.invalidate_org("org_1");
+        assert!(cache.get(&key).await.unwrap().is_none());
+        cache.invalidate_user("usr_1").await.unwrap();
+        cache.invalidate_org("org_1").await.unwrap();
     }
 
-    #[test]
-    fn bounds_memory_when_receiving_many_distinct_keys() {
+    #[tokio::test]
+    async fn bounds_memory_when_receiving_many_distinct_keys() {
         let cache = InMemoryRoleCache::default();
         let state = AuthorizedState::User {
             user: UserId::from_proto("usr_1").unwrap(),
@@ -364,7 +452,10 @@ mod tests {
                 organization: "org_1".into(),
                 tenant: None,
             };
-            cache.put(key, state.clone(), Duration::from_secs(60));
+            cache
+                .put(key, state.clone(), Duration::from_secs(60))
+                .await
+                .unwrap();
         }
         assert!(
             cache.len() <= DEFAULT_MAX_ENTRIES,
@@ -380,8 +471,74 @@ mod tests {
                 organization: "org_1".into(),
                 tenant: None,
             };
-            small.put(key, state.clone(), Duration::from_secs(60));
+            small
+                .put(key, state.clone(), Duration::from_secs(60))
+                .await
+                .unwrap();
         }
         assert_eq!(small.len(), 2);
+    }
+
+    #[tokio::test]
+    async fn role_cache_error_respects_fail_open_and_fail_closed() {
+        struct FailingCache;
+        impl RoleCache for FailingCache {
+            fn is_shared(&self) -> bool {
+                true
+            }
+            fn get<'a>(
+                &'a self,
+                _key: &'a RoleCacheKey,
+            ) -> BoxFuture<'a, Result<Option<AuthorizedState>, StoreError>> {
+                Box::pin(async { Err(StoreError::new("redis down")) })
+            }
+            fn put<'a>(
+                &'a self,
+                _key: RoleCacheKey,
+                _state: AuthorizedState,
+                _ttl: Duration,
+            ) -> BoxFuture<'a, Result<(), StoreError>> {
+                Box::pin(async { Err(StoreError::new("redis down")) })
+            }
+            fn invalidate_user<'a>(
+                &'a self,
+                _user_id: &'a str,
+            ) -> BoxFuture<'a, Result<(), StoreError>> {
+                Box::pin(async { Err(StoreError::new("redis down")) })
+            }
+            fn invalidate_org<'a>(
+                &'a self,
+                _org_id: &'a str,
+            ) -> BoxFuture<'a, Result<(), StoreError>> {
+                Box::pin(async { Err(StoreError::new("redis down")) })
+            }
+        }
+
+        let p = sample_principal();
+        let ctx = sample_ctx();
+
+        let open = CachedContextResolver::with_cache_and_ttl(
+            RevocableResolver {
+                calls: AtomicUsize::new(0),
+                revoked: AtomicBool::new(false),
+            },
+            Arc::new(FailingCache),
+            Duration::from_secs(60),
+        );
+        assert!(open.resolve(&p, &ctx).await.is_ok());
+
+        let closed = CachedContextResolver::with_cache_and_ttl(
+            RevocableResolver {
+                calls: AtomicUsize::new(0),
+                revoked: AtomicBool::new(false),
+            },
+            Arc::new(FailingCache),
+            Duration::from_secs(60),
+        )
+        .with_failure_policy(StoreFailurePolicy::FailClosed);
+        assert!(matches!(
+            closed.resolve(&p, &ctx).await,
+            Err(AuthError::Unavailable(_))
+        ));
     }
 }

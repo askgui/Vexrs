@@ -15,8 +15,13 @@
 use std::collections::HashMap;
 use std::fmt;
 use std::fmt::Write as _;
+use std::future::Future;
+use std::pin::Pin;
 use std::sync::Mutex;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
+
+/// Future boxed usada por traits assíncronas de `vexrs-outbox`.
+pub type BoxFuture<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
 
 use hmac::{Hmac, Mac};
 use sha2::Sha256;
@@ -81,12 +86,43 @@ pub enum JobError {
     #[code(FailedPrecondition)]
     #[public("contexto de job já utilizado")]
     Replayed(String),
+
+    #[error("backend anti-replay indisponível: {0}")]
+    #[code(Unavailable)]
+    #[public("serviço temporariamente indisponível")]
+    ReplayGuardUnavailable(String),
 }
 
-/// Replay guard keyed by `job_id` for `JobContext` v2.
+/// Política de falha quando o backend de [`ReplayGuard`] retorna erro.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum ReplayFailurePolicy {
+    /// Falha fechado (padrão): recusa o job com [`JobError::ReplayGuardUnavailable`].
+    #[default]
+    FailClosed,
+    /// Falha aberto: permite prosseguir quando o backend está indisponível.
+    FailOpen,
+}
+
+/// Guarda anti-replay indexada por `job_id` para `JobContext` v2.
+///
+/// Contrato de implementação para backends compartilhados (ex.: Redis):
+/// - `first_seen` deve ser **atômico** (`SET job_id 1 NX EX <ttl>` / `PX <ttl>`).
+/// - O TTL deve ser derivado de `expires_at_secs` (ou do restante até expirar + margem de clock skew).
+/// - Implementações compartilhadas entre processos devem sobrescrever [`ReplayGuard::is_shared`] para retornar `true`.
+/// - Falhas de rede/backend devem retornar `Err(JobError::ReplayGuardUnavailable(...))` para que
+///   [`JobVerifier`] aplique [`ReplayFailurePolicy`].
 pub trait ReplayGuard: Send + Sync {
-    /// Retorna `true` na primeira vez em que `job_id` é visto; `false` se já foi consumido.
-    fn first_seen(&self, job_id: &str, expires_at_secs: u64) -> bool;
+    /// Indica se o backend é compartilhado entre múltiplos workers/processos.
+    fn is_shared(&self) -> bool {
+        false
+    }
+
+    /// Retorna `Ok(true)` na primeira vez em que `job_id` é visto; `Ok(false)` se já foi consumido.
+    fn first_seen<'a>(
+        &'a self,
+        job_id: &'a str,
+        expires_at_secs: u64,
+    ) -> BoxFuture<'a, Result<bool, JobError>>;
 }
 
 /// Implementação em memória de [`ReplayGuard`] para testes e workers de processo único.
@@ -114,13 +150,20 @@ impl InMemoryReplayGuard {
 }
 
 impl ReplayGuard for InMemoryReplayGuard {
-    fn first_seen(&self, job_id: &str, expires_at_secs: u64) -> bool {
-        let mut guard = self.seen.lock().unwrap_or_else(|e| e.into_inner());
-        if guard.contains_key(job_id) {
-            return false;
-        }
-        guard.insert(job_id.to_string(), expires_at_secs);
-        true
+    fn first_seen<'a>(
+        &'a self,
+        job_id: &'a str,
+        expires_at_secs: u64,
+    ) -> BoxFuture<'a, Result<bool, JobError>> {
+        let job_id = job_id.to_string();
+        Box::pin(async move {
+            let mut guard = self.seen.lock().unwrap_or_else(|e| e.into_inner());
+            if guard.contains_key(&job_id) {
+                return Ok(false);
+            }
+            guard.insert(job_id, expires_at_secs);
+            Ok(true)
+        })
     }
 }
 
@@ -568,6 +611,7 @@ pub struct JobVerifier<'a> {
     expected_purpose: Option<String>,
     revocation: Option<&'a dyn RevocationChecker>,
     replay_guard: Option<&'a dyn ReplayGuard>,
+    replay_failure_policy: ReplayFailurePolicy,
     max_delegation_depth: u8,
     max_ttl: Duration,
     clock_skew: Duration,
@@ -581,6 +625,7 @@ impl<'a> JobVerifier<'a> {
             expected_purpose: None,
             revocation: None,
             replay_guard: None,
+            replay_failure_policy: ReplayFailurePolicy::FailClosed,
             max_delegation_depth: 0,
             max_ttl: DEFAULT_JOB_TTL,
             clock_skew: DEFAULT_CLOCK_SKEW,
@@ -602,6 +647,11 @@ impl<'a> JobVerifier<'a> {
         self
     }
 
+    pub fn with_replay_failure_policy(mut self, policy: ReplayFailurePolicy) -> Self {
+        self.replay_failure_policy = policy;
+        self
+    }
+
     pub fn with_max_delegation_depth(mut self, max_depth: u8) -> Self {
         self.max_delegation_depth = max_depth;
         self
@@ -617,12 +667,16 @@ impl<'a> JobVerifier<'a> {
         self
     }
 
-    pub fn verify_encoded(&self, raw: &str, now: SystemTime) -> Result<VerifiedJob, JobError> {
+    pub async fn verify_encoded(
+        &self,
+        raw: &str,
+        now: SystemTime,
+    ) -> Result<VerifiedJob, JobError> {
         let signed = SignedJobContext::decode(raw)?;
-        self.verify_signed(&signed, now)
+        self.verify_signed(&signed, now).await
     }
 
-    pub fn verify_signed(
+    pub async fn verify_signed(
         &self,
         signed: &SignedJobContext,
         now: SystemTime,
@@ -671,8 +725,14 @@ impl<'a> JobVerifier<'a> {
         }
 
         if let Some(guard) = self.replay_guard {
-            if !guard.first_seen(&ctx.job_id, ctx.expires_at_secs) {
-                return Err(JobError::Replayed(ctx.job_id.clone()));
+            match guard.first_seen(&ctx.job_id, ctx.expires_at_secs).await {
+                Ok(true) => {}
+                Ok(false) => return Err(JobError::Replayed(ctx.job_id.clone())),
+                Err(err) => {
+                    if self.replay_failure_policy == ReplayFailurePolicy::FailClosed {
+                        return Err(err);
+                    }
+                }
             }
         }
 
@@ -878,8 +938,8 @@ mod tests {
         );
     }
 
-    #[test]
-    fn verify_produces_tenant_scope_and_service_actor() {
+    #[tokio::test]
+    async fn verify_produces_tenant_scope_and_service_actor() {
         let t0 = UNIX_EPOCH + Duration::from_secs(1_000_000);
         let keyring = JobKeyRing::new("k1", b"super-secret-hmac-key-01-32bytes").unwrap();
         let ctx = JobContext::from_state(&sample_state(), "corr_01", "notes.webhook", t0).unwrap();
@@ -892,6 +952,7 @@ mod tests {
         let verified = JobVerifier::new(&keyring, "notes-worker")
             .with_expected_purpose("notes.webhook")
             .verify_encoded(&encoded, t0 + Duration::from_secs(60))
+            .await
             .unwrap();
 
         assert_eq!(
@@ -909,8 +970,8 @@ mod tests {
         assert_eq!(scope.tenant().as_str(), "prod");
     }
 
-    #[test]
-    fn rejects_tampered_and_expired_jobs() {
+    #[tokio::test]
+    async fn rejects_tampered_and_expired_jobs() {
         let t0 = UNIX_EPOCH + Duration::from_secs(1_000_000);
         let keyring = JobKeyRing::new("k1", b"super-secret-hmac-key-01-32bytes").unwrap();
         let ctx = JobContext::from_state(&sample_state(), "corr_02", "notes.webhook", t0).unwrap();
@@ -922,14 +983,16 @@ mod tests {
 
         let verifier = JobVerifier::new(&keyring, "notes-worker");
         assert!(matches!(
-            verifier.verify_signed(&tampered, t0 + Duration::from_secs(5)),
+            verifier
+                .verify_signed(&tampered, t0 + Duration::from_secs(5))
+                .await,
             Err(JobError::InvalidSignature)
         ));
 
         let valid = ctx.sign(&keyring).unwrap();
         // Após 15 min padrão, deve expirar.
         assert!(matches!(
-            verifier.verify_signed(&valid, t0 + DEFAULT_JOB_TTL),
+            verifier.verify_signed(&valid, t0 + DEFAULT_JOB_TTL).await,
             Err(JobError::Expired)
         ));
     }
@@ -941,8 +1004,8 @@ mod tests {
         }
     }
 
-    #[test]
-    fn enforces_purpose_key_rotation_revocation_and_delegation() {
+    #[tokio::test]
+    async fn enforces_purpose_key_rotation_revocation_and_delegation() {
         let t0 = UNIX_EPOCH + Duration::from_secs(2_000_000);
         let mut keyring = JobKeyRing::new("k1", b"super-secret-hmac-key-01-32bytes").unwrap();
         let ctx = JobContext::from_state(&sample_state(), "corr_03", "notes.index", t0).unwrap();
@@ -959,6 +1022,7 @@ mod tests {
 
         let verified = verifier
             .verify_signed(&signed, t0 + Duration::from_secs(10))
+            .await
             .unwrap();
 
         // Delegação negada por padrão (depth límite = 0).
@@ -971,14 +1035,17 @@ mod tests {
         assert!(matches!(
             JobVerifier::new(&keyring, "notes-worker")
                 .with_expected_purpose("billing.charge")
-                .verify_signed(&signed, t0 + Duration::from_secs(10)),
+                .verify_signed(&signed, t0 + Duration::from_secs(10))
+                .await,
             Err(JobError::PurposeMismatch { .. })
         ));
 
         // Usuário revogado após enfileiramento é rejeitado.
         rev.0.store(true, Ordering::SeqCst);
         assert!(matches!(
-            verifier.verify_signed(&signed, t0 + Duration::from_secs(10)),
+            verifier
+                .verify_signed(&signed, t0 + Duration::from_secs(10))
+                .await,
             Err(JobError::ActorRevoked(_))
         ));
 
@@ -986,13 +1053,15 @@ mod tests {
         assert!(keyring.retire_key("k1"));
         let rotated_verifier = JobVerifier::new(&keyring, "notes-worker");
         assert!(matches!(
-            rotated_verifier.verify_signed(&signed, t0 + Duration::from_secs(10)),
+            rotated_verifier
+                .verify_signed(&signed, t0 + Duration::from_secs(10))
+                .await,
             Err(JobError::UnknownKey(_))
         ));
     }
 
-    #[test]
-    fn delegation_respects_depth_limit_and_root_expiration() {
+    #[tokio::test]
+    async fn delegation_respects_depth_limit_and_root_expiration() {
         let t0 = UNIX_EPOCH + Duration::from_secs(3_000_000);
         let keyring = JobKeyRing::new("k1", b"super-secret-hmac-key-01-32bytes").unwrap();
         let ctx =
@@ -1002,6 +1071,7 @@ mod tests {
         let verifier = JobVerifier::new(&keyring, "notes-worker").with_max_delegation_depth(1);
         let root_verified = verifier
             .verify_signed(&signed_root, t0 + Duration::from_secs(30))
+            .await
             .unwrap();
 
         let child = root_verified
@@ -1014,6 +1084,7 @@ mod tests {
         let signed_child = child.sign(&keyring).unwrap();
         let child_verified = verifier
             .verify_signed(&signed_child, t0 + Duration::from_secs(40))
+            .await
             .unwrap();
 
         // 2ª delegação excede max_delegation_depth = 1.
@@ -1145,8 +1216,8 @@ mod tests {
         String::from_utf8(bytes).expect("flip em ASCII permanece UTF-8 válido")
     }
 
-    #[test]
-    fn property_bit_flip_in_any_field_or_signature_yields_invalid_signature() {
+    #[tokio::test]
+    async fn property_bit_flip_in_any_field_or_signature_yields_invalid_signature() {
         let t0 = UNIX_EPOCH + Duration::from_secs(1_700_000);
         let keyring = JobKeyRing::new("k1", b"super-secret-hmac-key-01-32bytes").unwrap();
         let verifier = JobVerifier::new(&keyring, "notes-worker");
@@ -1176,7 +1247,9 @@ mod tests {
                     bad.signature_hex = hex_encode(&mutated);
                     assert!(
                         matches!(
-                            verifier.verify_signed(&bad, t0 + Duration::from_secs(5)),
+                            verifier
+                                .verify_signed(&bad, t0 + Duration::from_secs(5))
+                                .await,
                             Err(JobError::InvalidSignature)
                         ),
                         "flip na assinatura byte={} bit={} deveria falhar",
@@ -1191,35 +1264,45 @@ mod tests {
             bad_corr.context.correlation_id =
                 flip_ascii_char_bit(&signed.context.correlation_id, 0, 0);
             assert!(matches!(
-                verifier.verify_signed(&bad_corr, t0 + Duration::from_secs(5)),
+                verifier
+                    .verify_signed(&bad_corr, t0 + Duration::from_secs(5))
+                    .await,
                 Err(JobError::InvalidSignature)
             ));
 
             let mut bad_purpose = signed.clone();
             bad_purpose.context.purpose = flip_ascii_char_bit(&signed.context.purpose, 0, 0);
             assert!(matches!(
-                verifier.verify_signed(&bad_purpose, t0 + Duration::from_secs(5)),
+                verifier
+                    .verify_signed(&bad_purpose, t0 + Duration::from_secs(5))
+                    .await,
                 Err(JobError::InvalidSignature)
             ));
 
             let mut bad_iat = signed.clone();
             bad_iat.context.issued_at_secs ^= 1;
             assert!(matches!(
-                verifier.verify_signed(&bad_iat, t0 + Duration::from_secs(5)),
+                verifier
+                    .verify_signed(&bad_iat, t0 + Duration::from_secs(5))
+                    .await,
                 Err(JobError::InvalidSignature)
             ));
 
             let mut bad_exp = signed.clone();
             bad_exp.context.expires_at_secs ^= 1;
             assert!(matches!(
-                verifier.verify_signed(&bad_exp, t0 + Duration::from_secs(5)),
+                verifier
+                    .verify_signed(&bad_exp, t0 + Duration::from_secs(5))
+                    .await,
                 Err(JobError::InvalidSignature)
             ));
 
             let mut bad_depth = signed.clone();
             bad_depth.context.depth ^= 1;
             assert!(matches!(
-                verifier.verify_signed(&bad_depth, t0 + Duration::from_secs(5)),
+                verifier
+                    .verify_signed(&bad_depth, t0 + Duration::from_secs(5))
+                    .await,
                 Err(JobError::InvalidSignature)
             ));
 
@@ -1234,14 +1317,18 @@ mod tests {
                     .unwrap(),
             };
             assert!(matches!(
-                verifier.verify_signed(&bad_scope, t0 + Duration::from_secs(5)),
+                verifier
+                    .verify_signed(&bad_scope, t0 + Duration::from_secs(5))
+                    .await,
                 Err(JobError::InvalidSignature)
             ));
 
             let mut bad_actor = signed.clone();
             bad_actor.context.on_behalf_of = Actor::User(UserId::from_proto("bob").unwrap());
             assert!(matches!(
-                verifier.verify_signed(&bad_actor, t0 + Duration::from_secs(5)),
+                verifier
+                    .verify_signed(&bad_actor, t0 + Duration::from_secs(5))
+                    .await,
                 Err(JobError::InvalidSignature)
             ));
         }
@@ -1269,8 +1356,8 @@ mod tests {
         assert_ne!(e, f);
     }
 
-    #[test]
-    fn key_rotation_accepts_non_retired_old_key_and_rejects_retired_key() {
+    #[tokio::test]
+    async fn key_rotation_accepts_non_retired_old_key_and_rejects_retired_key() {
         let t0 = UNIX_EPOCH + Duration::from_secs(2_500_000);
         let mut ring = JobKeyRing::new("k1", b"first-hmac-secret-key-at-least-32b").unwrap();
         let ctx = JobContext::from_state(&sample_state(), "corr_rot", "notes.sync", t0).unwrap();
@@ -1283,9 +1370,11 @@ mod tests {
         let verifier = JobVerifier::new(&ring, "worker");
         assert!(verifier
             .verify_signed(&signed_k1, t0 + Duration::from_secs(1))
+            .await
             .is_ok());
         assert!(verifier
             .verify_signed(&signed_k2, t0 + Duration::from_secs(1))
+            .await
             .is_ok());
 
         // Não pode aposentar a chave ativa.
@@ -1294,11 +1383,14 @@ mod tests {
 
         let verifier_after = JobVerifier::new(&ring, "worker");
         assert!(matches!(
-            verifier_after.verify_signed(&signed_k1, t0 + Duration::from_secs(1)),
+            verifier_after
+                .verify_signed(&signed_k1, t0 + Duration::from_secs(1))
+                .await,
             Err(JobError::UnknownKey(_))
         ));
         assert!(verifier_after
             .verify_signed(&signed_k2, t0 + Duration::from_secs(1))
+            .await
             .is_ok());
     }
 
@@ -1311,8 +1403,8 @@ mod tests {
         assert!(!dump.contains("[115"));
     }
 
-    #[test]
-    fn enforces_envelope_size_min_key_len_max_ttl_and_clock_skew_boundaries() {
+    #[tokio::test]
+    async fn enforces_envelope_size_min_key_len_max_ttl_and_clock_skew_boundaries() {
         // Chave mínima de 32 bytes: 31 falha, 32 passa.
         assert!(matches!(
             JobKeyRing::new("k1", [0x11u8; 31]),
@@ -1352,7 +1444,7 @@ mod tests {
         .sign(&ring)
         .unwrap();
         let verifier = JobVerifier::new(&ring, "worker");
-        assert!(verifier.verify_signed(&ctx_exact_ttl, t0).is_ok());
+        assert!(verifier.verify_signed(&ctx_exact_ttl, t0).await.is_ok());
 
         let ctx_over_ttl = JobContext::new(
             OutboxScope::from(&sample_state()),
@@ -1366,16 +1458,16 @@ mod tests {
         .sign(&ring)
         .unwrap();
         assert!(matches!(
-            verifier.verify_signed(&ctx_over_ttl, t0),
+            verifier.verify_signed(&ctx_over_ttl, t0).await,
             Err(JobError::InvalidInput(_))
         ));
 
         // Clock skew: issued_at exatamente now + 30s passa; now + 31s falha.
         let now = t0 - DEFAULT_CLOCK_SKEW;
-        assert!(verifier.verify_signed(&ctx_exact_ttl, now).is_ok());
+        assert!(verifier.verify_signed(&ctx_exact_ttl, now).await.is_ok());
         let too_early = t0 - DEFAULT_CLOCK_SKEW - Duration::from_secs(1);
         assert!(matches!(
-            verifier.verify_signed(&ctx_exact_ttl, too_early),
+            verifier.verify_signed(&ctx_exact_ttl, too_early).await,
             Err(JobError::InvalidInput(_))
         ));
     }
@@ -1397,8 +1489,8 @@ mod tests {
         }
     }
 
-    #[test]
-    fn revokes_api_key_and_resource_holder_actors() {
+    #[tokio::test]
+    async fn revokes_api_key_and_resource_holder_actors() {
         let t0 = UNIX_EPOCH + Duration::from_secs(6_000_000);
         let ring = JobKeyRing::new("k1", [0x33u8; 32]).unwrap();
         let rev = ApiKeyAndResourceRevocation;
@@ -1418,7 +1510,9 @@ mod tests {
         .sign(&ring)
         .unwrap();
         assert!(matches!(
-            verifier.verify_signed(&api_key_ctx, t0 + Duration::from_secs(1)),
+            verifier
+                .verify_signed(&api_key_ctx, t0 + Duration::from_secs(1))
+                .await,
             Err(JobError::ActorRevoked(ref id)) if id == "key_revoked"
         ));
 
@@ -1436,7 +1530,9 @@ mod tests {
         .sign(&ring)
         .unwrap();
         assert!(matches!(
-            verifier.verify_signed(&holder_ctx, t0 + Duration::from_secs(1)),
+            verifier
+                .verify_signed(&holder_ctx, t0 + Duration::from_secs(1))
+                .await,
             Err(JobError::ActorRevoked(ref id)) if id == "doc_revoked"
         ));
 
@@ -1455,11 +1551,12 @@ mod tests {
         .unwrap();
         assert!(verifier
             .verify_signed(&valid_api_key_ctx, t0 + Duration::from_secs(1))
+            .await
             .is_ok());
     }
 
-    #[test]
-    fn replay_guard_rejects_second_verification_and_v1_envelope_is_rejected() {
+    #[tokio::test]
+    async fn replay_guard_rejects_second_verification_and_v1_envelope_is_rejected() {
         let t0 = UNIX_EPOCH + Duration::from_secs(7_000_000);
         let ring = JobKeyRing::new("k1", [0x44u8; 32]).unwrap();
         let ctx1 = JobContext::from_state(&sample_state(), "corr_r1", "notes.sync", t0).unwrap();
@@ -1476,12 +1573,15 @@ mod tests {
         // Primeira verificação passa.
         let verified = verifier
             .verify_encoded(&encoded, t0 + Duration::from_secs(1))
+            .await
             .unwrap();
         assert_eq!(verified.job_id(), ctx1.job_id());
 
         // Segunda verificação do mesmo envelope falha com JobError::Replayed.
         assert!(matches!(
-            verifier.verify_encoded(&encoded, t0 + Duration::from_secs(2)),
+            verifier
+                .verify_encoded(&encoded, t0 + Duration::from_secs(2))
+                .await,
             Err(JobError::Replayed(ref id)) if id == ctx1.job_id()
         ));
 
@@ -1489,6 +1589,7 @@ mod tests {
         let encoded2 = ctx2.sign(&ring).unwrap().encode();
         assert!(verifier
             .verify_encoded(&encoded2, t0 + Duration::from_secs(2))
+            .await
             .is_ok());
 
         // Envelope legado v1 (13 campos sem job_id) é rejeitado explicitamente.
@@ -1497,5 +1598,47 @@ mod tests {
             SignedJobContext::decode(&legacy_v1),
             Err(JobError::InvalidInput(_))
         ));
+    }
+
+    #[tokio::test]
+    async fn replay_guard_error_respects_fail_closed_and_fail_open() {
+        struct FailingReplayGuard;
+        impl ReplayGuard for FailingReplayGuard {
+            fn is_shared(&self) -> bool {
+                true
+            }
+            fn first_seen<'a>(
+                &'a self,
+                _job_id: &'a str,
+                _expires_at_secs: u64,
+            ) -> BoxFuture<'a, Result<bool, JobError>> {
+                Box::pin(async { Err(JobError::ReplayGuardUnavailable("redis timeout".into())) })
+            }
+        }
+
+        let t0 = UNIX_EPOCH + Duration::from_secs(7_000_000);
+        let ring = JobKeyRing::new("k1", [0x44u8; 32]).unwrap();
+        let encoded = JobContext::from_state(&sample_state(), "corr_f1", "notes.sync", t0)
+            .unwrap()
+            .sign(&ring)
+            .unwrap()
+            .encode();
+
+        let guard = FailingReplayGuard;
+        let closed = JobVerifier::new(&ring, "worker").with_replay_guard(&guard);
+        assert!(matches!(
+            closed
+                .verify_encoded(&encoded, t0 + Duration::from_secs(1))
+                .await,
+            Err(JobError::ReplayGuardUnavailable(_))
+        ));
+
+        let open = JobVerifier::new(&ring, "worker")
+            .with_replay_guard(&guard)
+            .with_replay_failure_policy(ReplayFailurePolicy::FailOpen);
+        assert!(open
+            .verify_encoded(&encoded, t0 + Duration::from_secs(1))
+            .await
+            .is_ok());
     }
 }

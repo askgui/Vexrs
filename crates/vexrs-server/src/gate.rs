@@ -35,9 +35,10 @@ use crate::engine::{
 };
 use crate::events::{Decision, ReasonCode, SecurityEvent};
 use crate::idempotency::{
-    validate_idempotency_key, CachedResponse, IdempotencyKey, IdempotencyLookup,
+    validate_idempotency_key, CachedResponse, IdempotencyKey, IdempotencyLookup, OwnershipToken,
 };
 use crate::rate_limit::{rate_bucket_key, PeerAddr, RateLimitDecision};
+use crate::store::StoreFailurePolicy;
 
 #[derive(Clone)]
 pub struct VexrsGateLayer {
@@ -152,37 +153,81 @@ where
                         Status::internal("internal error").into_http::<tonic::body::Body>(),
                     ));
                 };
-                if let RateLimitDecision::Exceeded { retry_after_secs } =
-                    vexrs.rate_limiter().check_and_record(&bucket, limit).await
-                {
-                    stage!(vexrs, Stage::RateLimit, StageOutcome::Fail);
-                    let mut status = Status::resource_exhausted("limite de requisições excedido");
-                    if let Ok(val) = MetadataValue::try_from(retry_after_secs.to_string()) {
-                        status
-                            .metadata_mut()
-                            .insert(MetadataKey::from_static(headers::RETRY_AFTER), val);
+                match vexrs.rate_limiter().check_and_record(&bucket, limit).await {
+                    Ok(RateLimitDecision::Allowed) => {
+                        stage!(vexrs, Stage::RateLimit, StageOutcome::Pass);
                     }
-                    let meta = PolicyMeta {
-                        surface: Some(outcome.surface),
-                        scope: Some(outcome.scope),
-                        required_role: outcome.required_role,
-                    };
-                    let err_status = deny(
-                        &vexrs,
-                        &outcome.method,
-                        meta,
-                        "rate_limit",
-                        ReasonCode::RateLimited,
-                        status,
-                        outcome.state.as_ref(),
-                    );
-                    stage!(vexrs, Stage::ErrorLayer, StageOutcome::Pass);
-                    stage!(vexrs, Stage::Response, StageOutcome::Fail);
-                    return Ok(with_protocol_version(
-                        err_status.into_http::<tonic::body::Body>(),
-                    ));
+                    Ok(RateLimitDecision::Exceeded { retry_after_secs }) => {
+                        stage!(vexrs, Stage::RateLimit, StageOutcome::Fail);
+                        let mut status =
+                            Status::resource_exhausted("limite de requisições excedido");
+                        if let Ok(val) = MetadataValue::try_from(retry_after_secs.to_string()) {
+                            status
+                                .metadata_mut()
+                                .insert(MetadataKey::from_static(headers::RETRY_AFTER), val);
+                        }
+                        let meta = PolicyMeta {
+                            surface: Some(outcome.surface),
+                            scope: Some(outcome.scope),
+                            required_role: outcome.required_role,
+                        };
+                        let err_status = deny(
+                            &vexrs,
+                            &outcome.method,
+                            meta,
+                            "rate_limit",
+                            ReasonCode::RateLimited,
+                            status,
+                            outcome.state.as_ref(),
+                        );
+                        stage!(vexrs, Stage::ErrorLayer, StageOutcome::Pass);
+                        stage!(vexrs, Stage::Response, StageOutcome::Fail);
+                        return Ok(with_protocol_version(
+                            err_status.into_http::<tonic::body::Body>(),
+                        ));
+                    }
+                    Err(err) => {
+                        let policy = vexrs.rate_limit_failure_policy();
+                        tracing::warn!(
+                            event = "rate_limit.store_error",
+                            method = %outcome.method,
+                            error = %err,
+                            policy = ?policy,
+                            "falha no backend de RateLimiter"
+                        );
+                        let meta = PolicyMeta {
+                            surface: Some(outcome.surface),
+                            scope: Some(outcome.scope),
+                            required_role: outcome.required_role,
+                        };
+                        let decision = match policy {
+                            StoreFailurePolicy::FailClosed => Decision::Deny,
+                            StoreFailurePolicy::FailOpen => Decision::Allow,
+                        };
+                        emit_security_event(
+                            &vexrs,
+                            SecurityEventArgs {
+                                decision,
+                                reason_code: Some(ReasonCode::StoreUnavailable),
+                                layer: "rate_limit:store_error",
+                                method: &outcome.method,
+                                meta,
+                                state: outcome.state.as_ref(),
+                                engine: EngineEventMeta::default(),
+                            },
+                        );
+                        if policy == StoreFailurePolicy::FailClosed {
+                            stage!(vexrs, Stage::RateLimit, StageOutcome::Fail);
+                            stage!(vexrs, Stage::ErrorLayer, StageOutcome::Pass);
+                            stage!(vexrs, Stage::Response, StageOutcome::Fail);
+                            return Ok(with_protocol_version(
+                                Status::unavailable("serviço temporariamente indisponível")
+                                    .into_http::<tonic::body::Body>(),
+                            ));
+                        }
+                        stage!(vexrs, Stage::RateLimit, StageOutcome::Pass);
+                    }
                 }
-                stage!(vexrs, Stage::RateLimit, StageOutcome::Pass);
             } else {
                 stage!(vexrs, Stage::RateLimit, StageOutcome::Skip);
             }
@@ -296,7 +341,7 @@ where
                     let key =
                         IdempotencyKey::from_state(&outcome.method, valid, outcome.state.as_ref());
                     match vexrs.idempotency_store().acquire(&key).await {
-                        IdempotencyLookup::Hit(cached) => {
+                        Ok(IdempotencyLookup::Hit(cached)) => {
                             stage!(vexrs, Stage::Idempotency, StageOutcome::Pass);
                             emit_allow(
                                 &vexrs,
@@ -312,7 +357,7 @@ where
                             stage!(vexrs, Stage::Response, StageOutcome::Pass);
                             return Ok(with_protocol_version(resp));
                         }
-                        IdempotencyLookup::InFlight => {
+                        Ok(IdempotencyLookup::InFlight) => {
                             stage!(vexrs, Stage::Idempotency, StageOutcome::Fail);
                             let mut status = Status::aborted("requisição idêntica em andamento");
                             status.metadata_mut().insert(
@@ -339,9 +384,51 @@ where
                                 err_status.into_http::<tonic::body::Body>(),
                             ));
                         }
-                        IdempotencyLookup::Acquired => {
+                        Ok(IdempotencyLookup::Acquired(token)) => {
                             stage!(vexrs, Stage::Idempotency, StageOutcome::Pass);
-                            idem_guard = Some(IdemGuard::new(vexrs.clone(), key));
+                            idem_guard = Some(IdemGuard::new(vexrs.clone(), key, token));
+                        }
+                        Err(err) => {
+                            let policy = vexrs.idempotency_failure_policy();
+                            tracing::warn!(
+                                event = "idempotency.store_error",
+                                op = "acquire",
+                                method = %outcome.method,
+                                error = %err,
+                                policy = ?policy,
+                                "falha no backend de IdempotencyStore"
+                            );
+                            let meta = PolicyMeta {
+                                surface: Some(outcome.surface),
+                                scope: Some(outcome.scope),
+                                required_role: outcome.required_role,
+                            };
+                            let decision = match policy {
+                                StoreFailurePolicy::FailClosed => Decision::Deny,
+                                StoreFailurePolicy::FailOpen => Decision::Allow,
+                            };
+                            emit_security_event(
+                                &vexrs,
+                                SecurityEventArgs {
+                                    decision,
+                                    reason_code: Some(ReasonCode::StoreUnavailable),
+                                    layer: "idempotency:store_error",
+                                    method: &outcome.method,
+                                    meta,
+                                    state: outcome.state.as_ref(),
+                                    engine: EngineEventMeta::default(),
+                                },
+                            );
+                            if policy == StoreFailurePolicy::FailClosed {
+                                stage!(vexrs, Stage::Idempotency, StageOutcome::Fail);
+                                stage!(vexrs, Stage::ErrorLayer, StageOutcome::Pass);
+                                stage!(vexrs, Stage::Response, StageOutcome::Fail);
+                                return Ok(with_protocol_version(
+                                    Status::unavailable("serviço temporariamente indisponível")
+                                        .into_http::<tonic::body::Body>(),
+                                ));
+                            }
+                            stage!(vexrs, Stage::Idempotency, StageOutcome::Skip);
                         }
                     }
                 } else {
@@ -447,7 +534,60 @@ where
                     body: body_bytes.clone(),
                     trailers: trailers.as_ref().map(headers_to_pairs).unwrap_or_default(),
                 };
-                guard.complete(cached).await;
+                let max_bytes = vexrs.max_idempotency_response_bytes();
+                let resp_bytes = cached.approx_size_bytes();
+                if resp_bytes > max_bytes {
+                    tracing::warn!(
+                        event = "idempotency.response_too_large",
+                        method = %outcome.method,
+                        bytes = resp_bytes,
+                        max_bytes = max_bytes,
+                        "resposta excede teto de cache de idempotência; ignorando armazenamento"
+                    );
+                    let meta = PolicyMeta {
+                        surface: Some(outcome.surface),
+                        scope: Some(outcome.scope),
+                        required_role: outcome.required_role,
+                    };
+                    emit_security_event(
+                        &vexrs,
+                        SecurityEventArgs {
+                            decision: Decision::Allow,
+                            reason_code: Some(ReasonCode::IdempotencyResponseTooLarge),
+                            layer: "idempotency:oversize",
+                            method: &outcome.method,
+                            meta,
+                            state: outcome.state.as_ref(),
+                            engine: EngineEventMeta::default(),
+                        },
+                    );
+                    guard.release().await;
+                } else if let Err(err) = guard.complete(cached).await {
+                    tracing::warn!(
+                        event = "idempotency.store_error",
+                        op = "complete",
+                        method = %outcome.method,
+                        error = %err,
+                        "falha ao gravar resposta no IdempotencyStore"
+                    );
+                    let meta = PolicyMeta {
+                        surface: Some(outcome.surface),
+                        scope: Some(outcome.scope),
+                        required_role: outcome.required_role,
+                    };
+                    emit_security_event(
+                        &vexrs,
+                        SecurityEventArgs {
+                            decision: Decision::Allow,
+                            reason_code: Some(ReasonCode::StoreUnavailable),
+                            layer: "idempotency:store_error",
+                            method: &outcome.method,
+                            meta,
+                            state: outcome.state.as_ref(),
+                            engine: EngineEventMeta::default(),
+                        },
+                    );
+                }
             } else {
                 guard.release().await;
             }
@@ -542,40 +682,56 @@ impl HttpBody for BufferedGrpcBody {
 /// cancelado ou sofra panic antes de `complete` ou `release`.
 struct IdemGuard {
     vexrs: Arc<Vexrs>,
-    key: Option<IdempotencyKey>,
+    entry: Option<(IdempotencyKey, OwnershipToken)>,
 }
 
 impl IdemGuard {
-    fn new(vexrs: Arc<Vexrs>, key: IdempotencyKey) -> Self {
+    fn new(vexrs: Arc<Vexrs>, key: IdempotencyKey, token: OwnershipToken) -> Self {
         Self {
             vexrs,
-            key: Some(key),
+            entry: Some((key, token)),
         }
     }
 
-    async fn complete(mut self, response: CachedResponse) {
-        if let Some(key) = self.key.take() {
-            self.vexrs
+    async fn complete(mut self, response: CachedResponse) -> Result<(), crate::store::StoreError> {
+        if let Some((key, token)) = self.entry.take() {
+            return self
+                .vexrs
                 .idempotency_store()
-                .complete(&key, response)
+                .complete(&key, &token, response)
                 .await;
         }
+        Ok(())
     }
 
     async fn release(mut self) {
-        if let Some(key) = self.key.take() {
-            self.vexrs.idempotency_store().release(&key).await;
+        if let Some((key, token)) = self.entry.take() {
+            if let Err(err) = self.vexrs.idempotency_store().release(&key, &token).await {
+                tracing::warn!(
+                    event = "idempotency.store_error",
+                    op = "release",
+                    error = %err,
+                    "falha ao liberar chave InFlight no IdempotencyStore"
+                );
+            }
         }
     }
 }
 
 impl Drop for IdemGuard {
     fn drop(&mut self) {
-        if let Some(key) = self.key.take() {
+        if let Some((key, token)) = self.entry.take() {
             let vexrs = self.vexrs.clone();
             if let Ok(handle) = tokio::runtime::Handle::try_current() {
                 handle.spawn(async move {
-                    vexrs.idempotency_store().release(&key).await;
+                    if let Err(err) = vexrs.idempotency_store().release(&key, &token).await {
+                        tracing::warn!(
+                            event = "idempotency.store_error",
+                            op = "drop_release",
+                            error = %err,
+                            "falha ao liberar chave InFlight após cancelamento"
+                        );
+                    }
                 });
             }
         }
@@ -1276,6 +1432,18 @@ async fn authorize_outcome(
                 None,
             ));
         }
+        Err(AuthError::Unavailable(_)) => {
+            stage!(vexrs, Stage::Authenticate, StageOutcome::Fail);
+            return Err(deny(
+                vexrs,
+                &full_method,
+                meta,
+                "auth:store_error",
+                ReasonCode::StoreUnavailable,
+                Status::unavailable("serviço temporariamente indisponível"),
+                None,
+            ));
+        }
     };
 
     if principal.kind == CredentialKind::ApiKey {
@@ -1341,6 +1509,18 @@ async fn authorize_outcome(
                 "context",
                 ReasonCode::NotAMember,
                 Status::permission_denied("acesso negado"),
+                None,
+            ));
+        }
+        Err(AuthError::Unavailable(_)) => {
+            stage!(vexrs, Stage::Membership, StageOutcome::Fail);
+            return Err(deny(
+                vexrs,
+                &full_method,
+                meta,
+                "context:role_cache",
+                ReasonCode::StoreUnavailable,
+                Status::unavailable("serviço temporariamente indisponível"),
                 None,
             ));
         }
@@ -1845,10 +2025,10 @@ mod tests {
                 role: Role::Member,
             }),
         );
-        assert_eq!(
-            vexrs.idempotency_store().acquire(&key).await,
-            IdempotencyLookup::Acquired
-        );
+        assert!(matches!(
+            vexrs.idempotency_store().acquire(&key).await.unwrap(),
+            IdempotencyLookup::Acquired(_)
+        ));
 
         let mut svc = VexrsGateLayer::new(vexrs).layer(CountingHandler {
             calls: Arc::new(std::sync::atomic::AtomicUsize::new(0)),
@@ -2514,5 +2694,214 @@ mod tests {
             "8",
             "mesmo cliente real (203.0.113.8) não pode driblar limite alterando o 1º item de XFF"
         );
+    }
+
+    #[tokio::test]
+    async fn store_errors_respect_fail_closed_and_fail_open_policies() {
+        use crate::idempotency::IdempotencyStore;
+        use crate::rate_limit::RateLimiter;
+        use crate::store::StoreError;
+
+        struct FailingIdem;
+        impl IdempotencyStore for FailingIdem {
+            fn is_shared(&self) -> bool {
+                true
+            }
+            fn acquire<'a>(
+                &'a self,
+                _key: &'a IdempotencyKey,
+            ) -> BoxFuture<'a, Result<IdempotencyLookup, StoreError>> {
+                Box::pin(async { Err(StoreError::new("redis timeout")) })
+            }
+            fn complete<'a>(
+                &'a self,
+                _key: &'a IdempotencyKey,
+                _token: &'a OwnershipToken,
+                _response: CachedResponse,
+            ) -> BoxFuture<'a, Result<(), StoreError>> {
+                Box::pin(async { Err(StoreError::new("redis timeout")) })
+            }
+            fn release<'a>(
+                &'a self,
+                _key: &'a IdempotencyKey,
+                _token: &'a OwnershipToken,
+            ) -> BoxFuture<'a, Result<(), StoreError>> {
+                Box::pin(async { Err(StoreError::new("redis timeout")) })
+            }
+        }
+
+        struct FailingRate;
+        impl RateLimiter for FailingRate {
+            fn is_shared(&self) -> bool {
+                true
+            }
+            fn check_and_record<'a>(
+                &'a self,
+                _bucket_key: &'a str,
+                _limit: &'a vexrs_policy::RateLimit,
+            ) -> BoxFuture<'a, Result<RateLimitDecision, StoreError>> {
+                Box::pin(async { Err(StoreError::new("redis timeout")) })
+            }
+        }
+
+        let mut model = demo::valid_model();
+        model.services[1].methods[0].policy.as_mut().unwrap().rate =
+            Some(vexrs_policy::RateLimit {
+                requests: 5,
+                per_seconds: 60,
+                key: vexrs_policy::RateKey::ByIp,
+            });
+
+        // 1) FailClosed (padrão): erro no store devolve Unavailable (14) e emite StoreUnavailable.
+        let events_closed = Arc::new(Mutex::new(Vec::new()));
+        let vexrs_closed = Arc::new(
+            Vexrs::builder()
+                .policy_model(model.clone())
+                .authenticator(SecretAwareBearerAuth)
+                .authenticator(FakeAuthenticator::new(
+                    CredentialKind::ApiKey,
+                    headers::API_KEY,
+                ))
+                .context_resolver(TestResolver)
+                .event_sink(CollectingSink(events_closed.clone()))
+                .idempotency_store(FailingIdem)
+                .rate_limiter(FailingRate)
+                .build()
+                .unwrap(),
+        );
+        let calls_closed = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let mut svc_closed = VexrsGateLayer::new(vexrs_closed).layer(CountingHandler {
+            calls: calls_closed.clone(),
+        });
+
+        let mut rate_req = Request::new(tonic::body::Body::empty());
+        *rate_req.uri_mut() = "/app.api.status.v1.StatusService/GetStatus"
+            .parse()
+            .unwrap();
+        rate_req
+            .extensions_mut()
+            .insert(PeerAddr("127.0.0.1:1234".parse().unwrap()));
+        let rate_resp = svc_closed.call(rate_req).await.unwrap();
+        assert_eq!(rate_resp.headers().get("grpc-status").unwrap(), "14"); // Unavailable
+        assert_eq!(
+            events_closed.lock().unwrap().last().unwrap().reason_code,
+            Some(ReasonCode::StoreUnavailable)
+        );
+
+        let idem_resp = svc_closed
+            .call(make_req(
+                "/app.api.notes.v1.NotesService/CreateNote",
+                "Bearer tok_member",
+                "org_1/ten_1",
+                Some("idem-fail-closed-1"),
+            ))
+            .await
+            .unwrap();
+        assert_eq!(idem_resp.headers().get("grpc-status").unwrap(), "14"); // Unavailable
+        assert_eq!(calls_closed.load(std::sync::atomic::Ordering::SeqCst), 0);
+
+        // 2) FailOpen: erro no store emite evento, mas permite prosseguir.
+        let events_open = Arc::new(Mutex::new(Vec::new()));
+        let vexrs_open = Arc::new(
+            Vexrs::builder()
+                .policy_model(model)
+                .authenticator(SecretAwareBearerAuth)
+                .authenticator(FakeAuthenticator::new(
+                    CredentialKind::ApiKey,
+                    headers::API_KEY,
+                ))
+                .context_resolver(TestResolver)
+                .event_sink(CollectingSink(events_open.clone()))
+                .idempotency_store(FailingIdem)
+                .rate_limiter(FailingRate)
+                .store_failure_policy(StoreFailurePolicy::FailOpen)
+                .build()
+                .unwrap(),
+        );
+        let calls_open = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let mut svc_open = VexrsGateLayer::new(vexrs_open).layer(CountingHandler {
+            calls: calls_open.clone(),
+        });
+
+        let mut rate_req2 = Request::new(tonic::body::Body::empty());
+        *rate_req2.uri_mut() = "/app.api.status.v1.StatusService/GetStatus"
+            .parse()
+            .unwrap();
+        rate_req2
+            .extensions_mut()
+            .insert(PeerAddr("127.0.0.1:1234".parse().unwrap()));
+        let rate_resp2 = svc_open.call(rate_req2).await.unwrap();
+        assert_eq!(rate_resp2.headers().get("grpc-status").unwrap(), "0");
+
+        let idem_resp2 = svc_open
+            .call(make_req(
+                "/app.api.notes.v1.NotesService/CreateNote",
+                "Bearer tok_member",
+                "org_1/ten_1",
+                Some("idem-fail-open-1"),
+            ))
+            .await
+            .unwrap();
+        assert_eq!(idem_resp2.headers().get("grpc-status").unwrap(), "0");
+        assert_eq!(calls_open.load(std::sync::atomic::Ordering::SeqCst), 2);
+        assert!(events_open
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|e| e.reason_code == Some(ReasonCode::StoreUnavailable)));
+    }
+
+    #[tokio::test]
+    async fn oversize_idempotency_response_is_not_cached_and_emits_event() {
+        let events = Arc::new(Mutex::new(Vec::new()));
+        let vexrs = Arc::new(
+            Vexrs::builder()
+                .policy_model(demo::valid_model())
+                .authenticator(SecretAwareBearerAuth)
+                .authenticator(FakeAuthenticator::new(
+                    CredentialKind::ApiKey,
+                    headers::API_KEY,
+                ))
+                .context_resolver(TestResolver)
+                .event_sink(CollectingSink(events.clone()))
+                .max_idempotency_response_bytes(4)
+                .build()
+                .unwrap(),
+        );
+        let calls = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let mut svc = VexrsGateLayer::new(vexrs).layer(CountingHandler {
+            calls: calls.clone(),
+        });
+
+        // CountingHandler devolve "call-1" (6 bytes > teto de 4 bytes): não deve cachear nem prender InFlight.
+        let r1 = svc
+            .call(make_req(
+                "/app.api.notes.v1.NotesService/CreateNote",
+                "Bearer tok_member",
+                "org_1/ten_1",
+                Some("oversize-key-01"),
+            ))
+            .await
+            .unwrap();
+        assert_eq!(r1.headers().get("grpc-status").unwrap(), "0");
+        assert!(events
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|e| e.reason_code == Some(ReasonCode::IdempotencyResponseTooLarge)));
+
+        // 2ª chamada com a mesma chave executa novamente (sem Hit nem Aborted/InFlight).
+        let r2 = svc
+            .call(make_req(
+                "/app.api.notes.v1.NotesService/CreateNote",
+                "Bearer tok_member",
+                "org_1/ten_1",
+                Some("oversize-key-01"),
+            ))
+            .await
+            .unwrap();
+        assert_eq!(r2.headers().get("grpc-status").unwrap(), "0");
+        assert!(r2.headers().get(headers::IDEMPOTENT_REPLAY).is_none());
+        assert_eq!(calls.load(std::sync::atomic::Ordering::SeqCst), 2);
     }
 }

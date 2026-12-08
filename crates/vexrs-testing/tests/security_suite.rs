@@ -227,6 +227,10 @@ async fn conforms_to_all_protocol_scenarios_and_security_guarantees() {
 
     struct SharedResolver(Arc<CachedContextResolver<OrgResolver>>);
     impl ContextResolver for SharedResolver {
+        fn uses_in_memory_cache(&self) -> bool {
+            self.0.uses_in_memory_cache()
+        }
+
         fn resolve<'a>(
             &'a self,
             principal: &'a Principal,
@@ -372,7 +376,11 @@ async fn conforms_to_all_protocol_scenarios_and_security_guarantees() {
         .await
         .assert_code(Code::Ok);
     revoked.store(true, Ordering::SeqCst);
-    cached_resolver.cache().invalidate_user("usr_a");
+    cached_resolver
+        .cache()
+        .invalidate_user("usr_a")
+        .await
+        .unwrap();
     app.call("app.api.notes.v1.NotesService/ListNotes")
         .header("authorization", "Bearer usr_a")
         .header(headers::CONTEXT, "org_a/ten_a")

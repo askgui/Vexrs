@@ -22,8 +22,8 @@ use vexrs_core::{Actor, AuthorizedState, OrganizationId, TenantId, UserId};
 use vexrs_errors::VexrsError;
 
 pub use job::{
-    InMemoryReplayGuard, JobContext, JobError, JobKeyRing, JobVerifier, ReplayGuard,
-    RevocationChecker, SignedJobContext, VerifiedJob, DEFAULT_JOB_TTL,
+    InMemoryReplayGuard, JobContext, JobError, JobKeyRing, JobVerifier, ReplayFailurePolicy,
+    ReplayGuard, RevocationChecker, SignedJobContext, VerifiedJob, DEFAULT_JOB_TTL,
 };
 
 pub type BoxFuture<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;

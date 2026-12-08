@@ -14,6 +14,7 @@ use vexrs_policy::{RateKey, RateLimit};
 
 use crate::auth::{BoxFuture, HeaderView};
 use crate::idempotency::actor_key;
+use crate::store::StoreError;
 use crate::store_bounds::{evict_to_fit, DEFAULT_MAX_ENTRIES};
 
 /// Endereço real do peer conectado, inserido nas extensões de `http::Request`.
@@ -234,12 +235,26 @@ pub enum RateLimitDecision {
     Exceeded { retry_after_secs: u64 },
 }
 
+/// Limitador de taxa por método (`ByIp`, `ByActor`, `ByTenant`).
+///
+/// Contrato de implementação para backends compartilhados (ex.: Redis):
+/// - `check_and_record` deve executar de forma **atômica em uma única ida** ao backend
+///   (ex.: script Lua ou GCRA com `SET ... GET`), evitando corridas entre `INCR` e `EXPIRE`.
+/// - Implementações compartilhadas entre processos devem sobrescrever [`RateLimiter::is_shared`]
+///   para retornar `true`.
+/// - Falhas de backend devem retornar `Err(StoreError)` para que o portão aplique a
+///   política configurada ([`StoreFailurePolicy`](crate::StoreFailurePolicy)) e emita [`SecurityEvent`](crate::SecurityEvent).
 pub trait RateLimiter: Send + Sync {
+    /// Indica se o backend é compartilhado entre instâncias (`false` por padrão).
+    fn is_shared(&self) -> bool {
+        false
+    }
+
     fn check_and_record<'a>(
         &'a self,
         bucket_key: &'a str,
         limit: &'a RateLimit,
-    ) -> BoxFuture<'a, RateLimitDecision>;
+    ) -> BoxFuture<'a, Result<RateLimitDecision, StoreError>>;
 }
 
 struct GcraBucket {
@@ -300,13 +315,13 @@ impl RateLimiter for InMemoryRateLimiter {
         &'a self,
         bucket_key: &'a str,
         limit: &'a RateLimit,
-    ) -> BoxFuture<'a, RateLimitDecision> {
+    ) -> BoxFuture<'a, Result<RateLimitDecision, StoreError>> {
         Box::pin(async move {
             let per_secs = u64::from(limit.per_seconds.max(1));
             if limit.requests == 0 {
-                return RateLimitDecision::Exceeded {
+                return Ok(RateLimitDecision::Exceeded {
                     retry_after_secs: per_secs,
-                };
+                });
             }
 
             let window_len = Duration::from_secs(per_secs);
@@ -338,7 +353,7 @@ impl RateLimiter for InMemoryRateLimiter {
                 state
                     .map
                     .insert(bucket_key.to_string(), GcraBucket { tat: new_tat, seq });
-                return RateLimitDecision::Allowed;
+                return Ok(RateLimitDecision::Allowed);
             }
 
             if let Some(entry) = state.map.get_mut(bucket_key) {
@@ -346,7 +361,7 @@ impl RateLimiter for InMemoryRateLimiter {
             }
             let wait = current_tat.saturating_duration_since(allow_deadline);
             let retry_after_secs = (wait.as_secs() + u64::from(wait.subsec_nanos() > 0)).max(1);
-            RateLimitDecision::Exceeded { retry_after_secs }
+            Ok(RateLimitDecision::Exceeded { retry_after_secs })
         })
     }
 }
@@ -404,19 +419,32 @@ mod tests {
         };
 
         assert_eq!(
-            limiter.check_and_record("m::ip:1.2.3.4", &limit).await,
+            limiter
+                .check_and_record("m::ip:1.2.3.4", &limit)
+                .await
+                .unwrap(),
             RateLimitDecision::Allowed
         );
         assert_eq!(
-            limiter.check_and_record("m::ip:1.2.3.4", &limit).await,
+            limiter
+                .check_and_record("m::ip:1.2.3.4", &limit)
+                .await
+                .unwrap(),
             RateLimitDecision::Allowed
         );
-        match limiter.check_and_record("m::ip:1.2.3.4", &limit).await {
+        match limiter
+            .check_and_record("m::ip:1.2.3.4", &limit)
+            .await
+            .unwrap()
+        {
             RateLimitDecision::Exceeded { retry_after_secs } => assert!(retry_after_secs >= 1),
             RateLimitDecision::Allowed => panic!("deveria bloquear a 3a requisição"),
         }
         assert_eq!(
-            limiter.check_and_record("m::ip:5.6.7.8", &limit).await,
+            limiter
+                .check_and_record("m::ip:5.6.7.8", &limit)
+                .await
+                .unwrap(),
             RateLimitDecision::Allowed
         );
     }
@@ -437,7 +465,10 @@ mod tests {
             key: RateKey::ByIp,
         };
         assert_eq!(
-            limiter.check_and_record("m::ip:1.2.3.4", &limit).await,
+            limiter
+                .check_and_record("m::ip:1.2.3.4", &limit)
+                .await
+                .unwrap(),
             RateLimitDecision::Allowed
         );
     }
@@ -453,7 +484,7 @@ mod tests {
         for i in 0..10_005u32 {
             let bucket = format!("m::ip:10.0.{}.{}", i / 256, i % 256);
             assert_eq!(
-                limiter.check_and_record(&bucket, &limit).await,
+                limiter.check_and_record(&bucket, &limit).await.unwrap(),
                 RateLimitDecision::Allowed
             );
         }
@@ -468,7 +499,8 @@ mod tests {
             assert_eq!(
                 small
                     .check_and_record(&format!("m::ip:10.0.0.{i}"), &limit)
-                    .await,
+                    .await
+                    .unwrap(),
                 RateLimitDecision::Allowed
             );
         }
@@ -487,14 +519,14 @@ mod tests {
 
         // 1ª requisição inicia em t = 0
         assert_eq!(
-            limiter.check_and_record(bucket, &limit).await,
+            limiter.check_and_record(bucket, &limit).await.unwrap(),
             RateLimitDecision::Allowed
         );
         tokio::time::sleep(Duration::from_millis(800)).await;
         // Mais 3 requisições antes do fim do 1º segundo (total = 4 no 1º segundo)
         for _ in 0..3 {
             assert_eq!(
-                limiter.check_and_record(bucket, &limit).await,
+                limiter.check_and_record(bucket, &limit).await.unwrap(),
                 RateLimitDecision::Allowed
             );
         }
@@ -503,7 +535,8 @@ mod tests {
         tokio::time::sleep(Duration::from_millis(300)).await;
         let mut allowed_after_boundary = 0u32;
         for _ in 0..4 {
-            if limiter.check_and_record(bucket, &limit).await == RateLimitDecision::Allowed {
+            if limiter.check_and_record(bucket, &limit).await.unwrap() == RateLimitDecision::Allowed
+            {
                 allowed_after_boundary += 1;
             }
         }

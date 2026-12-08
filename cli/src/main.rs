@@ -1077,6 +1077,7 @@ fn format_doctor_checks(checks: &[DoctorCheck]) -> String {
         };
         out.push_str(&format!("  {}  {:<8} {}\n", tag, c.tool, c.detail));
     }
+    out.push_str("\n  [AVISO]  stores   em memória por padrão (só instância única)\n");
     out
 }
 
@@ -2184,6 +2185,8 @@ mod tests {
         assert!(formatted.contains("vexrs doctor:"));
         assert!(formatted.contains("rustc"));
         assert!(formatted.contains("buf"));
+        assert!(formatted.contains("stores"));
+        assert!(formatted.contains("em memória"));
     }
 
     fn temp_workspace(name: &str) -> PathBuf {

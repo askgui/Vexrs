@@ -24,7 +24,7 @@ use vexrs_server::{Decision, ReasonCode, SecurityEvent, Stage, StageOutcome, Sta
 use crate::{to_core_role, MethodEntry, TestApp, TestIdentity};
 
 /// Todos os `ReasonCode`, para o relatório de cobertura.
-const ALL_REASON_CODES: [ReasonCode; 13] = [
+const ALL_REASON_CODES: [ReasonCode; 15] = [
     ReasonCode::Unauthenticated,
     ReasonCode::CredentialConflict,
     ReasonCode::NotAMember,
@@ -34,6 +34,8 @@ const ALL_REASON_CODES: [ReasonCode; 13] = [
     ReasonCode::RateLimited,
     ReasonCode::ClientIpUnavailable,
     ReasonCode::IdempotencyConflict,
+    ReasonCode::IdempotencyResponseTooLarge,
+    ReasonCode::StoreUnavailable,
     ReasonCode::PolicyMissing,
     ReasonCode::EngineDenied,
     ReasonCode::EngineError,
@@ -624,6 +626,7 @@ fn public_code(reason: &str) -> Code {
     match reason {
         "UNAUTHENTICATED" | "CREDENTIAL_CONFLICT" => Code::Unauthenticated,
         "RATE_LIMITED" => Code::ResourceExhausted,
+        "STORE_UNAVAILABLE" => Code::Unavailable,
         "CLIENT_IP_UNAVAILABLE" | "ENGINE_ERROR" | "ENGINE_NOT_CONSULTED" => Code::Internal,
         _ => Code::PermissionDenied,
     }
