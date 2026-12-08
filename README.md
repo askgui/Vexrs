@@ -9,7 +9,7 @@
 > **Rust + TypeScript RPC boundary framework.** Single `.proto` contract, access policy declared next to each method, server-resolved identity, and compile/boot checks that **refuse to start** when the policy is incomplete.
 > *"Verified" means checked automatically at build, boot, and test time. It is not a formal proof.*
 
-> **Status:** Pre-`v1.0` (`0.0.x` preview releases; API unstable, not for production use). Core Rust crates, TypeScript packages, CLI, and conformance tests are implemented; remaining gates (first CI runs for MSRV, supply-chain audit, live Postgres RLS and browser e2e, plus an external security review) are tracked on the [Roadmap](docs/roadmap.md).
+> **Status:** Pre-`v1.0` (`0.1.0` preview release; API unstable, not for production use). Core Rust crates, TypeScript packages, CLI, and conformance tests are implemented; remaining gates (first CI runs for MSRV, supply-chain audit, live Postgres RLS and browser e2e, plus an external security review) are tracked on the [Roadmap](docs/roadmap.md).
 > **License:** `MIT OR Apache-2.0` + DCO 1.1 (`Signed-off-by`; see [`CONTRIBUTING.md`](CONTRIBUTING.md)).
 
 [Versão em Português](README.pt-BR.md) · [Quickstart (< 15 min)](docs/QUICKSTART.md) · [Architecture](docs/architecture/README.md) · [Specs](docs/spec/wire-protocol.md) · [ADRs](docs/adr/README.md) · [Known Limitations](docs/known-limitations.md) · [Roadmap](docs/roadmap.md) · [Conventions](CONVENTIONS.md) · [Security](SECURITY.md) · [Changelog](CHANGELOG.md)

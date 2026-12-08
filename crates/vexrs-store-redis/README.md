@@ -1,5 +1,7 @@
 # vexrs-store-redis
 
+> **Pre-release (`0.1.0`).** The API is unstable and may change without notice until `v1.0`. See the [repository](https://github.com/askgui/Vexrs).
+
 Optional shared Redis adapters for multi-instance Vexrs deployments:
 
 - `RedisIdempotencyStore`: atomic `acquire`/`complete`/`release` with `InFlight` lease (`PX`) and `OwnershipToken` verification via Lua scripts.

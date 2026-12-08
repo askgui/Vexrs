@@ -1,8 +1,10 @@
 # Changelog
 
-Todas as mudanças relevantes deste repositório pré-`v1.0` são documentadas aqui. O projeto segue versionamento semântico a partir da `v1.0`; as versões `0.0.x` são prévias instáveis e reservas de nome (portões para a `v1.0` em [`docs/roadmap.md`](docs/roadmap.md)).
+Todas as mudanças relevantes deste repositório pré-`v1.0` são documentadas aqui. O projeto segue versionamento semântico a partir da `v1.0`; as versões `0.x` pré-`v1.0` são prévias instáveis (portões para a `v1.0` em [`docs/roadmap.md`](docs/roadmap.md)).
 
 ## [Unreleased]
+
+## [0.1.0] - 2026-12-08
 
 ### Adicionado
 - **Diagnóstico causal completo em `vexrs-testing` e `vexrs-cli` ([ADR-032](docs/adr/032-diagnostico-causal-em-testes.md), [`docs/spec/diagnostico-causal.md`](docs/spec/diagnostico-causal.md)):**
@@ -21,7 +23,8 @@ Todas as mudanças relevantes deste repositório pré-`v1.0` são documentadas a
 - Envelope `JobContext` **v2** (14 campos com `job_id` aleatório de 128 bits), `ReplayGuard`/`InMemoryReplayGuard`, limites de tamanho/TTL/clock skew, chave mínima de 32 bytes, revogação para `ApiKey`/`ResourceHolder` e suíte de vetores FIPS 180-4 + RFC 4231 em `vexrs-outbox`.
 - Testes reais por TCP (HTTP/2 gRPC + HTTP/1.1 gRPC-Web + pré-voo `OPTIONS` + cenários negativos) em `examples/notes/server`.
 - Higiene do repositório: `.gitattributes`, `deny.toml`, `.github/dependabot.yml`, `.github/PULL_REQUEST_TEMPLATE.md` e melhorias no `.github/workflows/ci.yml`.
-- Preparação para publicação `0.0.x` em crates.io, npm e Buf Schema Registry: crate guarda-chuva `vexrs`, avisos de pré-lançamento nos `README.md`, módulo `buf.build/vexrs/vexrs` em `buf.yaml`, guia [`docs/releasing.md`](docs/releasing.md) e scripts `scripts/publish-crates.sh` e `scripts/publish-npm.sh`.
+- Preparação para publicação `0.1.0` em crates.io, npm e Buf Schema Registry: crate guarda-chuva `vexrs`, avisos de pré-lançamento nos `README.md`, módulo `buf.build/vexrs/vexrs` em `buf.yaml`, guia [`docs/releasing.md`](docs/releasing.md) e scripts `scripts/publish-crates.sh` e `scripts/publish-npm.sh`.
+- **Adaptadores Redis compartilhados (`vexrs-store-redis`):** `RedisIdempotencyStore`, `RedisRateLimiter`, `RedisRoleCache` e `RedisReplayGuard` com suíte de conformidade multi-réplica (`tests/redis_live.rs`) e job `redis` no CI.
 - **Motor de autorização plugável e `vexrs-cedar` ([ADR-030](docs/adr/030-motor-cedar-plugavel.md)):**
   - `EngineStage` / `EnginePolicy` no `policy.proto`, invariantes opt-in **I14–I18**, `PolicyModel::CURRENT_SCHEMA_VERSION = 2` com trava no boot e coluna `ENGINE` / `POLÍTICAS` em `vexrs report`.
   - Trait neutro `AuthorizationEngine`, `EngineQuery`, `AuthzHandle` (`req.authz().check(&resource)`), `Allowed<T>`, guarda `ENGINE_NOT_CONSULTED`, eventos `SecurityEvent` com hash/políticas e Stage 7b no `VexrsGateLayer`.
@@ -46,5 +49,5 @@ Todas as mudanças relevantes deste repositório pré-`v1.0` são documentadas a
 - **`PolicySource::dir` recursivo em `vexrs-cedar` (afeta `check --engine cedar` e `diff --engine cedar`):** agora percorre subdiretórios em ordem determinística até profundidade 8 ignorando symlinks; `protoc` fixado em `36.2` no `.github/workflows/ci.yml`; compilação de descriptor em `vexrs-build` passa a usar diretório temporário privado com limpeza via `Drop`.
 - Documentação: removidos rascunhos internos (especificação histórica, desenho preliminar do Cedar e relatório de prontidão); remissões a seções dessa especificação e a códigos internos de plano substituídas por texto autossuficiente.
 - Numeração do ADR de reserva de nomes corrigida para `031` (links e referências em `Cargo.toml`, scripts, roadmap e guia de publicação).
-- `scripts/publish-crates.sh` e `docs/releasing.md`: `vexrs-cedar` incluído na ordem de publicação (dependência de `vexrs-cli`).
-- Status de projeto atualizado: versões `0.0.x` são prévias instáveis; itens implementados mas ainda sem primeira execução no CI (Postgres RLS real, e2e em navegador, MSRV, auditoria de dependências) deixam de ser descritos como verificados.
+- `scripts/publish-crates.sh` e `docs/releasing.md`: `vexrs-cedar` e `vexrs-store-redis` incluídos na ordem de publicação; arquivos `LICENSE-MIT` / `LICENSE-APACHE` empacotados em todas as 14 crates publicáveis.
+- Status de projeto atualizado: versões `0.x` pré-`v1.0` são prévias instáveis; itens implementados mas ainda sem primeira execução no CI (Postgres RLS real, e2e em navegador, MSRV, auditoria de dependências) deixam de ser descritos como verificados.
