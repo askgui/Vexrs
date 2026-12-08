@@ -12,6 +12,7 @@ use crate::store_bounds::{evict_to_fit, DEFAULT_MAX_ENTRIES};
 
 pub const MIN_KEY_LEN: usize = 8;
 pub const MAX_KEY_LEN: usize = 64;
+pub const DEFAULT_INFLIGHT_LEASE: Duration = Duration::from_secs(30);
 
 pub fn validate_idempotency_key(raw: &str) -> Result<&str, &'static str> {
     if raw.len() < MIN_KEY_LEN || raw.len() > MAX_KEY_LEN {
@@ -86,6 +87,12 @@ pub enum IdempotencyLookup {
     Acquired,
 }
 
+/// Armazena chaves de idempotência em andamento (`InFlight`) e respostas cacheadas.
+///
+/// Contrato de implementação:
+/// - `acquire` deve associar um lease limitado à entrada `InFlight` (ex.:
+///   [`DEFAULT_INFLIGHT_LEASE`], 30 s) para que uma requisição cancelada ou em panic
+///   não deixe a chave presa indefinidamente.
 pub trait IdempotencyStore: Send + Sync {
     fn acquire<'a>(&'a self, key: &'a IdempotencyKey) -> BoxFuture<'a, IdempotencyLookup>;
     fn complete<'a>(
@@ -97,7 +104,9 @@ pub trait IdempotencyStore: Send + Sync {
 }
 
 enum EntryState {
-    InFlight,
+    InFlight {
+        lease_until: Instant,
+    },
     Completed {
         response: CachedResponse,
         expires_at: Instant,
@@ -123,6 +132,7 @@ impl IdempotencyMap {
 
 pub struct InMemoryIdempotencyStore {
     ttl: Duration,
+    inflight_lease: Duration,
     max_entries: usize,
     entries: Mutex<IdempotencyMap>,
 }
@@ -131,12 +141,18 @@ impl InMemoryIdempotencyStore {
     pub fn new(ttl: Duration) -> Self {
         Self {
             ttl,
+            inflight_lease: DEFAULT_INFLIGHT_LEASE,
             max_entries: DEFAULT_MAX_ENTRIES,
             entries: Mutex::new(IdempotencyMap {
                 map: HashMap::new(),
                 next_seq: 0,
             }),
         }
+    }
+
+    pub fn with_inflight_lease(mut self, lease: Duration) -> Self {
+        self.inflight_lease = lease;
+        self
     }
 
     pub fn with_max_entries(mut self, max_entries: usize) -> Self {
@@ -171,7 +187,12 @@ impl IdempotencyStore for InMemoryIdempotencyStore {
             let next_seq = state.next_seq();
             if let Some(entry) = state.map.get_mut(key) {
                 match &entry.state {
-                    EntryState::InFlight => return IdempotencyLookup::InFlight,
+                    EntryState::InFlight { lease_until } if *lease_until > now => {
+                        return IdempotencyLookup::InFlight;
+                    }
+                    EntryState::InFlight { .. } => {
+                        state.map.remove(key);
+                    }
                     EntryState::Completed {
                         response,
                         expires_at,
@@ -189,19 +210,21 @@ impl IdempotencyStore for InMemoryIdempotencyStore {
                 &mut state.map,
                 self.max_entries,
                 |e| match &e.state {
-                    EntryState::InFlight => true,
+                    EntryState::InFlight { lease_until } => *lease_until > now,
                     EntryState::Completed { expires_at, .. } => *expires_at > now,
                 },
                 |e| match &e.state {
                     // Evict completed entries before active in-flight entries.
                     EntryState::Completed { .. } => (0, e.seq),
-                    EntryState::InFlight => (1, e.seq),
+                    EntryState::InFlight { .. } => (1, e.seq),
                 },
             );
             state.map.insert(
                 key.clone(),
                 Entry {
-                    state: EntryState::InFlight,
+                    state: EntryState::InFlight {
+                        lease_until: now + self.inflight_lease,
+                    },
                     seq: next_seq,
                 },
             );
@@ -223,12 +246,12 @@ impl IdempotencyStore for InMemoryIdempotencyStore {
                     &mut state.map,
                     self.max_entries,
                     |e| match &e.state {
-                        EntryState::InFlight => true,
+                        EntryState::InFlight { lease_until } => *lease_until > now,
                         EntryState::Completed { expires_at, .. } => *expires_at > now,
                     },
                     |e| match &e.state {
                         EntryState::Completed { .. } => (0, e.seq),
-                        EntryState::InFlight => (1, e.seq),
+                        EntryState::InFlight { .. } => (1, e.seq),
                     },
                 );
             }
@@ -250,7 +273,7 @@ impl IdempotencyStore for InMemoryIdempotencyStore {
             let mut state = self.entries.lock().unwrap_or_else(|e| e.into_inner());
             if matches!(
                 state.map.get(key).map(|e| &e.state),
-                Some(EntryState::InFlight)
+                Some(EntryState::InFlight { .. })
             ) {
                 state.map.remove(key);
             }
@@ -359,5 +382,22 @@ mod tests {
             small.complete(&key, resp.clone()).await;
         }
         assert_eq!(small.len(), 2);
+    }
+
+    #[tokio::test]
+    async fn inflight_lease_expires_and_allows_reacquire() {
+        let store =
+            InMemoryIdempotencyStore::default().with_inflight_lease(Duration::from_millis(25));
+        let key = IdempotencyKey::from_state("m", "lease-key-1", None);
+
+        assert_eq!(store.acquire(&key).await, IdempotencyLookup::Acquired);
+        assert_eq!(store.acquire(&key).await, IdempotencyLookup::InFlight);
+
+        tokio::time::sleep(Duration::from_millis(40)).await;
+        assert_eq!(
+            store.acquire(&key).await,
+            IdempotencyLookup::Acquired,
+            "após expirar o lease do InFlight, a chave deve voltar a ser adquirível"
+        );
     }
 }

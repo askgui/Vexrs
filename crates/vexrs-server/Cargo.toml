@@ -28,7 +28,8 @@ http = "1"
 http-body = "1"
 http-body-util = "0.1"
 pin-project-lite = "0.2"
-tonic = { version = "0.14.6", default-features = false }
+tokio = { version = "1", features = ["rt"] }
+tonic = { version = "0.14.6", default-features = false, features = ["server"] }
 tower-layer = "0.3"
 tower-service = "0.3"
 tracing = "0.1"

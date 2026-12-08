@@ -20,7 +20,7 @@ use crate::diagnostics::{Stage, StageOutcome, StageRecord, StageRecorder};
 use crate::engine::AuthorizationEngine;
 use crate::events::{SecurityEventSink, TracingSecurityEventSink};
 use crate::idempotency::{IdempotencyStore, InMemoryIdempotencyStore};
-use crate::rate_limit::{InMemoryRateLimiter, RateLimiter};
+use crate::rate_limit::{InMemoryRateLimiter, RateLimiter, TrustedProxies};
 
 #[derive(Debug)]
 pub enum BuildError {
@@ -59,6 +59,7 @@ pub struct Vexrs {
     emit_allow_events: bool,
     idempotency_store: Box<dyn IdempotencyStore>,
     rate_limiter: Box<dyn RateLimiter>,
+    trusted_proxies: TrustedProxies,
     engine: Option<Arc<dyn AuthorizationEngine>>,
     #[cfg(feature = "diagnostics")]
     stage_recorder: Option<Arc<dyn StageRecorder>>,
@@ -103,6 +104,10 @@ impl Vexrs {
         self.rate_limiter.as_ref()
     }
 
+    pub fn trusted_proxies(&self) -> &TrustedProxies {
+        &self.trusted_proxies
+    }
+
     pub fn engine(&self) -> Option<&Arc<dyn AuthorizationEngine>> {
         self.engine.as_ref()
     }
@@ -132,6 +137,7 @@ pub struct VexrsBuilder {
     emit_allow_events: bool,
     idempotency_store: Option<Box<dyn IdempotencyStore>>,
     rate_limiter: Option<Box<dyn RateLimiter>>,
+    trusted_proxies: TrustedProxies,
     engine: Option<Arc<dyn AuthorizationEngine>>,
     #[cfg(feature = "diagnostics")]
     stage_recorder: Option<Arc<dyn StageRecorder>>,
@@ -187,6 +193,15 @@ impl VexrsBuilder {
 
     pub fn rate_limiter(mut self, limiter: impl RateLimiter + 'static) -> Self {
         self.rate_limiter = Some(Box::new(limiter));
+        self
+    }
+
+    /// Configura proxies confiáveis para extração de IP em políticas `BY_IP`.
+    ///
+    /// Por padrão ([`TrustedProxies::None`]), usa apenas o endereço da conexão
+    /// (`remote_addr`) e ignora `x-forwarded-for` / `x-real-ip`.
+    pub fn trusted_proxies(mut self, proxies: TrustedProxies) -> Self {
+        self.trusted_proxies = proxies;
         self
     }
 
@@ -268,6 +283,7 @@ impl VexrsBuilder {
             rate_limiter: self
                 .rate_limiter
                 .unwrap_or_else(|| Box::new(InMemoryRateLimiter::default())),
+            trusted_proxies: self.trusted_proxies,
             engine: self.engine,
             #[cfg(feature = "diagnostics")]
             stage_recorder: self.stage_recorder,

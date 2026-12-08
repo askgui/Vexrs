@@ -83,6 +83,11 @@ Authenticated request messages must not contain forbidden identity/scope field n
 - `tenant_id` / `organization_id` as target is only permitted on the `ADMIN` surface.
 - Exceptions are surfaced in `vexrs check --report`.
 
+### Rate Limiting Semantics (`RateLimit`)
+
+- **Algorithm (`InMemoryRateLimiter`):** uses **GCRA** (Generic Cell Rate Algorithm / continuous token bucket). A method with `requests = N` and `per_seconds = T` allows an initial burst of up to `N` requests and refills at a steady interval of `T / N` (`tau`), preventing the 2× burst across fixed-window boundaries.
+- **Client IP resolution (`BY_IP`):** by default (`TrustedProxies::None`), `VexrsGateLayer` reads only the connection peer address (`TcpConnectInfo` from `tonic::transport::Server` or `PeerAddr`) and ignores `x-forwarded-for` / `x-real-ip`. Reverse proxies require explicit `.trusted_proxies(TrustedProxies::Hops(n) | TrustedProxies::Cidrs(...))` on `Vexrs::builder()`, which parses `x-forwarded-for` from right to left. If no IP source is available, the gate fails closed (`Internal` + `CLIENT_IP_UNAVAILABLE` security event) instead of collapsing callers into a shared bucket.
+
 ## 4. Static & Boot Invariants (I1–I13)
 
 `Vexrs::builder().build()` and `vexrs-build` collect **all** violations rather than stopping at the first:

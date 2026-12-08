@@ -52,15 +52,15 @@ pub enum NoteError {
 
 ## 5. Idempotency, Rate Limiting & Telemetry
 
-- **Idempotency:** `IdempotencyStore` (default `InMemoryIdempotencyStore` with TTL) keys entries by `(method, idempotency-key, actor, scope)`. Replays set `x-vexrs-idempotent-replay: true`; in-flight duplicates return `Aborted` with `retry-after: 1` ([ADR 004](../adr/004-idempotencia-em-andamento.md)).
-- **Rate limit:** `RateLimiter` enforces `BY_IP`, `BY_ACTOR`, or `BY_TENANT` limits, returning `ResourceExhausted` with `retry-after`.
+- **Idempotency:** `IdempotencyStore` (default `InMemoryIdempotencyStore` with TTL and 30 s `InFlight` lease via `DEFAULT_INFLIGHT_LEASE`) keys entries by `(method, idempotency-key, actor, scope)`. Replays set `x-vexrs-idempotent-replay: true`; in-flight duplicates return `Aborted` with `retry-after: 1` ([ADR 004](../adr/004-idempotencia-em-andamento.md)), and `VexrsGateLayer` releases `InFlight` keys on handler cancellation via a `Drop` guard.
+- **Rate limit:** `RateLimiter` (default `InMemoryRateLimiter` using GCRA) enforces `BY_IP`, `BY_ACTOR`, or `BY_TENANT` limits, returning `ResourceExhausted` with `retry-after`. For `BY_IP`, the gate uses `remote_addr` (`TcpConnectInfo` / `PeerAddr`) by default and only reads `x-forwarded-for` right-to-left when `.trusted_proxies(...)` is configured, failing closed (`Internal`) if no IP source exists.
 - **Observability:** `VexrsTelemetryLayer` records per-method/per-code metrics and OpenTelemetry tracing (skipping `grpc.health.v1`). `SecretString` redacts sensitive values in `Debug`/`Display`.
 
 > **Single-instance note:** Default in-memory stores (`InMemoryIdempotencyStore`, `RateLimiter`, `RoleCache`) are per-process and bounded in capacity. Shared/Redis backends are planned post-`v0.x` ([ADR 007](../adr/007-backend-idempotencia-rate-limit.md)).
 
 ## 6. Security Decision Events
 
-`SecurityEventSink` (with `SamplingSecurityEventSink`) emits structured `authorization.decision` events containing `reason_code` (`UNAUTHENTICATED`, `CREDENTIAL_CONFLICT`, `NOT_A_MEMBER`, `INSUFFICIENT_ROLE`, `API_KEY_DENIED`, `SURFACE_MISMATCH`, `RATE_LIMITED`, `IDEMPOTENCY_CONFLICT`, `POLICY_MISSING`), method, surface, scope, and opaque IDs — never tokens, keys, or request bodies ([ADR 022](../adr/022-eventos-decisao-seguranca.md)).
+`SecurityEventSink` (with `SamplingSecurityEventSink`) emits structured `authorization.decision` events containing `reason_code` (`UNAUTHENTICATED`, `CREDENTIAL_CONFLICT`, `NOT_A_MEMBER`, `INSUFFICIENT_ROLE`, `API_KEY_DENIED`, `SURFACE_MISMATCH`, `RATE_LIMITED`, `CLIENT_IP_UNAVAILABLE`, `IDEMPOTENCY_CONFLICT`, `POLICY_MISSING`), method, surface, scope, and opaque IDs — never tokens, keys, or request bodies ([ADR 022](../adr/022-eventos-decisao-seguranca.md)).
 
 ## 7. Persistence Isolation & Outbox (`vexrs-store`, `vexrs-outbox`)
 

@@ -67,9 +67,11 @@ pub use events::{
 pub use gate::{authorize_request, VexrsGateLayer, VexrsGateService};
 pub use idempotency::{
     validate_idempotency_key, CachedResponse, IdempotencyKey, IdempotencyLookup, IdempotencyStore,
-    InMemoryIdempotencyStore,
+    InMemoryIdempotencyStore, DEFAULT_INFLIGHT_LEASE,
 };
-pub use rate_limit::{InMemoryRateLimiter, RateLimitDecision, RateLimiter};
+pub use rate_limit::{
+    InMemoryRateLimiter, IpCidr, PeerAddr, RateLimitDecision, RateLimiter, TrustedProxies,
+};
 pub use request::RequestExt;
 pub use role_cache::{
     CachedContextResolver, InMemoryRoleCache, RoleCache, RoleCacheKey, DEFAULT_ROLE_CACHE_TTL,

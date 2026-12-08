@@ -5,6 +5,7 @@
 
 use std::convert::Infallible;
 use std::future::Future;
+use std::net::IpAddr;
 use std::pin::Pin;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
@@ -36,7 +37,7 @@ use crate::events::{Decision, ReasonCode, SecurityEvent};
 use crate::idempotency::{
     validate_idempotency_key, CachedResponse, IdempotencyKey, IdempotencyLookup,
 };
-use crate::rate_limit::{rate_bucket_key, RateLimitDecision};
+use crate::rate_limit::{rate_bucket_key, PeerAddr, RateLimitDecision};
 
 #[derive(Clone)]
 pub struct VexrsGateLayer {
@@ -118,12 +119,39 @@ where
 
             // Stage 7: Rate limit
             if let Some(ref limit) = outcome.policy.rate {
-                let bucket = rate_bucket_key(
+                let peer_ip = extract_peer_ip(&req);
+                let Some(bucket) = rate_bucket_key(
                     &outcome.method,
                     limit.key,
+                    peer_ip,
                     req.headers(),
+                    vexrs.trusted_proxies(),
                     outcome.state.as_ref(),
-                );
+                ) else {
+                    stage!(vexrs, Stage::RateLimit, StageOutcome::Fail);
+                    let meta = PolicyMeta {
+                        surface: Some(outcome.surface),
+                        scope: Some(outcome.scope),
+                        required_role: outcome.required_role,
+                    };
+                    emit_security_event(
+                        &vexrs,
+                        SecurityEventArgs {
+                            decision: Decision::Deny,
+                            reason_code: Some(ReasonCode::ClientIpUnavailable),
+                            layer: "rate_limit:missing_ip",
+                            method: &outcome.method,
+                            meta,
+                            state: outcome.state.as_ref(),
+                            engine: EngineEventMeta::default(),
+                        },
+                    );
+                    stage!(vexrs, Stage::ErrorLayer, StageOutcome::Pass);
+                    stage!(vexrs, Stage::Response, StageOutcome::Fail);
+                    return Ok(with_protocol_version(
+                        Status::internal("internal error").into_http::<tonic::body::Body>(),
+                    ));
+                };
                 if let RateLimitDecision::Exceeded { retry_after_secs } =
                     vexrs.rate_limiter().check_and_record(&bucket, limit).await
                 {
@@ -249,7 +277,7 @@ where
             // Stage 8: Idempotency
             let raw_idem =
                 HeaderView::get(req.headers(), headers::IDEMPOTENCY_KEY).map(str::to_string);
-            let mut acquired_key: Option<IdempotencyKey> = None;
+            let mut idem_guard: Option<IdemGuard> = None;
 
             if let Some(raw_key) = raw_idem {
                 let valid = match validate_idempotency_key(&raw_key) {
@@ -313,7 +341,7 @@ where
                         }
                         IdempotencyLookup::Acquired => {
                             stage!(vexrs, Stage::Idempotency, StageOutcome::Pass);
-                            acquired_key = Some(key);
+                            idem_guard = Some(IdemGuard::new(vexrs.clone(), key));
                         }
                     }
                 } else {
@@ -332,7 +360,7 @@ where
                 outcome.state.as_ref(),
             );
 
-            let Some(idem_key) = acquired_key else {
+            let Some(guard) = idem_guard else {
                 let Ok(resp) = inner.call(req).await;
                 let ok = is_grpc_header_success(resp.status(), resp.headers());
                 stage!(
@@ -380,7 +408,7 @@ where
                 Ok(c) => c,
                 Err(_) => {
                     stage!(vexrs, Stage::Handler, StageOutcome::Fail);
-                    vexrs.idempotency_store().release(&idem_key).await;
+                    guard.release().await;
                     stage!(vexrs, Stage::ErrorLayer, StageOutcome::Pass);
                     stage!(vexrs, Stage::Response, StageOutcome::Fail);
                     return Ok(with_protocol_version(
@@ -406,7 +434,7 @@ where
                 if let Some(ref consulted) = resource_guard {
                     if !consulted.load(Ordering::SeqCst) {
                         stage!(vexrs, Stage::EngineResource, StageOutcome::Fail);
-                        vexrs.idempotency_store().release(&idem_key).await;
+                        guard.release().await;
                         let st = handle_engine_not_consulted(&vexrs, &outcome);
                         stage!(vexrs, Stage::ErrorLayer, StageOutcome::Pass);
                         stage!(vexrs, Stage::Response, StageOutcome::Fail);
@@ -419,9 +447,9 @@ where
                     body: body_bytes.clone(),
                     trailers: trailers.as_ref().map(headers_to_pairs).unwrap_or_default(),
                 };
-                vexrs.idempotency_store().complete(&idem_key, cached).await;
+                guard.complete(cached).await;
             } else {
-                vexrs.idempotency_store().release(&idem_key).await;
+                guard.release().await;
             }
 
             stage!(
@@ -508,6 +536,62 @@ impl HttpBody for BufferedGrpcBody {
         }
         Poll::Ready(None)
     }
+}
+
+/// Garante liberação da entrada `InFlight` caso o future da requisição seja
+/// cancelado ou sofra panic antes de `complete` ou `release`.
+struct IdemGuard {
+    vexrs: Arc<Vexrs>,
+    key: Option<IdempotencyKey>,
+}
+
+impl IdemGuard {
+    fn new(vexrs: Arc<Vexrs>, key: IdempotencyKey) -> Self {
+        Self {
+            vexrs,
+            key: Some(key),
+        }
+    }
+
+    async fn complete(mut self, response: CachedResponse) {
+        if let Some(key) = self.key.take() {
+            self.vexrs
+                .idempotency_store()
+                .complete(&key, response)
+                .await;
+        }
+    }
+
+    async fn release(mut self) {
+        if let Some(key) = self.key.take() {
+            self.vexrs.idempotency_store().release(&key).await;
+        }
+    }
+}
+
+impl Drop for IdemGuard {
+    fn drop(&mut self) {
+        if let Some(key) = self.key.take() {
+            let vexrs = self.vexrs.clone();
+            if let Ok(handle) = tokio::runtime::Handle::try_current() {
+                handle.spawn(async move {
+                    vexrs.idempotency_store().release(&key).await;
+                });
+            }
+        }
+    }
+}
+
+fn extract_peer_ip<B>(req: &Request<B>) -> Option<IpAddr> {
+    req.extensions()
+        .get::<PeerAddr>()
+        .map(|p| p.ip())
+        .or_else(|| {
+            req.extensions()
+                .get::<tonic::transport::server::TcpConnectInfo>()
+                .and_then(|info| info.remote_addr())
+                .map(|addr| addr.ip())
+        })
 }
 
 fn headers_to_pairs(headers: &HeaderMap) -> Vec<(String, String)> {
@@ -1837,8 +1921,8 @@ mod tests {
             *req.uri_mut() = "/app.api.status.v1.StatusService/GetStatus"
                 .parse()
                 .unwrap();
-            req.headers_mut()
-                .insert("x-forwarded-for", "203.0.113.10".parse().unwrap());
+            req.extensions_mut()
+                .insert(PeerAddr("203.0.113.10:12345".parse().unwrap()));
             let resp = svc.call(req).await.unwrap();
             assert_eq!(resp.headers().get("grpc-status").unwrap(), "0");
         }
@@ -1847,8 +1931,8 @@ mod tests {
         *req3.uri_mut() = "/app.api.status.v1.StatusService/GetStatus"
             .parse()
             .unwrap();
-        req3.headers_mut()
-            .insert("x-forwarded-for", "203.0.113.10".parse().unwrap());
+        req3.extensions_mut()
+            .insert(PeerAddr("203.0.113.10:12345".parse().unwrap()));
         let resp3 = svc.call(req3).await.unwrap();
 
         assert_eq!(resp3.headers().get("grpc-status").unwrap(), "8"); // ResourceExhausted
@@ -1881,6 +1965,9 @@ mod tests {
         *req_no_ver.uri_mut() = "/app.api.status.v1.StatusService/GetStatus"
             .parse()
             .unwrap();
+        req_no_ver
+            .extensions_mut()
+            .insert(PeerAddr("127.0.0.1:12345".parse().unwrap()));
         let resp_ok = svc.call(req_no_ver).await.unwrap();
         assert_eq!(resp_ok.headers().get("grpc-status").unwrap(), "0");
         assert_eq!(resp_ok.headers().get(headers::VERSION).unwrap(), "1");
@@ -2193,6 +2280,239 @@ mod tests {
         assert_eq!(
             ev.engine_determining_policies,
             vec!["notes.create.would-deny".to_string()]
+        );
+    }
+
+    #[tokio::test]
+    async fn cancelled_idempotent_request_releases_inflight_key() {
+        #[derive(Clone)]
+        struct SlowThenFastHandler {
+            calls: Arc<std::sync::atomic::AtomicUsize>,
+        }
+
+        impl Service<Request<tonic::body::Body>> for SlowThenFastHandler {
+            type Response = Response<tonic::body::Body>;
+            type Error = Infallible;
+            type Future = Pin<Box<dyn Future<Output = Result<Self::Response, Infallible>> + Send>>;
+
+            fn poll_ready(&mut self, _cx: &mut Context<'_>) -> Poll<Result<(), Self::Error>> {
+                Poll::Ready(Ok(()))
+            }
+
+            fn call(&mut self, _req: Request<tonic::body::Body>) -> Self::Future {
+                let n = self.calls.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                Box::pin(async move {
+                    if n == 0 {
+                        tokio::time::sleep(std::time::Duration::from_secs(5)).await;
+                    }
+                    Ok(Response::builder()
+                        .status(StatusCode::OK)
+                        .header("grpc-status", "0")
+                        .body(tonic::body::Body::empty())
+                        .unwrap())
+                })
+            }
+        }
+
+        let (vexrs, _) = build_gate(false);
+        let calls = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let mut svc = VexrsGateLayer::new(vexrs).layer(SlowThenFastHandler {
+            calls: calls.clone(),
+        });
+
+        let timed_out = tokio::time::timeout(
+            std::time::Duration::from_millis(20),
+            svc.call(make_req(
+                "/app.api.notes.v1.NotesService/CreateNote",
+                "Bearer tok_member",
+                "org_1/ten_1",
+                Some("cancel-key-0001"),
+            )),
+        )
+        .await;
+        assert!(timed_out.is_err(), "primeira chamada deve expirar no teste");
+        tokio::task::yield_now().await;
+
+        let retry = svc
+            .call(make_req(
+                "/app.api.notes.v1.NotesService/CreateNote",
+                "Bearer tok_member",
+                "org_1/ten_1",
+                Some("cancel-key-0001"),
+            ))
+            .await
+            .unwrap();
+        assert_eq!(
+            retry.headers().get("grpc-status").unwrap(),
+            "0",
+            "chave não deve ficar presa em InFlight após cancelamento"
+        );
+        assert_eq!(calls.load(std::sync::atomic::Ordering::SeqCst), 2);
+    }
+
+    #[tokio::test]
+    async fn by_ip_ignores_spoofed_x_forwarded_for_and_fails_closed_without_ip_source() {
+        let mut model = demo::valid_model();
+        model.services[1].methods[0].policy.as_mut().unwrap().rate =
+            Some(vexrs_policy::RateLimit {
+                requests: 2,
+                per_seconds: 60,
+                key: vexrs_policy::RateKey::ByIp,
+            });
+        let events = Arc::new(Mutex::new(Vec::new()));
+        let vexrs = Arc::new(
+            Vexrs::builder()
+                .policy_model(model)
+                .authenticator(SecretAwareBearerAuth)
+                .authenticator(FakeAuthenticator::new(
+                    CredentialKind::ApiKey,
+                    headers::API_KEY,
+                ))
+                .context_resolver(TestResolver)
+                .event_sink(CollectingSink(events.clone()))
+                .build()
+                .unwrap(),
+        );
+        let calls = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let mut svc = VexrsGateLayer::new(vexrs).layer(CountingHandler {
+            calls: calls.clone(),
+        });
+
+        let mut req = Request::new(tonic::body::Body::empty());
+        *req.uri_mut() = "/app.api.status.v1.StatusService/GetStatus"
+            .parse()
+            .unwrap();
+        req.headers_mut()
+            .insert("x-forwarded-for", "203.0.113.10".parse().unwrap());
+        let resp = svc.call(req).await.unwrap();
+        assert_ne!(
+            resp.headers().get("grpc-status").unwrap(),
+            "0",
+            "BY_IP sem remote_addr nem trusted_proxies não pode aceitar x-forwarded-for falsificável"
+        );
+        assert_eq!(calls.load(std::sync::atomic::Ordering::SeqCst), 0);
+        assert!(
+            !events.lock().unwrap().is_empty(),
+            "deve emitir SecurityEvent ao falhar fechado por ausência de IP"
+        );
+        assert_eq!(
+            events.lock().unwrap().last().unwrap().reason_code,
+            Some(ReasonCode::ClientIpUnavailable)
+        );
+    }
+
+    #[tokio::test]
+    async fn by_ip_ignores_spoofed_xff_with_remote_addr_and_respects_trusted_proxies() {
+        use crate::rate_limit::TrustedProxies;
+
+        let mut model = demo::valid_model();
+        model.services[1].methods[0].policy.as_mut().unwrap().rate =
+            Some(vexrs_policy::RateLimit {
+                requests: 1,
+                per_seconds: 60,
+                key: vexrs_policy::RateKey::ByIp,
+            });
+
+        // 1) Sem trusted_proxies: cliente tenta trocar X-Forwarded-For, mas cai no mesmo remote_addr.
+        let vexrs_direct = Arc::new(
+            Vexrs::builder()
+                .policy_model(model.clone())
+                .authenticator(SecretAwareBearerAuth)
+                .authenticator(FakeAuthenticator::new(
+                    CredentialKind::ApiKey,
+                    headers::API_KEY,
+                ))
+                .context_resolver(TestResolver)
+                .build()
+                .unwrap(),
+        );
+        let mut svc_direct = VexrsGateLayer::new(vexrs_direct).layer(CountingHandler {
+            calls: Arc::new(std::sync::atomic::AtomicUsize::new(0)),
+        });
+
+        let make_direct = |xff: &str| {
+            let mut req = Request::new(tonic::body::Body::empty());
+            *req.uri_mut() = "/app.api.status.v1.StatusService/GetStatus"
+                .parse()
+                .unwrap();
+            req.extensions_mut()
+                .insert(PeerAddr("198.51.100.50:4000".parse().unwrap()));
+            req.headers_mut()
+                .insert("x-forwarded-for", xff.parse().unwrap());
+            req
+        };
+        assert_eq!(
+            svc_direct
+                .call(make_direct("1.1.1.1"))
+                .await
+                .unwrap()
+                .headers()
+                .get("grpc-status")
+                .unwrap(),
+            "0"
+        );
+        assert_eq!(
+            svc_direct
+                .call(make_direct("2.2.2.2"))
+                .await
+                .unwrap()
+                .headers()
+                .get("grpc-status")
+                .unwrap(),
+            "8",
+            "spoof de X-Forwarded-For não pode contornar o limite de remote_addr"
+        );
+
+        // 2) Com TrustedProxies::Cidrs: lê da direita para a esquerda pulando proxies confiáveis.
+        let vexrs_proxy = Arc::new(
+            Vexrs::builder()
+                .policy_model(model)
+                .authenticator(SecretAwareBearerAuth)
+                .authenticator(FakeAuthenticator::new(
+                    CredentialKind::ApiKey,
+                    headers::API_KEY,
+                ))
+                .context_resolver(TestResolver)
+                .trusted_proxies(TrustedProxies::cidrs(["10.0.0.0/8".parse().unwrap()]))
+                .build()
+                .unwrap(),
+        );
+        let mut svc_proxy = VexrsGateLayer::new(vexrs_proxy).layer(CountingHandler {
+            calls: Arc::new(std::sync::atomic::AtomicUsize::new(0)),
+        });
+
+        let make_proxied = |xff: &str| {
+            let mut req = Request::new(tonic::body::Body::empty());
+            *req.uri_mut() = "/app.api.status.v1.StatusService/GetStatus"
+                .parse()
+                .unwrap();
+            req.extensions_mut()
+                .insert(PeerAddr("10.0.0.5:4000".parse().unwrap()));
+            req.headers_mut()
+                .insert("x-forwarded-for", xff.parse().unwrap());
+            req
+        };
+        // Cliente real 203.0.113.8 forjou "9.9.9.9" à esquerda; proxy confiável 10.0.0.9 está à direita.
+        assert_eq!(
+            svc_proxy
+                .call(make_proxied("9.9.9.9, 203.0.113.8, 10.0.0.9"))
+                .await
+                .unwrap()
+                .headers()
+                .get("grpc-status")
+                .unwrap(),
+            "0"
+        );
+        assert_eq!(
+            svc_proxy
+                .call(make_proxied("8.8.8.8, 203.0.113.8, 10.0.0.9"))
+                .await
+                .unwrap()
+                .headers()
+                .get("grpc-status")
+                .unwrap(),
+            "8",
+            "mesmo cliente real (203.0.113.8) não pode driblar limite alterando o 1º item de XFF"
         );
     }
 }

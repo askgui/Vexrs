@@ -332,15 +332,17 @@ async fn conforms_to_all_protocol_scenarios_and_security_guarantees() {
     assert_eq!(explained.reason_code, Some("INSUFFICIENT_ROLE"));
 
     // C-008: excedente de rate limit -> ResourceExhausted + retry-after
+    let client_ip: std::net::IpAddr = "198.51.100.7".parse().unwrap();
     for _ in 0..2 {
         app.call("app.api.status.v1.StatusService/GetStatus")
-            .header("x-forwarded-for", "198.51.100.7")
+            .remote_addr(client_ip)
             .send()
             .await
             .assert_code(Code::Ok);
     }
     app.call("app.api.status.v1.StatusService/GetStatus")
-        .header("x-forwarded-for", "198.51.100.7")
+        .remote_addr(client_ip)
+        .header("x-forwarded-for", "203.0.113.99")
         .send()
         .await
         .assert_rate_limited();

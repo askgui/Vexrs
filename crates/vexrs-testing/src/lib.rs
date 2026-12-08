@@ -11,6 +11,7 @@
 
 use std::convert::Infallible;
 use std::future::Ready;
+use std::net::{IpAddr, SocketAddr};
 use std::sync::{Arc, Mutex};
 use std::task::{Context, Poll};
 
@@ -656,6 +657,7 @@ where
             identity: TestIdentity::Anonymous,
             headers: HeaderMap::new(),
             body: None,
+            peer_addr: Some(SocketAddr::from(([127, 0, 0, 1], 0))),
         }
     }
 
@@ -789,6 +791,7 @@ pub struct CallBuilder<'a, S> {
     identity: TestIdentity,
     headers: HeaderMap,
     body: Option<Vec<u8>>,
+    peer_addr: Option<SocketAddr>,
 }
 
 impl<'a, S> CallBuilder<'a, S>
@@ -848,6 +851,24 @@ where
 
     pub fn idempotency_key(self, key: &str) -> Self {
         self.header(headers::IDEMPOTENCY_KEY, key)
+    }
+
+    /// Define o IP de conexão simulado (`PeerAddr`) para esta chamada.
+    pub fn remote_addr(mut self, ip: IpAddr) -> Self {
+        self.peer_addr = Some(SocketAddr::new(ip, 0));
+        self
+    }
+
+    /// Define o `SocketAddr` de conexão simulado (`PeerAddr`) para esta chamada.
+    pub fn peer_addr(mut self, addr: SocketAddr) -> Self {
+        self.peer_addr = Some(addr);
+        self
+    }
+
+    /// Remove o `PeerAddr` simulado para testar ausência de origem de IP.
+    pub fn without_peer_addr(mut self) -> Self {
+        self.peer_addr = None;
+        self
     }
 
     pub fn header(mut self, name: &str, value: &str) -> Self {
@@ -947,6 +968,9 @@ where
         };
         *req.uri_mut() = path.parse().unwrap();
         *req.headers_mut() = self.headers;
+        if let Some(addr) = self.peer_addr {
+            req.extensions_mut().insert(vexrs_server::PeerAddr(addr));
+        }
 
         let before_origins = self.app.origins.lock().unwrap().len();
         let fut = {
