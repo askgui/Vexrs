@@ -1,0 +1,38 @@
+[package]
+name = "vexrs-store-redis"
+description = "Optional shared Redis backend for Vexrs: IdempotencyStore, RateLimiter, RoleCache, and ReplayGuard"
+documentation = "https://docs.rs/vexrs-store-redis"
+readme = "README.md"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+keywords.workspace = true
+categories = ["database", "authentication", "web-programming"]
+publish.workspace = true
+exclude = ["*.log"]
+
+[lints]
+workspace = true
+
+[dependencies]
+base64 = "0.22"
+bytes = "1"
+getrandom = "0.4"
+redis = { version = "1.2.2", default-features = false, features = ["tokio-comp", "connection-manager", "script"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+vexrs-core.workspace = true
+vexrs-outbox.workspace = true
+vexrs-policy.workspace = true
+vexrs-server.workspace = true
+
+[dev-dependencies]
+http = "1"
+tokio = { version = "1", features = ["macros", "rt-multi-thread", "time"] }
+tonic = { version = "0.14.6", default-features = false }
+tower-service = "0.3"
+vexrs-errors.workspace = true
+vexrs-testing.workspace = true

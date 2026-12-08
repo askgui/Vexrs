@@ -106,7 +106,7 @@ jobs:
       - uses: Swatinem/rust-cache@v2
       - name: Check crate package file lists
         run: |
-          for p in vexrs-core vexrs-policy vexrs-errors-derive vexrs-errors vexrs-build vexrs-server vexrs-testing vexrs-outbox vexrs-store vexrs-store-postgres vexrs-cedar vexrs-cli; do
+          for p in vexrs-core vexrs-policy vexrs-errors-derive vexrs-errors vexrs-build vexrs-server vexrs-testing vexrs-outbox vexrs-store vexrs-store-postgres vexrs-store-redis vexrs-cedar vexrs-cli; do
             cargo package --list -p "$p" --locked
           done
       - name: Package leaf crates offline
@@ -156,6 +156,32 @@ jobs:
       - env:
           VEXRS_TEST_POSTGRES_URL: postgres://postgres:postgres@127.0.0.1:5432/vexrs_test
         run: cargo test -p vexrs-store-postgres --locked
+
+  redis:
+    runs-on: ubuntu-latest
+    services:
+      redis:
+        image: redis:7-alpine
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - env:
+          VEXRS_TEST_REDIS_URL: redis://127.0.0.1:6379
+          VEXRS_REQUIRE_LIVE_REDIS: "1"
+        run: |
+          if [ -z "$VEXRS_TEST_REDIS_URL" ]; then
+            echo "VEXRS_TEST_REDIS_URL must be set"
+            exit 1
+          fi
+          cargo test -p vexrs-store-redis --locked
 
   browser-e2e:
     runs-on: ubuntu-latest
