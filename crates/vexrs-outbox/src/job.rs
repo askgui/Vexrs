@@ -829,9 +829,10 @@ fn hex_decode(raw: &str) -> Result<Vec<u8>, JobError> {
     }
     let bytes = raw.as_bytes();
     let mut out = Vec::with_capacity(bytes.len() / 2);
-    for chunk in bytes.chunks_exact(2) {
-        let hi = hex_nibble(chunk[0])?;
-        let lo = hex_nibble(chunk[1])?;
+    let (pairs, _) = bytes.as_chunks::<2>();
+    for &[b0, b1] in pairs {
+        let hi = hex_nibble(b0)?;
+        let lo = hex_nibble(b1)?;
         out.push((hi << 4) | lo);
     }
     Ok(out)

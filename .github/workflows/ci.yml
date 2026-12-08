@@ -83,6 +83,7 @@ jobs:
         with: { node-version: 22, cache: pnpm }
       - run: pnpm install --frozen-lockfile
       - run: pnpm --dir examples/notes/web gen
+      - run: pnpm --filter @vexrs/client --filter @vexrs/react build
       - run: pnpm -r typecheck
       - run: pnpm -r test
       - run: pnpm -r build
@@ -110,6 +111,7 @@ jobs:
           done
       - name: Package leaf crates offline
         run: |
+          cargo fetch --locked
           cargo package -p vexrs-core --locked --offline
           cargo package -p vexrs-policy --locked --offline
           cargo package -p vexrs-errors-derive --locked --offline
@@ -171,6 +173,7 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - run: pnpm --dir examples/notes/web exec playwright install chromium
       - run: pnpm --dir examples/notes/web gen
+      - run: pnpm --filter @vexrs/client --filter @vexrs/react build
       - run: pnpm --dir examples/notes/web build
       - run: cargo build -p notes-server --locked
       - run: node examples/notes/web/e2e/browser.mjs
