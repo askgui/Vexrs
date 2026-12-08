@@ -26,8 +26,8 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let origins = {
         let env_origins = allowed_origins_from_env();
         if env_origins.is_empty() {
-            // Exemplo define explicitamente a origem do dev Vite; `grpc_web_cors_layer()` sozinho nega por padrão.
-            parse_allowed_origins(Some("http://localhost:5173"))
+            // Exemplo define explicitamente as origens locais do dev Vite; `grpc_web_cors_layer()` sozinho nega por padrão.
+            parse_allowed_origins(Some("http://localhost:5173,http://127.0.0.1:5173"))
         } else {
             env_origins
         }
