@@ -25,7 +25,7 @@
 - [TypeScript Client, Interop & CLI](client.md) — `@vexrs/client`, `@vexrs/react`, gRPC-Web transport, `buf` codegen, CLI commands, and AI agent skills.
 - [Wire Protocol, Security Model & Testing](security-model.md) — Threats & mitigations, guarantees/limits, `TestApp`, `sweep_policy`, conformance suite (`C-001`..`C-020`), benchmarks, and FAQ.
 - [Normative Specs](../spec/wire-protocol.md) — [`wire-protocol.md`](../spec/wire-protocol.md), [`jobcontext.md`](../spec/jobcontext.md), [`rls.md`](../spec/rls.md), [`diagnostico-causal.md`](../spec/diagnostico-causal.md) (proposed).
-- [Architectural Decision Records](../adr/README.md) — ADRs `001`–`032`.
+- [Architectural Decision Records](../adr/README.md) — ADRs `001`–`035`.
 
 ## Layer Stack
 
@@ -77,15 +77,19 @@ Example: a JWT-authenticated user calls `NotesService/DeleteNote`.
 
 | Package | Responsibility |
 |---|---|
+| `vexrs` | Umbrella crate re-exporting `vexrs-core`, `vexrs-policy`, and `vexrs-errors` |
 | `vexrs-core` | `AuthorizedState`, `Actor`, `Role`, `TenantScope`, `SecretString`, `typed_id!`, wire header constants, common types |
-| `vexrs-policy` | Policy model, raw `FileDescriptorSet` decoder, invariants I1–I9 & I11–I13, `scan_depth`, report, offline `explain` |
-| `vexrs-errors` + `vexrs-errors-derive` | `Code`, `#[derive(VexrsError)]` (`#[code]`, `#[public]`), internal detail stripping |
+| `vexrs-policy` | Policy model, raw `FileDescriptorSet` decoder, invariants I1–I13 & opt-in I14–I18, `scan_depth`, report, offline `explain` |
+| `vexrs-errors` + `vexrs-errors-derive` | `Code`, `#[derive(VexrsError)]` (`#[code]`, `#[public]`, `#[origin]`), internal detail stripping |
 | `vexrs-build` | `build.rs` helper: compiles `.proto` via `protoc` preserving options (`50100..=50102`) and runs static invariants |
-| `vexrs-server` | `Vexrs::builder()`, `RequestExt`, authenticators, `RoleCache`, `IdempotencyStore`, `RateLimiter`, telemetry, `SecurityEventSink` |
-| `vexrs-testing` | `TestApp`, `TenantFixture`, `sweep_policy`, `assert_isolated`, `SecurityEventsView`, `TestApp::explain` |
-| `vexrs-outbox` | Opt-in transactional outbox, credential blocking, `OutboxWorker`, and experimental signed `JobContext` |
+| `vexrs-server` | `Vexrs::builder()`, `RequestExt`, `AuthorizationEngine`, authenticators, `RoleCache`, `IdempotencyStore`, GCRA `RateLimiter`, `DeploymentMode::MultiInstance`, telemetry, `SecurityEventSink` |
+| `vexrs-cedar` | Opt-in in-process Cedar ABAC engine (`cedar-policy` `4.15`, MSRV `1.89`), strict loader, `EntityProvider`, shadow mode |
+| `vexrs-testing` | `TestApp` (`sweep`, `prove_isolation`, `Culprit`, counterfactuals + `ddmin`, `sweep_policy`, `assert_isolated`), `SecurityEventsView`, `TestApp::explain` |
+| `vexrs-outbox` | Opt-in transactional outbox, credential blocking, `OutboxWorker`, and experimental signed `JobContext` v2 |
 | `vexrs-store` | Opt-in `TenantScope` persistence helpers, `InMemoryScopedTable`, `PostgresRls` (`SET LOCAL` + DDL helpers) |
-| `vexrs` (`cli`) | `check`, `report`, `explain`, `doctor`, `new app\|service`, `gen` |
+| `vexrs-store-postgres` | Concrete `sqlx` PostgreSQL RLS transaction adapter (`PostgresRlsStore::verify_role_is_safe`, parameterized `begin_scoped`) |
+| `vexrs-store-redis` | Shared Redis adapters (`RedisIdempotencyStore`, `RedisRateLimiter`, `RedisRoleCache`, `RedisReplayGuard`) for `DeploymentMode::MultiInstance` |
+| `vexrs-cli` (`vexrs`) | `check`, `report`, `diff`, `explain`, `doctor`, `new app\|service`, `gen` |
 | `@vexrs/client` | gRPC-Web transport, `contextInterceptor`, `errorInterceptor`, `retryInterceptor`, `idempotencyInterceptor`, `redactingLogger` |
 | `@vexrs/react` | `VexrsProvider`, `useQuery` (mandatory input when fields exist), `useMutation` |
 
@@ -103,4 +107,4 @@ Example: a JWT-authenticated user calls `NotesService/DeleteNote`.
 | **AuthorizedState** | Server-verified authentication and context output attached to each request |
 | **Invariant** | Automatically verified policy rule enforced at build/boot/test time |
 | **Decision event** | Structured security audit event (`allow`/`deny`) with internal `reason_code` and no secrets |
-| **Conformance suite** | Declarative protocol scenarios (`C-001`..`C-010`) executed against the pipeline |
+| **Conformance suite** | Declarative protocol scenarios (`C-001`..`C-020`) executed against the pipeline |

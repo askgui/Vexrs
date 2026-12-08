@@ -9,7 +9,7 @@
 > **Rust + TypeScript RPC boundary framework.** Single `.proto` contract, access policy declared next to each method, server-resolved identity, and compile/boot checks that **refuse to start** when the policy is incomplete.
 > *"Verified" means checked automatically at build, boot, and test time. It is not a formal proof.*
 
-> **Status:** Pre-`v1.0` (`0.1.0` preview release; API unstable, not for production use). Core Rust crates, TypeScript packages, CLI, and conformance tests are implemented; remaining gates (first CI runs for MSRV, supply-chain audit, live Postgres RLS and browser e2e, plus an external security review) are tracked on the [Roadmap](docs/roadmap.md).
+> **Status:** Pre-`v1.0` (`0.1.0` preview published on [crates.io](https://crates.io/crates/vexrs); API unstable, not for production use). All 14 Rust crates (including `vexrs-cli`), TypeScript packages, and conformance tests are implemented; remaining CI/release gates (first CI runs for MSRV, supply-chain audit, live Postgres RLS and browser e2e, plus an external security review) are tracked on the [Roadmap](docs/roadmap.md).
 > **License:** `MIT OR Apache-2.0` + DCO 1.1 (`Signed-off-by`; see [`CONTRIBUTING.md`](CONTRIBUTING.md)).
 
 [Versão em Português](README.pt-BR.md) · [Quickstart (< 15 min)](docs/QUICKSTART.md) · [Architecture](docs/architecture/README.md) · [Specs](docs/spec/wire-protocol.md) · [ADRs](docs/adr/README.md) · [Known Limitations](docs/known-limitations.md) · [Roadmap](docs/roadmap.md) · [Conventions](CONVENTIONS.md) · [Security](SECURITY.md) · [Changelog](CHANGELOG.md)
@@ -41,12 +41,12 @@ buf lint   # when `buf` is installed in PATH
 
 ## Workspace Map
 
-- `crates/vexrs-core`, `vexrs-policy`, `vexrs-errors` (+ `-derive`), `vexrs-build`: Contract types, raw descriptor policy decoder, invariants I1–I13, typed non-leaking errors.
-- `crates/vexrs-server`, `vexrs-testing`: Gate pipeline (`Vexrs::builder()`, `RequestExt`, authenticators, `RoleCache`, idempotency, rate limit, `SecurityEventSink`) and `TestApp` (`sweep_policy`, `assert_isolated`).
-- `crates/vexrs-outbox`, `vexrs-store`: Opt-in transactional outbox (+ experimental `JobContext`) and `TenantScope` / Postgres RLS helpers.
+- `crates/vexrs` (+ `vexrs-core`, `vexrs-policy`, `vexrs-errors`, `vexrs-errors-derive`, `vexrs-build`): Umbrella crate, contract types, raw descriptor policy decoder, invariants I1–I13, typed non-leaking errors.
+- `crates/vexrs-server`, `vexrs-testing`: Gate pipeline (`Vexrs::builder()`, `RequestExt`, authenticators, `RoleCache`, idempotency, GCRA rate limit, `DeploymentMode::MultiInstance`, `SecurityEventSink`) and `TestApp` (`sweep`, `prove_isolation`, `sweep_policy`, `assert_isolated`).
+- `crates/vexrs-outbox`, `vexrs-store`, `vexrs-store-postgres`, `vexrs-store-redis`: Opt-in transactional outbox (+ experimental `JobContext` v2), `TenantScope` / `sqlx` Postgres RLS adapter, and shared Redis backends (`RedisIdempotencyStore`, `RedisRateLimiter`, `RedisRoleCache`, `RedisReplayGuard`).
 - `crates/vexrs-cedar`: Opt-in in-process Cedar authorization engine (`AuthorizationEngine`, `GATE` + `RESOURCE` stages, invariants I14–I18, strict validation, `EntityProvider`).
-- `cli/` (`vexrs`): `check` (`--engine cedar`), `report`, `diff` (`--base-ref`, `--engine cedar`, `--waivers`, `--lang`), `explain` (`--engine cedar`), `doctor`, `new app|service`, `gen` (`--cedar-schema`).
+- `cli/` (`vexrs-cli`, binary `vexrs`): `check` (`--engine cedar`), `report`, `diff` (`--base-ref`, `--engine cedar`, `--waivers`, `--lang`), `explain` (`--engine cedar`), `doctor`, `new app|service`, `gen` (`--cedar-schema`).
 - `packages/{client,react}`: `@vexrs/client` (gRPC-Web transport & interceptors) and `@vexrs/react` (`VexrsProvider`, `useQuery`, `useMutation`).
-- `examples/notes/server`, `skills/`, `tests/{conformance,security}/`: Reference Tonic/gRPC-Web server, AI agent skills, and protocol conformance tests (`C-001`..`C-020`).
+- `examples/{notes,playground}`, `skills/`, `tests/{conformance,security}/`: Reference Tonic/gRPC-Web server, interactive browser playground, AI agent skills, and protocol conformance tests (`C-001`..`C-020`).
 
 See [`CHANGELOG.md`](CHANGELOG.md) for implemented details and [`docs/roadmap.md`](docs/roadmap.md) for remaining pre-`v1.0` work.

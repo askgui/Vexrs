@@ -9,7 +9,7 @@
 > **Framework Rust + TypeScript para a fronteira RPC entre front-end e back-end.** Contrato único (`.proto`), política de acesso declarada ao lado de cada método, identidade resolvida no servidor e verificação em build/boot que **recusa iniciar** quando a política está incompleta.
 > *"Verified" significa verificado automaticamente no build, no boot e nos testes. Não é prova formal.*
 
-> **Status:** Pré-`v1.0` (prévia `0.1.0`; API instável, não use em produção). O núcleo Rust, pacotes TypeScript, CLI e suíte de conformidade estão implementados; os portões restantes (primeiras execuções de CI para MSRV, auditoria de dependências, Postgres real e e2e em navegador, mais revisão de segurança externa) estão em [`docs/roadmap.md`](docs/roadmap.md).
+> **Status:** Pré-`v1.0` (prévia `0.1.0` publicada no [crates.io](https://crates.io/crates/vexrs); API instável, não use em produção). As 14 crates Rust (incluindo `vexrs-cli`), pacotes TypeScript e suíte de conformidade estão implementados; os portões restantes (primeiras execuções de CI para MSRV, auditoria de dependências, Postgres real e e2e em navegador, mais revisão de segurança externa) estão em [`docs/roadmap.md`](docs/roadmap.md).
 > **Licença:** `MIT OR Apache-2.0` + DCO 1.1 (`Signed-off-by`; veja [`CONTRIBUTING.md`](CONTRIBUTING.md)).
 
 [English version](README.md) · [Quickstart (< 15 min)](docs/QUICKSTART.md) · [Arquitetura](docs/architecture/README.md) · [Especificações](docs/spec/wire-protocol.md) · [ADRs](docs/adr/README.md) · [Limitações conhecidas](docs/known-limitations.md) · [Roadmap](docs/roadmap.md) · [Convenções](CONVENTIONS.md) · [Segurança](SECURITY.md) · [Changelog](CHANGELOG.md)
@@ -35,12 +35,12 @@ buf lint   # quando `buf` estiver no PATH
 
 ## Estrutura do workspace
 
-- `crates/vexrs-core`, `vexrs-policy`, `vexrs-errors` (+ `-derive`), `vexrs-build`: tipos do contrato, decoder de política, invariantes I1–I13 e erros tipados sem vazamento.
-- `crates/vexrs-server`, `vexrs-testing`: pipeline do gate (`Vexrs::builder()`, `RequestExt`, autenticadores, `RoleCache`, idempotência, rate limit, `SecurityEventSink`) e `TestApp` (`sweep_policy`, `assert_isolated`).
-- `crates/vexrs-outbox`, `vexrs-store`: outbox transacional opt-in (+ `JobContext` experimental) e helpers `TenantScope` / Postgres RLS.
+- `crates/vexrs` (+ `vexrs-core`, `vexrs-policy`, `vexrs-errors`, `vexrs-errors-derive`, `vexrs-build`): crate guarda-chuva, tipos do contrato, decoder de política, invariantes I1–I13 e erros tipados sem vazamento.
+- `crates/vexrs-server`, `vexrs-testing`: pipeline do gate (`Vexrs::builder()`, `RequestExt`, autenticadores, `RoleCache`, idempotência, rate limit GCRA, `DeploymentMode::MultiInstance`, `SecurityEventSink`) e `TestApp` (`sweep`, `prove_isolation`, `sweep_policy`, `assert_isolated`).
+- `crates/vexrs-outbox`, `vexrs-store`, `vexrs-store-postgres`, `vexrs-store-redis`: outbox transacional opt-in (+ `JobContext` v2 experimental), helpers `TenantScope` / adaptador `sqlx` Postgres RLS e backends compartilhados em Redis (`RedisIdempotencyStore`, `RedisRateLimiter`, `RedisRoleCache`, `RedisReplayGuard`).
 - `crates/vexrs-cedar`: plugin opt-in de motor de autorização Cedar em processo (`AuthorizationEngine`, estágios `GATE` + `RESOURCE`, invariantes I14–I18, validação estrita, `EntityProvider`).
-- `cli/` (`vexrs`): `check` (`--engine cedar`), `report`, `diff` (`--base-ref`, `--engine cedar`, `--waivers`, `--lang`), `explain` (`--engine cedar`), `doctor`, `new app|service`, `gen` (`--cedar-schema`).
+- `cli/` (`vexrs-cli`, binário `vexrs`): `check` (`--engine cedar`), `report`, `diff` (`--base-ref`, `--engine cedar`, `--waivers`, `--lang`), `explain` (`--engine cedar`), `doctor`, `new app|service`, `gen` (`--cedar-schema`).
 - `packages/{client,react}`: `@vexrs/client` (gRPC-Web e interceptors) e `@vexrs/react` (`VexrsProvider`, `useQuery`, `useMutation`).
-- `examples/notes/server`, `skills/`, `tests/{conformance,security}/`: servidor de prova, skills para agentes e suíte de conformidade (`C-001`..`C-020`).
+- `examples/{notes,playground}`, `skills/`, `tests/{conformance,security}/`: servidor de prova, playground interativo no navegador, skills para agentes e suíte de conformidade (`C-001`..`C-020`).
 
 Consulte o [`CHANGELOG.md`](CHANGELOG.md) para o histórico do que já existe e [`docs/roadmap.md`](docs/roadmap.md) para as pendências pré-`v1.0`.

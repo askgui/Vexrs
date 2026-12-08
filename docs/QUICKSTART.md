@@ -27,7 +27,7 @@ Você precisa de **Rust (stable)**, **Node.js 20+ com `pnpm`**, e **`protoc >= 3
   ```
   Se o `protoc` estiver em outra pasta, defina `$env:PROTOC = "C:\caminho\para\protoc.exe"`.
 
-Confira o ambiente com o diagnóstico embutido:
+Confira o ambiente com o diagnóstico embutido (ou instale globalmente com `cargo install vexrs-cli`):
 
 ```bash
 cargo run -q -p vexrs-cli -- doctor
