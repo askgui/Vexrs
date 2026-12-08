@@ -219,6 +219,7 @@ export function App() {
             }}
           >
             <option value="demo:ana:member">Member (demo:ana:member)</option>
+            <option value="demo:ana:admin">Author Admin (demo:ana:admin)</option>
             <option value="demo:bruno:admin">Admin (demo:bruno:admin)</option>
             <option value="">Anonymous</option>
           </select>

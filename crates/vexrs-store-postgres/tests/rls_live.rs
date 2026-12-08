@@ -46,10 +46,10 @@ async fn live_postgres_rls_enforces_cross_tenant_isolation_and_role_safety() {
         r#"
         DO $$
         BEGIN
-            IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'vexrs_app_test') THEN
-                CREATE ROLE vexrs_app_test LOGIN PASSWORD 'vexrs_app_pw'
-                    NOSUPERUSER NOBYPASSRLS NOCREATEDB NOCREATEROLE;
-            END IF;
+            CREATE ROLE vexrs_app_test LOGIN PASSWORD 'vexrs_app_pw'
+                NOSUPERUSER NOBYPASSRLS NOCREATEDB NOCREATEROLE;
+        EXCEPTION
+            WHEN duplicate_object OR unique_violation THEN NULL;
         END
         $$;
 
@@ -229,10 +229,10 @@ async fn prove_isolation_detects_store_leak_when_rls_disabled_or_reports_not_exe
         r#"
         DO $$
         BEGIN
-            IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'vexrs_app_test') THEN
-                CREATE ROLE vexrs_app_test LOGIN PASSWORD 'vexrs_app_pw'
-                    NOSUPERUSER NOBYPASSRLS NOCREATEDB NOCREATEROLE;
-            END IF;
+            CREATE ROLE vexrs_app_test LOGIN PASSWORD 'vexrs_app_pw'
+                NOSUPERUSER NOBYPASSRLS NOCREATEDB NOCREATEROLE;
+        EXCEPTION
+            WHEN duplicate_object OR unique_violation THEN NULL;
         END
         $$;
 
