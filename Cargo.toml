@@ -12,6 +12,7 @@ members = [
     "crates/vexrs-outbox",
     "crates/vexrs-store",
     "crates/vexrs-store-postgres",
+    "crates/vexrs-store-redis",
     "crates/vexrs-cedar",
     "cli",
     "examples/notes/server",
@@ -40,7 +41,8 @@ vexrs-build         = { version = "0.1.0", path = "crates/vexrs-build" }
 vexrs-outbox        = { version = "0.1.0", path = "crates/vexrs-outbox" }
 vexrs-store         = { version = "0.1.0", path = "crates/vexrs-store" }
 vexrs-store-postgres = { version = "0.1.0", path = "crates/vexrs-store-postgres" }
-vexrs-cedar         = { version = "0.1.0", path = "crates/vexrs-cedar" }
+vexrs-store-redis    = { version = "0.1.0", path = "crates/vexrs-store-redis" }
+vexrs-cedar          = { version = "0.1.0", path = "crates/vexrs-cedar" }
 
 [workspace.lints.rust]
 unsafe_code = "forbid"

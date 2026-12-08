@@ -11,7 +11,7 @@ The default server stores in `vexrs-server` are **in-memory and process-local**:
 - `InMemoryRoleCache` (bounded to `10,000` entries by default with 60 s TTL; explicit invalidation affects only the local process).
 - `SamplingSecurityEventSink` (bounded to `10,000` burst buckets by default).
 
-**Impact:** Running multiple server replicas behind a load balancer does **not** share rate-limit counters, idempotency keys, or role-cache invalidations across instances unless you supply shared implementations of `IdempotencyStore`, `RateLimiter`, and `RoleCache` (e.g. Redis, planned post-`v0.x` per [ADR 007](adr/007-backend-idempotencia-rate-limit.md)).
+**Impact:** Running multiple server replicas behind a load balancer does **not** share rate-limit counters, idempotency keys, or role-cache invalidations across instances when using the default in-memory stores. Configure `DeploymentMode::MultiInstance` (or `VEXRS_REPLICAS > 1`) with shared adapters such as [`vexrs-store-redis`](../crates/vexrs-store-redis/README.md) (`RedisIdempotencyStore`, `RedisRateLimiter`, `RedisRoleCache`, `RedisReplayGuard`) ([ADR 007](adr/007-backend-idempotencia-rate-limit.md)).
 
 ## 2. MSRV & Supply-Chain Audit Execution in CI
 

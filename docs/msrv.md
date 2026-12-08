@@ -25,6 +25,7 @@ cargo +1.88.0 check --workspace --locked --all-targets
 | `vexrs-outbox` | `1.88` | `1.88` | `tonic 0.14.6` (via `vexrs-errors`) | pending `1.88.0` CI compile |
 | `vexrs-store` | `1.88` | `1.88` | `tonic 0.14.6` (via `vexrs-errors`) | pending `1.88.0` CI compile |
 | `vexrs-store-postgres` | `1.88` | `1.88` | `tonic 0.14.6` / `icu_* 2.4.0` | pending `1.88.0` CI compile |
+| `vexrs-store-redis` | `1.88` | `1.88` | `tonic 0.14.6` (via `vexrs-server`; `redis 1.2.2` needs `1.85`) | pending `1.88.0` CI compile |
 | `vexrs-cli` | `1.89` (isolated override) | `1.89` | `cedar-policy 4.15.0` (via `vexrs-cedar`) | pending `1.89.0` CI compile |
 | `vexrs-cedar` | `1.89` (isolated override) | `1.89` | `cedar-policy 4.15.0` | pending `1.89.0` CI compile |
 | `notes-server` | `1.88` | `1.88` | `tonic 0.14.6` | pending `1.88.0` CI compile |
