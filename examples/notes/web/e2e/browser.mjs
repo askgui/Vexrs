@@ -116,8 +116,8 @@ async function main() {
     const anonErr = await page.getByTestId("query-error").innerText();
     assert.match(anonErr, /^query-error:16:/);
 
-    // 5. Switch to Admin (bruno) and delete the note successfully
-    await page.getByTestId("select-token").selectOption("demo:bruno:admin");
+    // 5. Switch to Author Admin (ana as admin) and delete the note successfully
+    await page.getByTestId("select-token").selectOption("demo:ana:admin");
     await page.getByText("Browser Note").waitFor();
     await page.locator('[data-testid^="delete-note-"]').first().click();
     await page.getByTestId("action-status").filter({ hasText: "deleted" }).waitFor();
