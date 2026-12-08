@@ -6,8 +6,8 @@ use std::process::Command;
 
 use vexrs_policy::Surface;
 
-const EMBEDDED_POLICY_PROTO: &str = include_str!("../../proto/vexrs/policy/v1/policy.proto");
-const EMBEDDED_COMMON_PROTO: &str = include_str!("../../proto/vexrs/common/v1/common.proto");
+const EMBEDDED_POLICY_PROTO: &str = include_str!("../proto/vexrs/policy/v1/policy.proto");
+const EMBEDDED_COMMON_PROTO: &str = include_str!("../proto/vexrs/common/v1/common.proto");
 
 fn validate_ident(raw: &str, label: &str) -> Result<String, String> {
     let trimmed = raw.trim();
@@ -562,4 +562,25 @@ pub fn run_gen_cedar_schema(
         )
     })?;
     Ok(model.method_count())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn embedded_protos_match_workspace_root() {
+        let root_proto = Path::new(env!("CARGO_MANIFEST_DIR")).join("../proto");
+        if !root_proto.exists() {
+            return;
+        }
+        let root_policy = fs::read_to_string(root_proto.join("vexrs/policy/v1/policy.proto"))
+            .expect("read root policy.proto")
+            .replace("\r\n", "\n");
+        let root_common = fs::read_to_string(root_proto.join("vexrs/common/v1/common.proto"))
+            .expect("read root common.proto")
+            .replace("\r\n", "\n");
+        assert_eq!(EMBEDDED_POLICY_PROTO.replace("\r\n", "\n"), root_policy);
+        assert_eq!(EMBEDDED_COMMON_PROTO.replace("\r\n", "\n"), root_common);
+    }
 }
