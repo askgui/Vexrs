@@ -6,10 +6,10 @@
 
 | Area | Status | What remains |
 |---|---|---|
-| **Pre-release packaging (`0.1.0`)** | Ready | Run `scripts/publish-crates.sh --execute`, `scripts/publish-npm.sh --execute`, and `buf push --exclude-unnamed` ([releasing guide](releasing.md)) |
+| **Crates release (`0.1.0` on crates.io)** | Published | All 14 Rust crates (`0.1.0`, including `vexrs` and `vexrs-cli`) published on `crates.io` ([releasing guide](releasing.md)) |
 | **`JobContext` cryptography (`vexrs-outbox`)** | Implemented | Uses RustCrypto (`sha2`, `hmac`, `zeroize`) with FIPS 180-4 and RFC 4231 test vectors; external review pending |
 | **Postgres RLS adapter (`vexrs-store-postgres`)** | Implemented, *CI pending* | Run the live adversarial suite (`tests/rls_live.rs`, `VEXRS_TEST_POSTGRES_URL`) in the CI `postgres-rls` job |
-| **Redis shared stores (`vexrs-store-redis`)** | Implemented | Implements `IdempotencyStore`, `RateLimiter`, `RoleCache`, and `ReplayGuard` with multi-replica `TestApp` conformance tests (`tests/redis_live.rs`, CI `redis` job) |
+| **Remaining registry releases (`0.1.0`)** | Pending | Publish npm packages (`scripts/publish-npm.sh --execute`) and BSR module (`buf push --exclude-unnamed`) |
 | **Browser end-to-end (`examples/notes/web`)** | Implemented, *CI pending* | Run the Playwright flow in the CI `browser-e2e` job |
 | **MSRV verification ([ADR 029](adr/029-politica-msrv.md))** | *CI pending* | Run the `msrv` job (`rustc 1.88.0`; `1.89.0` for `vexrs-cedar` and `vexrs-cli`) |
 | **Supply-chain audit (`cargo-deny` / `cargo-audit`)** | *CI pending* | Run the `deny` job and review the license allowlist in `deny.toml` |
