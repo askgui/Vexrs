@@ -5,6 +5,7 @@
 mod diff;
 mod gitref;
 mod scaffold;
+mod waiver;
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -35,7 +36,7 @@ USO:
     vexrs check   [--proto <DIR>...] [--demo | --demo-ok] [--report] [--format <text|markdown|json>] [--strict-package] [--engine <cedar>] [--policies <DIR>] [--schema <DIR>] [--deny-warnings] [--review-days <N>]
     vexrs report  [--proto <DIR>...] [--demo | --demo-ok] [--format <text|markdown|json>] [--strict-package]
     vexrs explain <Método> [--proto <DIR>...] [--demo | --demo-ok] [--as <ATOR>] [--scope <ESCOPO>] [--outsider] [--engine <cedar>] [--policies <DIR>] [--schema <DIR>] [--resource-type <TIPO>] [--resource-attr <k=v>]...
-    vexrs diff    (--base <descriptor|proto-dir> --target <descriptor|proto-dir> | --base-ref <REF> [--head-ref <REF>] [--no-merge-base] [--proto-path <DIR>]... [--policies-path <DIR>]) [--engine cedar] [--base-policies <DIR>] [--target-policies <DIR>] [--base-schema <DIR>] [--target-schema <DIR>] [--format <text|markdown|json>] [--json] [--fail-on <opening|review|none>] [--protoc <CAMINHO>]
+    vexrs diff    (--base <descriptor|proto-dir> --target <descriptor|proto-dir> | --base-ref <REF> [--head-ref <REF>] [--no-merge-base] [--proto-path <DIR>]... [--policies-path <DIR>]) [--engine cedar] [--base-policies <DIR>] [--target-policies <DIR>] [--base-schema <DIR>] [--target-schema <DIR>] [--waivers <ARQ>] [--lang <pt|en>] [--format <text|markdown|json>] [--json] [--fail-on <opening|review|none>] [--protoc <CAMINHO>]
     vexrs doctor  [--strict]
     vexrs help
     vexrs --version
@@ -1377,6 +1378,8 @@ struct DiffArgs {
     target_policies: Option<PathBuf>,
     base_schema: Option<PathBuf>,
     target_schema: Option<PathBuf>,
+    waivers: Option<PathBuf>,
+    lang: diff::DiffLang,
     format: ReportFormat,
     fail_on: FailOn,
     protoc: Option<String>,
@@ -1395,6 +1398,8 @@ fn parse_diff_args(args: &[String]) -> Result<DiffArgs, String> {
     let mut target_policies: Option<PathBuf> = None;
     let mut base_schema: Option<PathBuf> = None;
     let mut target_schema: Option<PathBuf> = None;
+    let mut waivers: Option<PathBuf> = None;
+    let mut lang: Option<diff::DiffLang> = None;
     let mut format: Option<ReportFormat> = None;
     let mut json = false;
     let mut fail_on: Option<FailOn> = None;
@@ -1498,6 +1503,31 @@ fn parse_diff_args(args: &[String]) -> Result<DiffArgs, String> {
                 i += 1;
                 let val = args.get(i).ok_or("falta caminho após --target-schema")?;
                 target_schema = Some(PathBuf::from(val));
+            }
+            "--waivers" => {
+                if waivers.is_some() {
+                    return Err("flag repetida `--waivers`".to_string());
+                }
+                i += 1;
+                let val = args.get(i).ok_or("falta caminho após --waivers")?;
+                waivers = Some(PathBuf::from(val));
+            }
+            "--lang" => {
+                if lang.is_some() {
+                    return Err("flag repetida `--lang`".to_string());
+                }
+                i += 1;
+                let val = args.get(i).ok_or("falta valor após --lang")?;
+                lang = Some(match val.to_ascii_lowercase().as_str() {
+                    "pt" | "pt-br" => diff::DiffLang::Pt,
+                    "en" => diff::DiffLang::En,
+                    other => {
+                        return Err(format!(
+                            "idioma inválido para --lang: `{}` (use pt ou en)",
+                            other
+                        ))
+                    }
+                });
             }
             "--format" => {
                 if format.is_some() {
@@ -1613,6 +1643,8 @@ fn parse_diff_args(args: &[String]) -> Result<DiffArgs, String> {
         target_policies,
         base_schema,
         target_schema,
+        waivers,
+        lang: lang.unwrap_or(diff::DiffLang::Pt),
         format: resolved_format,
         fail_on: fail_on.unwrap_or(FailOn::Opening),
         protoc,
@@ -1976,7 +2008,7 @@ fn cmd_diff_in_opt(args: &[String], cwd_opt: Option<&Path>) -> ExitCode {
         (base_model, target_model)
     };
 
-    let report = if parsed.engine_cedar {
+    let mut report = if parsed.engine_cedar {
         let base_snap = match load_diff_cedar_snapshot(
             "--base",
             base_pol_dir.as_deref(),
@@ -2009,10 +2041,42 @@ fn cmd_diff_in_opt(args: &[String], cwd_opt: Option<&Path>) -> ExitCode {
         diff::diff_models(&base_model, &target_model)
     };
 
+    if report.base_violations > 0 || report.target_violations > 0 {
+        eprintln!(
+            "vexrs diff: aviso: modelo com violações estáticas (base={}, alvo={})",
+            report.base_violations, report.target_violations
+        );
+    }
+
+    let waiver_file = if let Some(ref w) = parsed.waivers {
+        if !w.is_file() {
+            eprintln!(
+                "vexrs diff: arquivo de waivers `{}` não encontrado",
+                w.display()
+            );
+            return ExitCode::from(2);
+        }
+        Some(w.clone())
+    } else {
+        let candidate = cwd_opt
+            .map(|c| c.join(".vexrs/waivers.toml"))
+            .unwrap_or_else(|| PathBuf::from(".vexrs/waivers.toml"));
+        candidate.is_file().then_some(candidate)
+    };
+    if let Some(ref wf) = waiver_file {
+        match waiver::load_waivers(wf) {
+            Ok(ws) => report.apply_waivers(&ws),
+            Err(msg) => {
+                eprintln!("vexrs diff: {}", msg);
+                return ExitCode::from(2);
+            }
+        }
+    }
+
     match parsed.format {
         ReportFormat::Json => print!("{}", diff::format_diff_json(&report)),
-        ReportFormat::Markdown => print!("{}", diff::format_diff_markdown(&report)),
-        ReportFormat::Text => print!("{}", report),
+        ReportFormat::Markdown => print!("{}", report.format_markdown(parsed.lang)),
+        ReportFormat::Text => print!("{}", report.format_text(parsed.lang)),
     }
     let failed = match parsed.fail_on {
         FailOn::Opening => report.has_openings(),
@@ -2465,7 +2529,8 @@ message DeleteNoteResponse {}
         let m_target = diff::load_model_from_source(&target_bin, None).unwrap();
         let report = diff::diff_models(&m_base, &m_target);
         assert_eq!(report.methods.len(), 1);
-        assert_eq!(report.opening_count(), 3); // min_role, api_key, engine
+        assert_eq!(report.services.len(), 1);
+        assert_eq!(report.opening_count(), 4); // min_role, api_key, engine, service default_engine_stage
         let text = report.to_string();
         assert!(
             text.contains("min_role: ADMIN_ROLE -> MEMBER [ABERTURA]"),
@@ -2478,11 +2543,16 @@ message DeleteNoteResponse {}
             text
         );
         assert!(text.contains("engine: GATE -> OFF [ABERTURA]"), "{}", text);
-        assert!(text.contains("idempotent: false -> true\n"), "{}", text);
+        assert!(
+            text.contains("idempotent: false -> true [REVISAR]"),
+            "{}",
+            text
+        );
 
         let json_out = diff::format_diff_json(&report);
         assert!(json_out.contains("\"changed_methods\": 1"), "{}", json_out);
-        assert!(json_out.contains("\"openings\": 3"), "{}", json_out);
+        assert!(json_out.contains("\"openings\": 4"), "{}", json_out);
+        assert!(json_out.contains("\"services\":"), "{}", json_out);
         assert!(json_out.contains("\"opening\":true"), "{}", json_out);
 
         let _ = std::fs::remove_dir_all(&tmp);
@@ -3319,6 +3389,39 @@ permit(principal is Vexrs::User, action == Vexrs::Action::"app.api.notes.v1.Note
             "policies".into(),
         ];
         assert_eq!(cmd_diff_in(&args, &tmp), ExitCode::from(1));
+        let _ = std::fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn diff_cli_waiver_flag_and_lang_en() {
+        let tmp = temp_workspace("diff_waiver_lang");
+        let base_proto = write_resource_stage_proto(&tmp.join("base"), "App::Note");
+        let target_proto = write_resource_stage_proto(&tmp.join("target"), "App::Document");
+        let waiver_file = tmp.join("waivers.toml");
+        std::fs::write(
+            &waiver_file,
+            r#"
+[[waiver]]
+method = "app.api.notes.v1.NotesService/UpdateNote"
+field = "engine"
+reason = "Aceito"
+owner = "@sec"
+"#,
+        )
+        .unwrap();
+        let args: Vec<String> = vec![
+            "--base".into(),
+            base_proto.display().to_string(),
+            "--target".into(),
+            target_proto.display().to_string(),
+            "--fail-on".into(),
+            "review".into(),
+            "--waivers".into(),
+            waiver_file.display().to_string(),
+            "--lang".into(),
+            "en".into(),
+        ];
+        assert_eq!(cmd_diff_in(&args, &tmp), ExitCode::SUCCESS);
         let _ = std::fs::remove_dir_all(&tmp);
     }
 }

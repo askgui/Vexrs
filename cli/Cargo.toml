@@ -28,3 +28,6 @@ vexrs-cedar.workspace = true
 vexrs-core.workspace = true
 vexrs-policy.workspace = true
 vexrs-server.workspace = true
+
+[dev-dependencies]
+vexrs-testing.workspace = true

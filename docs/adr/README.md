@@ -4,6 +4,8 @@ An **Architectural Decision Record (ADR)** is a short document capturing a singl
 
 To propose a new decision, copy [`TEMPLATE.md`](TEMPLATE.md) to `NNN-short-title.md` and add it to the appropriate topic section below.
 
+> **Numbering note:** ADR `031` (v0.0.x registry name reservation) was retired and removed as obsolete in commit `0194ed5`; numbering intentionally continues from `032`.
+
 ---
 
 ## Contract & Policy
@@ -40,7 +42,6 @@ To propose a new decision, copy [`TEMPLATE.md`](TEMPLATE.md) to `NNN-short-title
 | [016](016-mensagens-publicas-erro.md) | Mandatory literal `#[public("...")]` error messages | Accepted |
 | [022](022-eventos-decisao-seguranca.md) | Structured `SecurityEventSink` audit events without secrets | Accepted |
 | [023](023-diagnostico-offline-explain.md) | Offline-only `vexrs explain` diagnostics (never an endpoint) | Accepted |
-| [032](032-diagnostico-causal-em-testes.md) | Causal diagnostics in the test harness (three oracles, canaries, counterfactuals) | Proposed |
 
 ## Persistence & Async Jobs
 
@@ -64,3 +65,4 @@ To propose a new decision, copy [`TEMPLATE.md`](TEMPLATE.md) to `NNN-short-title
 | [032](032-diagnostico-causal-em-testes.md) | Diagnóstico causal no harness de testes | Accepted |
 | [033](033-vexrs-diff-como-gate-de-pr.md) | `vexrs diff` as PR gate (exit code, lost policy, Markdown output) | Proposed |
 | [034](034-diff-ref-git-protoc-e-cedar.md) | `vexrs diff`: git refs, `protoc` in CI, semantic Cedar diff | Proposed |
+| [035](035-semantica-completa-waiver-e-governanca-diff.md) | Full `vexrs diff` semantics, versioned waivers, validation & i18n | Proposed |

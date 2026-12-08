@@ -24,7 +24,7 @@
 | **3. Canary isolation** | Implemented (*Postgres live CI pending*) | `TestApp::prove_isolation` with `TenantSeeder`, response body inspection and optional `StoreIsolationProbe` (`DomainLeak` vs `StoreLeak`) |
 | **4. Stage trace** | Implemented | Per-stage pipeline trace behind Cargo feature `diagnostics` in `vexrs-server` (`first_divergent_stage`, zero cost when off) |
 | **5. Counterfactuals** | Implemented | Discrete `Dimension` counterfactuals, `Note::SecurityNotApplied` and `ddmin` under `CounterfactualBudget` |
-| **6. Tooling** | Implemented | `vexrs diff`, `TestApp::assert_monotonic()`, `mutate()` / `TestApp::mutation_score()`, `require_reason_coverage`, `shadow_disagreements()` |
+| **6. Tooling** | Implemented | `vexrs diff` (`--base-ref`, `--engine cedar`, `--waivers`), `TestApp::assert_monotonic()`, `mutate()` / `TestApp::mutation_score()`, `require_reason_coverage`, `shadow_disagreements()` |
 | **7. Domain origin** | Implemented | Optional `#[origin("dominio.regra")]` in `vexrs-errors-derive`, `DomainOrigin` stripped by `StripSourceDetailsLayer`, `Culprit::Domain { origin }` |
 
 ## Post-`v1.0` (Deferred)
