@@ -1,0 +1,125 @@
+// Vexrs: Verified EXposure Rules for Services.
+// This file defines the exposure rules (service, method and field policies) declared next to the contract.
+//
+// Política declarada ao lado do contrato.
+// Regra de ouro: todo enum tem *_UNSPECIFIED = 0 e UNSPECIFIED é ERRO no boot/build.
+//
+// Os números de extensão 50100–50102 são do intervalo interno (50000–99999).
+// Registrar um número no registro global do Protobuf antes da v1.0 (ADR-009).
+syntax = "proto3";
+
+package vexrs.policy.v1;
+
+import "google/protobuf/descriptor.proto";
+
+extend google.protobuf.ServiceOptions {
+  ServicePolicy service = 50100;
+}
+
+extend google.protobuf.MethodOptions {
+  MethodPolicy method = 50101;
+}
+
+extend google.protobuf.FieldOptions {
+  FieldPolicy field = 50102;
+}
+
+enum Surface {
+  SURFACE_UNSPECIFIED = 0;
+  API = 1;
+  PORTAL = 2;
+  ADMIN = 3;
+  INTERNAL = 4;
+}
+
+enum Auth {
+  AUTH_UNSPECIFIED = 0;
+  REQUIRED = 1;
+  ANONYMOUS = 2;
+}
+
+enum Scope {
+  SCOPE_UNSPECIFIED = 0;
+  TENANT = 1;
+  ORGANIZATION = 2;
+  USER = 3;
+  RESOURCE = 4;
+  NONE = 5;
+}
+
+enum Role {
+  ROLE_UNSPECIFIED = 0;
+  MEMBER = 1;
+  ADMIN_ROLE = 2;
+  // Só na superfície ADMIN (invariante I11).
+  PLATFORM_ADMIN = 3;
+}
+
+enum ApiKeyAccess {
+  API_KEY_UNSPECIFIED = 0;
+  ALLOWED = 1;
+  DENIED = 2;
+}
+
+enum RateKey {
+  RATE_KEY_UNSPECIFIED = 0;
+  BY_IP = 1;
+  BY_ACTOR = 2;
+  BY_TENANT = 3;
+}
+
+// Em quais pontos o motor de autorização é consultado (ADR-030).
+enum EngineStage {
+  // ERRO quando o projeto optou pelo motor (I14).
+  ENGINE_STAGE_UNSPECIFIED = 0;
+  // Sem motor: só o .proto decide.
+  ENGINE_OFF = 1;
+  // Decisão grossa no portão.
+  ENGINE_GATE = 2;
+  // Decisão fina no domínio.
+  ENGINE_RESOURCE = 3;
+  // Os dois estágios.
+  ENGINE_GATE_AND_RESOURCE = 4;
+}
+
+message EnginePolicy {
+  EngineStage stage = 1;
+  // Tipo Cedar do recurso, ex.: "App::Note". Obrigatório quando o estágio
+  // inclui RESOURCE (I14). Ignorado em GATE (o recurso é a entidade de escopo).
+  string resource_type = 2;
+}
+
+message RateLimit {
+  uint32 requests = 1;
+  uint32 per_seconds = 2;
+  RateKey key = 3;
+}
+
+message ServicePolicy {
+  Surface surface = 1;
+  // Herdado por métodos que omitem `scope`.
+  Scope default_scope = 2;
+  // Herdado por métodos que omitem `engine` (mesma regra de default_scope).
+  EngineStage default_engine_stage = 3;
+}
+
+message MethodPolicy {
+  Auth auth = 1;
+  Scope scope = 2;
+  // Obrigatório em todo método com auth: REQUIRED, leitura inclusive (I8).
+  Role min_role = 3;
+  // Obrigatório em métodos REQUIRED: só ALLOWED explícito libera API key (I2).
+  ApiKeyAccess api_key = 4;
+  bool idempotent = 5;
+  RateLimit rate = 6;
+  // Metadado para retry/cache no cliente. NÃO dispensa min_role.
+  bool read_only = 7;
+  EnginePolicy engine = 8;
+}
+
+// Marca um campo de requisição como "alvo da operação", não identidade do chamador.
+message FieldPolicy {
+  bool target = 1;
+  // Obrigatório quando target = true (I12).
+  string reason = 2;
+}
