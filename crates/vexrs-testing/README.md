@@ -1,7 +1,6 @@
 # vexrs-testing
 
-> **Pré-lançamento (`0.0.x`).** Esta versão reserva o nome do crate. A API é instável e
-> pode mudar sem aviso até a `v1.0`. Veja o [repositório](https://github.com/askgui/Vexrs).
+> **Pre-release (`0.1.0`).** The API is unstable and may change without notice until `v1.0`. See the [repository](https://github.com/askgui/Vexrs).
 
 Security test harness and conformance assertions for [Vexrs](https://github.com/askgui/Vexrs):
 

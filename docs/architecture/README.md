@@ -3,7 +3,7 @@
 > **Rust + TypeScript framework for the front-end / back-end RPC boundary.** Single `.proto` contract, access policy declared next to each method, server-resolved identity, and compile/boot checks that refuse to start when the policy is incomplete.
 > *"Verified" means checked automatically at build, boot, and test time. It is not a formal proof.*
 
-**Stage:** Pre-`v1.0` (`0.0.x` preview releases; API unstable). The core Rust crates, TypeScript packages, CLI, and conformance suite are implemented. First CI runs (MSRV, supply-chain audit, live Postgres RLS, browser end-to-end) and an external security review are tracked on the [Roadmap](../roadmap.md).
+**Stage:** Pre-`v1.0` (`0.1.0` preview release; API unstable). The core Rust crates, TypeScript packages, CLI, and conformance suite are implemented. First CI runs (MSRV, supply-chain audit, live Postgres RLS, browser end-to-end) and an external security review are tracked on the [Roadmap](../roadmap.md).
 
 ## The Name
 

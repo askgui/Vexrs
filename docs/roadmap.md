@@ -1,12 +1,12 @@
 # Vexrs Roadmap
 
-> **Current stage:** Pre-`v1.0` (`0.0.x` preview releases; API unstable, not for production use). Core Rust crates, RustCrypto-backed `JobContext`, `vexrs-store-postgres`, the opt-in `vexrs-cedar` engine, TypeScript packages, `examples/notes/web`, the CLI, and the conformance suite (`C-001`..`C-020`) are implemented. Rows marked *CI pending* are implemented and wired into CI, but have not had their first full run yet.
+> **Current stage:** Pre-`v1.0` (`0.1.0` preview release; API unstable, not for production use). Core Rust crates, RustCrypto-backed `JobContext`, `vexrs-store-postgres`, `vexrs-store-redis`, the opt-in `vexrs-cedar` engine, TypeScript packages, `examples/notes/web`, the CLI, and the conformance suite (`C-001`..`C-020`) are implemented. Rows marked *CI pending* are implemented and wired into CI, but have not had their first full run yet.
 
 ## Pre-`v1.0` Release Gates
 
 | Area | Status | What remains |
 |---|---|---|
-| **Pre-release packaging (`0.0.x`)** | Ready | Run `scripts/publish-crates.sh --execute`, `scripts/publish-npm.sh --execute`, and `buf push --exclude-unnamed` ([releasing guide](releasing.md)) |
+| **Pre-release packaging (`0.1.0`)** | Ready | Run `scripts/publish-crates.sh --execute`, `scripts/publish-npm.sh --execute`, and `buf push --exclude-unnamed` ([releasing guide](releasing.md)) |
 | **`JobContext` cryptography (`vexrs-outbox`)** | Implemented | Uses RustCrypto (`sha2`, `hmac`, `zeroize`) with FIPS 180-4 and RFC 4231 test vectors; external review pending |
 | **Postgres RLS adapter (`vexrs-store-postgres`)** | Implemented, *CI pending* | Run the live adversarial suite (`tests/rls_live.rs`, `VEXRS_TEST_POSTGRES_URL`) in the CI `postgres-rls` job |
 | **Redis shared stores (`vexrs-store-redis`)** | Implemented | Implements `IdempotencyStore`, `RateLimiter`, `RoleCache`, and `ReplayGuard` with multi-replica `TestApp` conformance tests (`tests/redis_live.rs`, CI `redis` job) |

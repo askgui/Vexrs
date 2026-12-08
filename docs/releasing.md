@@ -1,6 +1,6 @@
 # Guia de Publicação (`releasing`)
 
-Este documento descreve o procedimento manual para publicar artefatos (`0.0.x` e futuros releases) do Vexrs no **crates.io**, **npm** e **Buf Schema Registry (BSR)**.
+Este documento descreve o procedimento manual para publicar artefatos (`0.1.0` e futuros releases) do Vexrs no **crates.io**, **npm** e **Buf Schema Registry (BSR)**.
 
 > **Nota de segurança:** nunca grave, imprima ou commite tokens (`CARGO_REGISTRY_TOKEN`, `NPM_TOKEN`, `BUF_TOKEN`). Forneça-os apenas via variáveis de ambiente ou sessões locais autenticadas na hora de publicar.
 
@@ -50,9 +50,10 @@ Ordem aplicada pelo script:
 8. `vexrs-server`
 9. `vexrs-testing`
 10. `vexrs-store-postgres`
-11. `vexrs-cedar`
-12. `vexrs-cli`
-13. `vexrs`
+11. `vexrs-store-redis`
+12. `vexrs-cedar`
+13. `vexrs-cli`
+14. `vexrs`
 
 Em caso de limite de taxa (HTTP 429), o script aguarda e tenta novamente automaticamente. Se interromper em algum crate, retome do ponto exato com:
 
