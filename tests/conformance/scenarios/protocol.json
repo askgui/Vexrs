@@ -1,0 +1,367 @@
+{
+  "schema_version": 1,
+  "suite_version": "1.0.0",
+  "protocol_version": "1",
+  "area": "protocol",
+  "scenarios": [
+    {
+      "id": "C-021",
+      "name": "incompatible_protocol_version_rejected_before_auth",
+      "description": {
+        "en": "An unsupported x-vexrs-version header is rejected with FailedPrecondition before authentication, returning supported version.",
+        "pt": "Versão incompatível em x-vexrs-version devolve FailedPrecondition antes da autenticação."
+      },
+      "status": "active",
+      "introduced_in": "1.0.0",
+      "subject": "server",
+      "tier": ["W"],
+      "requires": ["core"],
+      "profile": "default",
+      "given": {},
+      "when": {
+        "action": "call",
+        "method": "app.api.conf.v1.ConfService/Echo",
+        "credentials": [],
+        "headers": {
+          "x-vexrs-version": "99"
+        }
+      },
+      "then": {
+        "grpc_status": "FailedPrecondition",
+        "required_headers": {
+          "x-vexrs-version": "1"
+        }
+      }
+    },
+    {
+      "id": "C-022",
+      "name": "missing_protocol_version_treated_as_v1",
+      "description": {
+        "en": "Requests omitting x-vexrs-version are treated as protocol version 1 and receive x-vexrs-version: 1 in response headers.",
+        "pt": "Ausência de x-vexrs-version é tratada como versão 1 e a resposta inclui x-vexrs-version: 1."
+      },
+      "status": "active",
+      "introduced_in": "1.0.0",
+      "subject": "server",
+      "tier": ["W"],
+      "requires": ["core"],
+      "profile": "default",
+      "given": {},
+      "when": {
+        "action": "call",
+        "method": "app.api.conf.v1.ConfService/Echo",
+        "credentials": ["bearer_a"],
+        "context": "org_a/ten_a"
+      },
+      "then": {
+        "grpc_status": "Ok",
+        "required_headers": {
+          "x-vexrs-version": "1"
+        }
+      }
+    },
+    {
+      "id": "C-023",
+      "name": "first_wins_selects_credential_by_canonical_precedence",
+      "description": {
+        "en": "In CredentialMode::FirstWins, x-api-key takes precedence over Authorization: Bearer.",
+        "pt": "Em first_wins, a credencial é escolhida pela ordem canônica (x-api-key antes de Bearer)."
+      },
+      "status": "active",
+      "introduced_in": "1.0.0",
+      "subject": "server",
+      "tier": ["W"],
+      "requires": ["core"],
+      "profile": "credentials-first-wins",
+      "given": {
+        "credential_mode": "first_wins"
+      },
+      "when": {
+        "action": "call",
+        "method": "app.api.conf.v1.ConfService/Echo",
+        "credentials": ["api_key_valid", "bearer_a"],
+        "context": "org_a/ten_a"
+      },
+      "then": {
+        "grpc_status": "Ok",
+        "body_assertions": {
+          "effective_actor": "key_conf_valid"
+        }
+      }
+    },
+    {
+      "id": "C-024",
+      "name": "invalid_idempotency_key_rejected_with_invalid_argument",
+      "description": {
+        "en": "An idempotency-key outside 8-64 safe ASCII characters is rejected with InvalidArgument.",
+        "pt": "Chave de idempotência fora de 8-64 caracteres ASCII seguros devolve InvalidArgument."
+      },
+      "status": "active",
+      "introduced_in": "1.0.0",
+      "subject": "server",
+      "tier": ["W"],
+      "requires": ["core"],
+      "profile": "default",
+      "given": {},
+      "when": {
+        "action": "call",
+        "method": "app.api.conf.v1.ConfService/CreateIdem",
+        "credentials": ["bearer_a"],
+        "context": "org_a/ten_a",
+        "headers": {
+          "idempotency-key": "abc"
+        }
+      },
+      "then": {
+        "grpc_status": "InvalidArgument"
+      }
+    },
+    {
+      "id": "C-025",
+      "name": "inflight_duplicate_idempotency_returns_aborted_with_retry_after",
+      "description": {
+        "en": "Concurrent duplicate call with the same idempotency-key while the first is still in flight returns Aborted with retry-after.",
+        "pt": "Duplicata em andamento devolve Aborted com retry-after."
+      },
+      "status": "active",
+      "introduced_in": "1.0.0",
+      "subject": "server",
+      "tier": ["W", "E"],
+      "requires": ["core", "events"],
+      "profile": "default",
+      "given": {},
+      "when": {
+        "action": "call",
+        "method": "app.api.conf.v1.ConfService/CreateIdem",
+        "credentials": ["bearer_a"],
+        "context": "org_a/ten_a",
+        "headers": {
+          "idempotency-key": "inflight_key_001"
+        },
+        "body": {
+          "payload": "inflight_hold"
+        },
+        "concurrent_inflight": true,
+        "repeat": 2
+      },
+      "then": {
+        "per_call_grpc_status": ["Ok", "Aborted"],
+        "grpc_status": "Aborted",
+        "reason_code": "IDEMPOTENCY_CONFLICT",
+        "event_decision": "deny",
+        "required_headers_last_call": {
+          "retry-after": "<present>"
+        }
+      }
+    },
+    {
+      "id": "C-026",
+      "name": "internal_error_returns_generic_message_and_strips_source_details",
+      "description": {
+        "en": "Internal errors return the fixed generic public message and never expose x-vexrs-source-details-bin.",
+        "pt": "Erro Internal devolve mensagem pública genérica e remove x-vexrs-source-details-bin."
+      },
+      "status": "active",
+      "introduced_in": "1.0.0",
+      "subject": "server",
+      "tier": ["W"],
+      "requires": ["core"],
+      "profile": "default",
+      "given": {},
+      "when": {
+        "action": "call",
+        "method": "app.api.conf.v1.ConfService/FailInternal",
+        "credentials": ["bearer_a"],
+        "context": "org_a/ten_a"
+      },
+      "then": {
+        "grpc_status": "Internal",
+        "forbidden_headers": ["x-vexrs-source-details-bin"],
+        "grpc_message_equals": "internal error",
+        "grpc_message_not_contains": ["SECRET_SQL_LEAK", "topsecret", "table=users"]
+      }
+    },
+    {
+      "id": "C-027",
+      "name": "store_unavailable_fail_closed_returns_unavailable",
+      "description": {
+        "en": "When IdempotencyStore fails under StoreFailurePolicy::FailClosed, the gate denies with Unavailable and emits STORE_UNAVAILABLE.",
+        "pt": "Store indisponível em FailClosed nega com Unavailable e emite STORE_UNAVAILABLE."
+      },
+      "status": "active",
+      "introduced_in": "1.0.0",
+      "subject": "server",
+      "tier": ["W", "E"],
+      "requires": ["core", "events", "store-failure-injection"],
+      "profile": "store-fail-closed",
+      "given": {
+        "store_failure_policy": "fail_closed"
+      },
+      "when": {
+        "action": "call",
+        "method": "app.api.conf.v1.ConfService/CreateIdem",
+        "credentials": ["bearer_a"],
+        "context": "org_a/ten_a",
+        "headers": {
+          "idempotency-key": "store_fail_key_01"
+        }
+      },
+      "then": {
+        "grpc_status": "Unavailable",
+        "reason_code": "STORE_UNAVAILABLE",
+        "event_decision": "deny"
+      }
+    },
+    {
+      "id": "C-028",
+      "name": "store_unavailable_fail_open_allows_and_emits_event",
+      "description": {
+        "en": "When IdempotencyStore fails under StoreFailurePolicy::FailOpen, the gate allows the request and emits STORE_UNAVAILABLE.",
+        "pt": "Store indisponível em FailOpen permite a requisição e registra STORE_UNAVAILABLE."
+      },
+      "status": "active",
+      "introduced_in": "1.0.0",
+      "subject": "server",
+      "tier": ["W", "E"],
+      "requires": ["core", "events", "store-failure-injection"],
+      "profile": "store-fail-open",
+      "given": {
+        "store_failure_policy": "fail_open"
+      },
+      "when": {
+        "action": "call",
+        "method": "app.api.conf.v1.ConfService/CreateIdem",
+        "credentials": ["bearer_a"],
+        "context": "org_a/ten_a",
+        "headers": {
+          "idempotency-key": "store_fail_key_02"
+        }
+      },
+      "then": {
+        "grpc_status": "Ok",
+        "reason_code": "STORE_UNAVAILABLE",
+        "event_decision": "allow"
+      }
+    },
+    {
+      "id": "C-029",
+      "name": "missing_client_ip_on_by_ip_rate_limit_fails_closed",
+      "description": {
+        "en": "When a ByIp rate-limited method receives no trusted client IP, the gate fails closed with Internal and CLIENT_IP_UNAVAILABLE.",
+        "pt": "Ausência de IP confiável em rate limit ByIp falha fechado com Internal e CLIENT_IP_UNAVAILABLE."
+      },
+      "status": "active",
+      "introduced_in": "1.0.0",
+      "subject": "server",
+      "tier": ["W", "E"],
+      "requires": ["core", "events"],
+      "profile": "missing-ip",
+      "given": {},
+      "when": {
+        "action": "call",
+        "method": "app.api.conf.v1.ConfService/WithRate",
+        "credentials": []
+      },
+      "then": {
+        "grpc_status": "Internal",
+        "reason_code": "CLIENT_IP_UNAVAILABLE",
+        "event_decision": "deny"
+      }
+    },
+    {
+      "id": "C-030",
+      "name": "grpc_web_cors_preflight_denies_unlisted_origin_by_default",
+      "description": {
+        "en": "CORS preflight requests do not receive access-control-allow-origin by default when no allowed origins are configured.",
+        "pt": "Pré-voo CORS gRPC-Web nega origens não configuradas por padrão."
+      },
+      "status": "active",
+      "introduced_in": "1.0.0",
+      "subject": "server",
+      "tier": ["W"],
+      "requires": ["core", "cors"],
+      "profile": "default",
+      "adapters": ["wire"],
+      "given": {},
+      "when": {
+        "action": "preflight",
+        "transport": "grpc-web",
+        "method": "app.api.conf.v1.ConfService/Echo",
+        "headers": {
+          "origin": "https://evil.example",
+          "access-control-request-method": "POST"
+        }
+      },
+      "then": {
+        "forbidden_headers": ["access-control-allow-origin"]
+      }
+    },
+    {
+      "id": "C-031",
+      "name": "grpc_web_cors_preflight_allows_configured_origin",
+      "description": {
+        "en": "CORS preflight allows a configured origin and returns access-control-allow-origin.",
+        "pt": "Pré-voo CORS gRPC-Web libera origem explicitamente configurada."
+      },
+      "status": "active",
+      "introduced_in": "1.0.0",
+      "subject": "server",
+      "tier": ["W"],
+      "requires": ["core", "cors"],
+      "profile": "cors-restricted",
+      "adapters": ["wire"],
+      "given": {},
+      "when": {
+        "action": "preflight",
+        "transport": "grpc-web",
+        "method": "app.api.conf.v1.ConfService/Echo",
+        "headers": {
+          "origin": "http://localhost:5173",
+          "access-control-request-method": "POST"
+        }
+      },
+      "then": {
+        "required_headers": {
+          "access-control-allow-origin": "http://localhost:5173"
+        }
+      }
+    },
+    {
+      "id": "C-032",
+      "name": "grpc_web_post_exposes_vexrs_headers",
+      "description": {
+        "en": "gRPC-Web POST succeeds over HTTP/1.1 with allowed origin and exposes Vexrs protocol headers.",
+        "pt": "Requisição gRPC-Web sobre HTTP/1.1 retorna x-vexrs-version e access-control-allow-origin."
+      },
+      "status": "active",
+      "introduced_in": "1.0.0",
+      "subject": "server",
+      "tier": ["W"],
+      "requires": ["core", "grpc-web", "cors"],
+      "profile": "cors-restricted",
+      "adapters": ["wire"],
+      "given": {},
+      "when": {
+        "action": "call",
+        "transport": "grpc-web",
+        "method": "app.api.conf.v1.ConfService/Echo",
+        "credentials": ["bearer_a"],
+        "context": "org_a/ten_a",
+        "headers": {
+          "origin": "http://localhost:5173"
+        }
+      },
+      "then": {
+        "grpc_status": "Ok",
+        "required_headers": {
+          "access-control-allow-origin": "http://localhost:5173",
+          "x-vexrs-version": "1"
+        },
+        "body_assertions": {
+          "effective_actor": "usr_a",
+          "effective_tenant": "ten_a"
+        }
+      }
+    }
+  ]
+}

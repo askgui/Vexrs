@@ -1,0 +1,303 @@
+{
+  "schema_version": 1,
+  "suite_version": "1.0.0",
+  "protocol_version": "1",
+  "area": "engine",
+  "scenarios": [
+    {
+      "id": "C-011",
+      "name": "engine_gate_denies_by_abac_rule",
+      "description": {
+        "en": "Authorization engine denies in GATE stage based on tenant attribute (ENGINE_DENIED).",
+        "pt": "Motor nega no estágio GATE por regra ABAC."
+      },
+      "status": "active",
+      "introduced_in": "1.0.0",
+      "subject": "server",
+      "tier": ["W", "E"],
+      "requires": ["core", "events", "engine"],
+      "profile": "engine-gate-free",
+      "given": {
+        "engine_stage": "GATE",
+        "enforcement": "enforce"
+      },
+      "when": {
+        "action": "call",
+        "method": "app.api.conf.v1.EngineService/GatePaid",
+        "credentials": ["bearer_admin"],
+        "context": "org_a/ten_a"
+      },
+      "then": {
+        "grpc_status": "PermissionDenied",
+        "reason_code": "ENGINE_DENIED",
+        "event_layer": "engine:gate",
+        "event_decision": "deny"
+      }
+    },
+    {
+      "id": "C-012",
+      "name": "static_proto_rule_denies_before_engine",
+      "description": {
+        "en": "Static .proto policy (min_role) denies before consulting the authorization engine.",
+        "pt": "Regra estática do .proto nega antes de consultar o motor."
+      },
+      "status": "active",
+      "introduced_in": "1.0.0",
+      "subject": "server",
+      "tier": ["W", "E"],
+      "requires": ["core", "events", "engine"],
+      "profile": "engine-gate-free",
+      "given": {
+        "engine_stage": "GATE"
+      },
+      "when": {
+        "action": "call",
+        "method": "app.api.conf.v1.EngineService/GatePaid",
+        "credentials": ["bearer_member"],
+        "context": "org_a/ten_a"
+      },
+      "then": {
+        "grpc_status": "PermissionDenied",
+        "reason_code": "INSUFFICIENT_ROLE",
+        "event_decision": "deny",
+        "forbidden_event_layers_prefix": ["engine:"]
+      }
+    },
+    {
+      "id": "C-013",
+      "name": "engine_runtime_eval_error_fails_closed",
+      "description": {
+        "en": "Policy runtime evaluation error fails closed with Internal and ENGINE_ERROR.",
+        "pt": "Erro de avaliação em runtime na política falha fechado."
+      },
+      "status": "active",
+      "introduced_in": "1.0.0",
+      "subject": "server",
+      "tier": ["W", "E"],
+      "requires": ["core", "events", "engine"],
+      "profile": "engine-eval-error",
+      "given": {
+        "engine_stage": "GATE"
+      },
+      "when": {
+        "action": "call",
+        "method": "app.api.conf.v1.EngineService/RuntimeEvalError",
+        "credentials": ["bearer_member"],
+        "context": "org_a/ten_a"
+      },
+      "then": {
+        "grpc_status": "Internal",
+        "reason_code": "ENGINE_ERROR",
+        "event_decision": "deny"
+      }
+    },
+    {
+      "id": "C-014",
+      "name": "entity_provider_failure_fails_closed",
+      "description": {
+        "en": "EntityProvider failure fails closed with Internal and ENGINE_ERROR.",
+        "pt": "Erro no EntityProvider falha fechado."
+      },
+      "status": "active",
+      "introduced_in": "1.0.0",
+      "subject": "server",
+      "tier": ["W", "E"],
+      "requires": ["core", "events", "engine"],
+      "profile": "engine-provider-failure",
+      "given": {
+        "engine_stage": "GATE"
+      },
+      "when": {
+        "action": "call",
+        "method": "app.api.conf.v1.EngineService/GatePaid",
+        "credentials": ["bearer_admin"],
+        "context": "org_a/ten_a"
+      },
+      "then": {
+        "grpc_status": "Internal",
+        "reason_code": "ENGINE_ERROR",
+        "event_decision": "deny"
+      }
+    },
+    {
+      "id": "C-015",
+      "name": "cedar_forbid_always_overrides_permit",
+      "description": {
+        "en": "In Cedar policies, an explicit forbid always overrides a matching permit.",
+        "pt": "No Cedar, forbid sempre vence permit."
+      },
+      "status": "active",
+      "introduced_in": "1.0.0",
+      "subject": "server",
+      "tier": ["W", "E"],
+      "requires": ["core", "events", "engine", "engine:cedar"],
+      "profile": "engine-gate-free",
+      "given": {
+        "engine_stage": "GATE"
+      },
+      "when": {
+        "action": "call",
+        "method": "app.api.conf.v1.EngineService/ForbidWins",
+        "credentials": ["bearer_member"],
+        "context": "org_a/ten_a"
+      },
+      "then": {
+        "grpc_status": "PermissionDenied",
+        "reason_code": "ENGINE_DENIED",
+        "event_layer": "engine:gate",
+        "event_decision": "deny"
+      }
+    },
+    {
+      "id": "C-016",
+      "name": "engine_cannot_bypass_tenant_membership_isolation",
+      "description": {
+        "en": "Scope membership isolation is invariant: an outsider is denied even when engine policies broadly permit.",
+        "pt": "Isolamento de escopo é invariante mesmo com política de permit amplo no motor."
+      },
+      "status": "active",
+      "introduced_in": "1.0.0",
+      "subject": "server",
+      "tier": ["W", "E"],
+      "requires": ["core", "events", "engine"],
+      "profile": "engine-resource",
+      "given": {
+        "engine_stage": "RESOURCE"
+      },
+      "when": {
+        "action": "call",
+        "method": "app.api.conf.v1.EngineService/UpdateNote",
+        "credentials": ["bearer_outsider"],
+        "context": "org_a/ten_a"
+      },
+      "then": {
+        "grpc_status": "PermissionDenied",
+        "reason_code": "NOT_A_MEMBER",
+        "event_decision": "deny",
+        "forbidden_event_layers_prefix": ["engine:"]
+      }
+    },
+    {
+      "id": "C-017",
+      "name": "cedar_reserved_resource_attribute_rejected",
+      "description": {
+        "en": "Controlled resource attributes (such as 'tenant') cannot be overridden by CedarResource::attrs().",
+        "pt": "Atributos controlados não aceitam override nem nome reservado em recurso Cedar."
+      },
+      "status": "active",
+      "introduced_in": "1.0.0",
+      "subject": "server",
+      "tier": ["W", "E"],
+      "requires": ["core", "events", "engine", "engine:cedar"],
+      "profile": "engine-reserved-attr",
+      "adapters": ["rust"],
+      "given": {
+        "engine_stage": "RESOURCE"
+      },
+      "when": {
+        "action": "call",
+        "method": "app.api.conf.v1.EngineService/UpdateNote",
+        "credentials": ["bearer_member"],
+        "context": "org_a/ten_a",
+        "body": {
+          "reserved_attr": true
+        }
+      },
+      "then": {
+        "grpc_status": "Internal",
+        "reason_code": "ENGINE_ERROR",
+        "event_decision": "deny"
+      }
+    },
+    {
+      "id": "C-018",
+      "name": "resource_handler_forgetting_authz_check_fails_closed_and_not_cached",
+      "description": {
+        "en": "A RESOURCE-stage handler that succeeds without calling authz().check() fails closed (ENGINE_NOT_CONSULTED) and is not cached by idempotency.",
+        "pt": "Handler RESOURCE que conclui sem consultar authz falha fechado e não grava cache de idempotência."
+      },
+      "status": "active",
+      "introduced_in": "1.0.0",
+      "subject": "server",
+      "tier": ["W", "E"],
+      "requires": ["core", "events", "engine"],
+      "profile": "engine-forgot-check",
+      "given": {
+        "engine_stage": "RESOURCE"
+      },
+      "when": {
+        "action": "call",
+        "method": "app.api.conf.v1.EngineService/UpdateNote",
+        "credentials": ["bearer_member"],
+        "context": "org_a/ten_a",
+        "headers": {
+          "idempotency-key": "c018_idem_key"
+        },
+        "repeat": 2
+      },
+      "then": {
+        "per_call_grpc_status": ["Internal", "Internal"],
+        "grpc_status": "Internal",
+        "reason_code": "ENGINE_NOT_CONSULTED",
+        "event_decision": "deny",
+        "forbidden_headers": ["x-vexrs-idempotent-replay"]
+      }
+    },
+    {
+      "id": "C-019",
+      "name": "boot_fails_closed_on_active_engine_without_registered_engine",
+      "description": {
+        "en": "Server boot fails closed (invariant I15) when a method declares an active engine stage without a registered engine or covering policy.",
+        "pt": "Startup falha fechado (I15) se método declara engine ativo sem motor ou política cobrindo action."
+      },
+      "status": "active",
+      "introduced_in": "1.0.0",
+      "subject": "server",
+      "tier": ["B"],
+      "requires": ["core", "engine"],
+      "profile": "engine-misconfigured",
+      "given": {
+        "engine_stage": "GATE"
+      },
+      "when": {
+        "action": "boot"
+      },
+      "then": {
+        "boot": {
+          "expect_failure": true,
+          "invariant": "I15"
+        }
+      }
+    },
+    {
+      "id": "C-020",
+      "name": "shadow_mode_logs_engine_shadow_without_blocking",
+      "description": {
+        "en": "Shadow enforcement mode records an engine:shadow denial event without blocking the request.",
+        "pt": "Modo sombra registra engine:shadow e não bloqueia a requisição."
+      },
+      "status": "active",
+      "introduced_in": "1.0.0",
+      "subject": "server",
+      "tier": ["W", "E"],
+      "requires": ["core", "events", "engine", "engine:shadow"],
+      "profile": "engine-shadow",
+      "given": {
+        "engine_stage": "GATE",
+        "enforcement": "shadow"
+      },
+      "when": {
+        "action": "call",
+        "method": "app.api.conf.v1.EngineService/GatePaid",
+        "credentials": ["bearer_admin"],
+        "context": "org_a/ten_a"
+      },
+      "then": {
+        "grpc_status": "Ok",
+        "reason_code": "ENGINE_DENIED",
+        "event_layer": "engine:shadow",
+        "event_decision": "deny"
+      }
+    }
+  ]
+}
