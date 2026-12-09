@@ -1,0 +1,26 @@
+syntax = "proto3";
+
+package app.internal.conf.v1;
+
+import "vexrs/policy/v1/policy.proto";
+
+service InternalService {
+  option (vexrs.policy.v1.service) = {
+    surface: INTERNAL
+    default_scope: NONE
+    default_engine_stage: ENGINE_OFF
+  };
+
+  rpc Sync(SyncRequest) returns (SyncResponse) {
+    option (vexrs.policy.v1.method) = {
+      auth: REQUIRED
+      min_role: MEMBER
+      api_key: DENIED
+      read_only: true
+    };
+  }
+}
+
+message SyncRequest {}
+
+message SyncResponse {}

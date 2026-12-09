@@ -35,6 +35,8 @@ use vexrs_server::{
     StripSourceDetailsService, Vexrs, VexrsBuilder, VexrsGateLayer, VexrsGateService,
 };
 
+#[cfg(feature = "conformance")]
+pub mod conformance;
 mod isolation;
 mod mutate;
 mod sweep;

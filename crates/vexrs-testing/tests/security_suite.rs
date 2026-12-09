@@ -1,8 +1,11 @@
-//! Security and protocol conformance suite (`C-001`..`C-010`).
+//! Security and protocol conformance suite (`C-001`..`C-010`, `C-021`..`C-029` via `vexrs-testing` adapter)
+//! plus Rust-only framework guarantees (`explain`, `RoleCache` invalidation, cross-actor idempotency,
+//! and `StripSourceDetailsLayer` across all 16 gRPC codes).
 
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 use std::convert::Infallible;
 use std::future::Ready;
+use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::task::{Context, Poll};
@@ -11,29 +14,54 @@ use http::{Request, Response, StatusCode};
 use tower_service::Service;
 use vexrs_core::{headers, Actor, AuthorizedState, OrganizationId, Role, TenantId, UserId};
 use vexrs_errors::{Code, VexrsError};
-use vexrs_policy::{
-    demo, ApiKeyAccess, Auth, ExplainRequest, MethodInfo, MinRole, PolicyModel, RateKey, RateLimit,
-    Scope, ServiceInfo, ServicePolicy, SimulatedActor, Surface,
-};
+use vexrs_policy::{demo, ExplainRequest, MinRole, PolicyModel, Scope};
 use vexrs_server::{
     AuthError, Authenticator, BoxFuture, CachedContextResolver, ContextResolver, CredentialKind,
-    HeaderView, Principal, ReasonCode, RequestExt, RequestedContext, Vexrs,
+    HeaderView, Principal, RequestExt, RequestedContext, Vexrs,
 };
+use vexrs_testing::conformance::{run_inprocess_suite, InProcessOptions, VerdictStatus};
 use vexrs_testing::TestApp;
 
-#[derive(Debug, thiserror::Error, VexrsError)]
-enum NotesDomainError {
-    #[error("note {id} belongs to another tenant; query SELECT * FROM notes")]
-    #[code(NotFound)]
-    #[public("nota não encontrada")]
-    NotFound { id: String },
+fn conformance_root() -> PathBuf {
+    PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .parent()
+        .unwrap()
+        .parent()
+        .unwrap()
+        .join("tests")
+        .join("conformance")
+}
+
+#[tokio::test]
+async fn inprocess_adapter_passes_core_and_protocol_conformance_scenarios() {
+    let mut opts = InProcessOptions::from_conformance_root(&conformance_root());
+    opts.area_filter = Some(
+        ["core", "protocol"]
+            .into_iter()
+            .map(str::to_string)
+            .collect(),
+    );
+    opts.capabilities = ["core", "events", "store-failure-injection"]
+        .into_iter()
+        .map(str::to_string)
+        .collect();
+
+    let report = run_inprocess_suite(&opts).await.expect("run conformance");
+    assert!(
+        report.is_clean(),
+        "in-process conformance failures: {:?}",
+        report
+            .results
+            .iter()
+            .filter(|r| matches!(r.status, VerdictStatus::Fail | VerdictStatus::Skipped))
+            .collect::<Vec<_>>()
+    );
+    assert!(report.summary.pass >= 17);
 }
 
 #[derive(Clone, Default)]
 struct NotesRouter {
-    notes_owner_tenant: Arc<Mutex<HashMap<String, String>>>,
     create_calls: Arc<AtomicUsize>,
-    last_actor: Arc<Mutex<Option<String>>>,
 }
 
 impl Service<Request<tonic::body::Body>> for NotesRouter {
@@ -49,46 +77,16 @@ impl Service<Request<tonic::body::Body>> for NotesRouter {
         let path = req.uri().path().to_string();
         let tonic_req = tonic::Request::from_http(req);
 
-        match path.as_str() {
-            "/app.api.notes.v1.NotesService/CreateNote" => {
-                let tenant = tonic_req.tenant().unwrap();
-                let actor = tonic_req.actor().unwrap();
-                self.create_calls.fetch_add(1, Ordering::SeqCst);
-                *self.last_actor.lock().unwrap() = Some(format!("{:?}", actor));
-                self.notes_owner_tenant
-                    .lock()
-                    .unwrap()
-                    .insert("note_1".to_string(), tenant.as_str().to_string());
-                std::future::ready(Ok(Response::builder()
-                    .status(StatusCode::OK)
-                    .header("grpc-status", "0")
-                    .body(tonic::body::Body::empty())
-                    .unwrap()))
-            }
-            "/app.api.notes.v1.NotesService/ListNotes" => {
-                let tenant = tonic_req.tenant().unwrap();
-                let owners = self.notes_owner_tenant.lock().unwrap();
-                if let Some(owner) = owners.get("note_1") {
-                    if owner != tenant.as_str() {
-                        let status: tonic::Status = NotesDomainError::NotFound {
-                            id: "note_1".into(),
-                        }
-                        .into();
-                        return std::future::ready(Ok(status.into_http::<tonic::body::Body>()));
-                    }
-                }
-                std::future::ready(Ok(Response::builder()
-                    .status(StatusCode::OK)
-                    .header("grpc-status", "0")
-                    .body(tonic::body::Body::empty())
-                    .unwrap()))
-            }
-            _ => std::future::ready(Ok(Response::builder()
-                .status(StatusCode::OK)
-                .header("grpc-status", "0")
-                .body(tonic::body::Body::empty())
-                .unwrap())),
+        if path == "/app.api.notes.v1.NotesService/CreateNote" {
+            let _tenant = tonic_req.tenant().unwrap();
+            let _actor = tonic_req.actor().unwrap();
+            self.create_calls.fetch_add(1, Ordering::SeqCst);
         }
+        std::future::ready(Ok(Response::builder()
+            .status(StatusCode::OK)
+            .header("grpc-status", "0")
+            .body(tonic::body::Body::empty())
+            .unwrap()))
     }
 }
 
@@ -159,20 +157,12 @@ impl ContextResolver for OrgResolver {
             if principal.subject == "usr_a" && self.revoked_user_a.load(Ordering::SeqCst) {
                 return Err(AuthError::PermissionDenied("revogado".into()));
             }
-            if principal.subject == "usr_a" && context.organization == "org_b" {
-                return Err(AuthError::PermissionDenied("não pertence a org_b".into()));
-            }
             let role = if principal.subject == "usr_admin" {
                 Role::Admin
             } else {
                 Role::Member
             };
-            let actor = match principal.kind {
-                CredentialKind::ApiKey => Actor::ApiKey {
-                    id: principal.subject.clone(),
-                },
-                _ => Actor::User(UserId::from_proto(&principal.subject).unwrap()),
-            };
+            let actor = Actor::User(UserId::from_proto(&principal.subject).unwrap());
             Ok(AuthorizedState::Tenant {
                 tenant: TenantId::from_proto(context.tenant.as_deref().unwrap_or("ten_a")).unwrap(),
                 organization: OrganizationId::from_proto(&context.organization).unwrap(),
@@ -183,43 +173,8 @@ impl ContextResolver for OrgResolver {
     }
 }
 
-fn full_model() -> PolicyModel {
-    let mut model = demo::valid_model();
-    // Rate limit menor no StatusService para testar C-008 sem esperar 60 reqs
-    model.services[1].methods[0].policy.as_mut().unwrap().rate = Some(RateLimit {
-        requests: 2,
-        per_seconds: 60,
-        key: RateKey::ByIp,
-    });
-    model.services.push(ServiceInfo {
-        package: "app.internal.jobs.v1".into(),
-        name: "InternalService".into(),
-        policy: Some(ServicePolicy {
-            surface: Surface::Internal,
-            default_scope: Scope::Tenant,
-            ..ServicePolicy::default()
-        }),
-        methods: vec![MethodInfo {
-            name: "Sync".into(),
-            policy: Some(vexrs_policy::MethodPolicy {
-                auth: Auth::Required,
-                scope: Scope::Tenant,
-                min_role: MinRole::Member,
-                api_key: ApiKeyAccess::Denied,
-                idempotent: false,
-                rate: None,
-                read_only: false,
-                ..vexrs_policy::MethodPolicy::default()
-            }),
-            request_fields: vec![],
-            ..MethodInfo::default()
-        }],
-    });
-    model
-}
-
 #[tokio::test]
-async fn conforms_to_all_protocol_scenarios_and_security_guarantees() {
+async fn rust_only_guarantees_explain_role_cache_and_actor_isolated_idempotency() {
     let revoked = Arc::new(AtomicBool::new(false));
     let cached_resolver = Arc::new(CachedContextResolver::new(OrgResolver {
         revoked_user_a: revoked.clone(),
@@ -240,83 +195,17 @@ async fn conforms_to_all_protocol_scenarios_and_security_guarantees() {
         }
     }
 
+    let model: PolicyModel = demo::valid_model();
     let router = NotesRouter::default();
     let builder = Vexrs::builder()
-        .policy_model(full_model())
+        .policy_model(model)
         .authenticator(BearerAuth)
         .authenticator(ApiKeyAuth)
         .context_resolver(SharedResolver(cached_resolver.clone()));
 
     let app = TestApp::from_builder(builder, router.clone()).unwrap();
 
-    // C-001: sem credencial -> Unauthenticated
-    app.call("app.api.notes.v1.NotesService/ListNotes")
-        .anonymous()
-        .send()
-        .await
-        .assert_code(Code::Unauthenticated);
-
-    // C-002 + C-007: cria nota como usr_a no tenant ten_a com idempotency-key
-    let r1 = app
-        .call("app.api.notes.v1.NotesService/CreateNote")
-        .header("authorization", "Bearer usr_a")
-        .header(headers::CONTEXT, "org_a/ten_a")
-        .idempotency_key("0123456789ab")
-        .send()
-        .await;
-    r1.assert_code(Code::Ok);
-    assert!(router
-        .last_actor
-        .lock()
-        .unwrap()
-        .as_deref()
-        .unwrap()
-        .contains("usr_a"));
-
-    // Repetição C-007: replay sem re-executar o handler
-    let r2 = app
-        .call("app.api.notes.v1.NotesService/CreateNote")
-        .header("authorization", "Bearer usr_a")
-        .header(headers::CONTEXT, "org_a/ten_a")
-        .idempotency_key("0123456789ab")
-        .send()
-        .await;
-    r2.assert_code(Code::Ok).assert_replayed();
-    assert_eq!(router.create_calls.load(Ordering::SeqCst), 1);
-
-    // C-003: contexto de organização à qual não pertence -> PermissionDenied
-    app.call("app.api.notes.v1.NotesService/ListNotes")
-        .header("authorization", "Bearer usr_a")
-        .header(headers::CONTEXT, "org_b/ten_b")
-        .send()
-        .await
-        .assert_code(Code::PermissionDenied);
-
-    // C-004: tenant B cannot see tenant A's note -> NotFound without leaking internal details
-    let r_other = app
-        .call("app.api.notes.v1.NotesService/ListNotes")
-        .header("authorization", "Bearer usr_b")
-        .header(headers::CONTEXT, "org_b/ten_b")
-        .send()
-        .await;
-    r_other.assert_code(Code::NotFound);
-    assert!(!r_other.has_source_details());
-    let grpc_msg = r_other
-        .headers
-        .get("grpc-message")
-        .unwrap()
-        .to_str()
-        .unwrap();
-    assert!(!grpc_msg.contains("SELECT"));
-
-    // C-005: API key em método DENIED
-    app.call("app.api.notes.v1.NotesService/DeleteNote")
-        .with_api_key("key_secret_999", "org_a", "ten_a")
-        .send()
-        .await
-        .assert_code(Code::PermissionDenied);
-
-    // C-006: papel inferior ao min_role + consistência com app.explain()
+    // C-006 Rust-only check: gate denial agrees with offline app.explain()
     app.call("app.api.notes.v1.NotesService/DeleteNote")
         .header("authorization", "Bearer usr_a")
         .header(headers::CONTEXT, "org_a/ten_a")
@@ -326,7 +215,7 @@ async fn conforms_to_all_protocol_scenarios_and_security_guarantees() {
 
     let explained = app.explain(&ExplainRequest {
         method: "NotesService/DeleteNote".into(),
-        actor: SimulatedActor::Bearer {
+        actor: vexrs_policy::SimulatedActor::Bearer {
             role: MinRole::Member,
         },
         scope: Some(Scope::Tenant),
@@ -334,39 +223,6 @@ async fn conforms_to_all_protocol_scenarios_and_security_guarantees() {
     });
     assert!(!explained.allowed);
     assert_eq!(explained.reason_code, Some("INSUFFICIENT_ROLE"));
-
-    // C-008: excedente de rate limit -> ResourceExhausted + retry-after
-    let client_ip: std::net::IpAddr = "198.51.100.7".parse().unwrap();
-    for _ in 0..2 {
-        app.call("app.api.status.v1.StatusService/GetStatus")
-            .remote_addr(client_ip)
-            .send()
-            .await
-            .assert_code(Code::Ok);
-    }
-    app.call("app.api.status.v1.StatusService/GetStatus")
-        .remote_addr(client_ip)
-        .header("x-forwarded-for", "203.0.113.99")
-        .send()
-        .await
-        .assert_rate_limited();
-
-    // C-009: duas credenciais em modo strict -> Unauthenticated
-    app.call("app.api.notes.v1.NotesService/ListNotes")
-        .header("authorization", "Bearer usr_a")
-        .header(headers::API_KEY, "key_secret_999")
-        .header(headers::CONTEXT, "org_a/ten_a")
-        .send()
-        .await
-        .assert_code(Code::Unauthenticated);
-
-    // C-010: serviço INTERNAL rejeita credencial de usuário
-    app.call("app.internal.jobs.v1.InternalService/Sync")
-        .header("authorization", "Bearer usr_admin")
-        .header(headers::CONTEXT, "org_a/ten_a")
-        .send()
-        .await
-        .assert_code(Code::PermissionDenied);
 
     // Immediate revocation after invalidate_user on RoleCache
     app.call("app.api.notes.v1.NotesService/ListNotes")
@@ -388,16 +244,14 @@ async fn conforms_to_all_protocol_scenarios_and_security_guarantees() {
         .await
         .assert_code(Code::PermissionDenied);
 
-    // Eventos de decisão e ausência de vazamento de segredos
-    app.security_events().assert_denied(ReasonCode::RateLimited);
-    app.security_events()
-        .assert_denied(ReasonCode::CredentialConflict);
-    app.security_events()
-        .assert_denied(ReasonCode::SurfaceMismatch);
-    app.security_events()
-        .assert_no_secrets(&["key_secret_999", "Bearer"]);
-
     // Different actors in the same tenant do not share idempotency cache entries.
+    app.call("app.api.notes.v1.NotesService/CreateNote")
+        .header("authorization", "Bearer usr_b")
+        .header(headers::CONTEXT, "org_a/ten_a")
+        .idempotency_key("0123456789ab")
+        .send()
+        .await
+        .assert_code(Code::Ok);
     let before_actor_calls = router.create_calls.load(Ordering::SeqCst);
     let r_other_actor = app
         .call("app.api.notes.v1.NotesService/CreateNote")
@@ -482,12 +336,14 @@ async fn strip_source_details_never_leaks_internal_display_across_all_error_code
     }
 
     let mut svc = StripSourceDetailsLayer::new().layer(FuzzErrorService);
+    let mut seen_codes = BTreeSet::new();
     for code_num in 1..=16 {
         let req = Request::builder()
             .uri(format!("/{}", code_num))
             .body(tonic::body::Body::empty())
             .unwrap();
         let resp = svc.call(req).await.unwrap();
+        seen_codes.insert(code_num);
         assert!(!resp.headers().contains_key(headers::SOURCE_DETAILS_BIN));
         let msg = resp
             .headers()
@@ -497,4 +353,7 @@ async fn strip_source_details_never_leaks_internal_display_across_all_error_code
         assert!(!msg.contains("SECRET_SQL_LEAK"));
         assert!(!msg.contains("topsecret"));
     }
+    assert_eq!(seen_codes.len(), 16);
+    let _unused: HashMap<String, String> = HashMap::new();
+    let _unused_m: Mutex<()> = Mutex::new(());
 }

@@ -1,0 +1,66 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://vexrs.dev/schemas/conformance-report-v1.json",
+  "title": "Vexrs Conformance Report",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "suite_version",
+    "protocol_version",
+    "adapter",
+    "tiers",
+    "capabilities",
+    "summary",
+    "results"
+  ],
+  "properties": {
+    "schema_version": { "type": "integer", "const": 1 },
+    "suite_version": { "type": "string", "pattern": "^[0-9]+\\.[0-9]+\\.[0-9]+$" },
+    "protocol_version": { "type": "string", "const": "1" },
+    "adapter": { "type": "string", "enum": ["wire", "rust"] },
+    "tiers": {
+      "type": "array",
+      "items": { "type": "string", "enum": ["W", "E", "B"] }
+    },
+    "capabilities": {
+      "type": "array",
+      "items": { "type": "string" }
+    },
+    "summary": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["total", "pass", "fail", "skipped", "not_applicable"],
+      "properties": {
+        "total": { "type": "integer", "minimum": 0 },
+        "pass": { "type": "integer", "minimum": 0 },
+        "fail": { "type": "integer", "minimum": 0 },
+        "skipped": { "type": "integer", "minimum": 0 },
+        "not_applicable": { "type": "integer", "minimum": 0 }
+      }
+    },
+    "results": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["id", "name", "status", "tiers_checked"],
+        "properties": {
+          "id": { "type": "string", "pattern": "^C-[0-9]{3,}$" },
+          "name": { "type": "string" },
+          "status": {
+            "type": "string",
+            "enum": ["pass", "fail", "skipped", "not_applicable"]
+          },
+          "reason": { "type": "string" },
+          "tiers_checked": {
+            "type": "array",
+            "items": { "type": "string", "enum": ["W", "E", "B"] }
+          },
+          "profile": { "type": "string" },
+          "duration_ms": { "type": "integer", "minimum": 0 }
+        }
+      }
+    }
+  }
+}

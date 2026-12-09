@@ -1,0 +1,49 @@
+{
+  "schema_version": 1,
+  "test_only_hs256_secret": "vexrs-conformance-test-only-hmac-key-never-use-in-prod-01",
+  "principals": {
+    "bearer_a": {
+      "kind": "bearer",
+      "subject": "usr_a",
+      "role": "MEMBER",
+      "orgs": ["org_a"],
+      "tenants": ["ten_a"]
+    },
+    "bearer_b": {
+      "kind": "bearer",
+      "subject": "usr_b",
+      "role": "MEMBER",
+      "orgs": ["org_b"],
+      "tenants": ["ten_b"]
+    },
+    "bearer_member": {
+      "kind": "bearer",
+      "subject": "usr_member",
+      "role": "MEMBER",
+      "orgs": ["org_a"],
+      "tenants": ["ten_a"]
+    },
+    "bearer_admin": {
+      "kind": "bearer",
+      "subject": "usr_admin",
+      "role": "ADMIN_ROLE",
+      "orgs": ["org_a"],
+      "tenants": ["ten_a"]
+    },
+    "bearer_outsider": {
+      "kind": "bearer",
+      "subject": "usr_outsider",
+      "role": "MEMBER",
+      "orgs": [],
+      "tenants": []
+    },
+    "api_key_valid": {
+      "kind": "api_key",
+      "token": "vexrs_conf_api_key_valid_001",
+      "subject": "key_conf_valid",
+      "role": "MEMBER",
+      "orgs": ["org_a"],
+      "tenants": ["ten_a"]
+    }
+  }
+}

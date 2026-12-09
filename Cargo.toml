@@ -16,6 +16,8 @@ members = [
     "crates/vexrs-cedar",
     "cli",
     "examples/notes/server",
+    "tests/conformance/fixture-server",
+    "tests/conformance/runner",
 ]
 
 [workspace.package]

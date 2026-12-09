@@ -1,0 +1,10 @@
+{
+  "name": "engine-gate-paid",
+  "credential_mode": "strict",
+  "engine": "cedar",
+  "tenant_plan": "paid",
+  "enforcement": "enforce",
+  "entity_provider_fail": false,
+  "resource_mode": "check",
+  "cors_allowed_origins": []
+}

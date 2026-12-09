@@ -50,4 +50,22 @@ Ordem canônica de precedência:
 
 ## 5. Conformidade
 
-Os cenários declarativos em [`tests/conformance/scenarios.yaml`](../../tests/conformance/scenarios.yaml) definem o comportamento mínimo verificável (C-001 a C-010).
+Os cenários canônicos versionados em [`tests/conformance/scenarios/`](../../tests/conformance/scenarios/) (`C-001` a `C-032`, especificados em [`tests/conformance/spec/README.md`](../../tests/conformance/spec/README.md) e validados por `schema.json`) definem o comportamento normativo verificável sobre o protocolo de fio (tier `W`), eventos de segurança NDJSON ([`docs/spec/security-events.md`](security-events.md), tier `E`) e inicialização fail-closed (tier `B`).
+
+| Comportamento normativo no `wire-protocol` | Cenários |
+|---|---|
+| `x-vexrs-version` incompatível rejeitado antes da autenticação (`FailedPrecondition`) | `C-021` |
+| Ausência de `x-vexrs-version` tratada como `"1"` e resposta inclui `x-vexrs-version: 1` | `C-022` |
+| Credencial ausente (`Unauthenticated`) e conflito no modo `strict` (`CREDENTIAL_CONFLICT`) | `C-001`, `C-009` |
+| Modo `first_wins` pela ordem canônica (`x-api-key` > `x-vexrs-token` > `Bearer`) | `C-023` |
+| Identidade efetiva derivada exclusivamente do contexto/credencial (sem spoof por payload) | `C-002` |
+| Não pertencimento em `x-vexrs-context` (`PermissionDenied` / `NOT_A_MEMBER`) | `C-003`, `C-016` |
+| Recurso de outro tenant devolve `NotFound` sem vazar detalhes internos | `C-004` |
+| `api_key: DENIED`, `min_role`, superfície `INTERNAL` | `C-005`, `C-006`, `C-010` |
+| Replay idempotente (`x-vexrs-idempotent-replay: true`) e execução única | `C-007` |
+| Chave `idempotency-key` inválida (`InvalidArgument`) e duplicata in-flight (`Aborted` + `retry-after`) | `C-024`, `C-025` |
+| Rate limit excedido (`ResourceExhausted` + `retry-after`) e `CLIENT_IP_UNAVAILABLE` | `C-008`, `C-029` |
+| Erro `Internal` com mensagem pública genérica e remoção de `x-vexrs-source-details-bin` | `C-026` |
+| Indisponibilidade de store (`StoreFailurePolicy`: `FailClosed` vs `FailOpen`) | `C-027`, `C-028` |
+| Pré-voo CORS gRPC-Web negado por padrão e transporte `grpc-web` | `C-030`, `C-031`, `C-032` |
+| Estágios `GATE` / `RESOURCE`, `Shadow`, falha fechada do motor e `I15` | `C-011`..`C-020` |

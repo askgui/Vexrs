@@ -4,6 +4,14 @@ Todas as mudanças relevantes deste repositório pré-`v1.0` são documentadas a
 
 ## [Unreleased]
 
+### Adicionado
+- **Suíte de conformidade executável, versionada e independente de linguagem ([ADR 036](docs/adr/036-suite-de-conformidade-independente.md)):**
+  - Especificação normativa em `tests/conformance/spec/` (`README.md`, `schema.json`, `report-schema.json`, registro congelado `reason-codes.json`, validador `validate.mjs` e inventário `assertion-inventory.md`) e [`docs/spec/security-events.md`](docs/spec/security-events.md) para eventos NDJSON via `SecurityEventSink`.
+  - Cenários canônicos em JSON (`tests/conformance/scenarios/{core,engine,protocol}.json`, `C-001`..`C-032`) cobrindo tiers `W`, `E` e `B`, capabilities (`core`, `events`, `engine`, `engine:cedar`, `engine:shadow`, `cors`, `grpc-web`, `store-failure-injection`) e lacunas de [`docs/spec/wire-protocol.md`](docs/spec/wire-protocol.md) (`x-vexrs-version`, `first_wins`, `idempotency-key` inválida, duplicata in-flight, `Internal` sem vazamento, `StoreFailurePolicy`, `CLIENT_IP_UNAVAILABLE`, pré-voo CORS e transporte gRPC-Web).
+  - Contrato `.proto` de fixture (`tests/conformance/fixtures/proto/`), catálogo `principals.json`, políticas Cedar e 17 perfis em `fixtures/profiles/`.
+  - Servidor de fixture (`vexrs-conformance-fixture`, `publish = false`) com suporte a `--break <gate-off|skip-membership|cache-denied|leak-detail>` e runner *black-box* (`vexrs-conformance-runner`, `publish = false`) emitindo `conformance-report.json`.
+  - Adaptador em processo `vexrs-testing::conformance` (feature `conformance`) consumindo os mesmos cenários JSON, substituindo asserções manuais em `security_suite.rs` e `vexrs-cedar/tests/conformance.rs` (e trocando `sweep_policy()` por `sweep(&SweepOptions::default())`), além de testes de consistência cruzada e controles negativos (`conformance_e2e`) e job `conformance` no CI.
+
 ## [0.1.0] - 2026-12-08
 
 ### Adicionado

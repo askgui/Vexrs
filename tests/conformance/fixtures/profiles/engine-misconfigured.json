@@ -1,0 +1,6 @@
+{
+  "name": "engine-misconfigured",
+  "credential_mode": "strict",
+  "engine": "none_with_engine_model",
+  "cors_allowed_origins": []
+}

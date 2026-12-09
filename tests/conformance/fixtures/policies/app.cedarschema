@@ -1,0 +1,8 @@
+namespace App {
+  entity TenantProfile {
+    plan: String,
+  };
+  entity Note in [Vexrs::Tenant] {
+    owner: Vexrs::User,
+  };
+}

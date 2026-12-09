@@ -2902,6 +2902,64 @@ dependencies = [
 ]
 
 [[package]]
+name = "vexrs-conformance-fixture"
+version = "0.1.0"
+dependencies = [
+ "base64 0.22.1",
+ "bytes",
+ "hmac",
+ "http",
+ "prost",
+ "prost-build",
+ "serde",
+ "serde_json",
+ "sha2",
+ "thiserror",
+ "tokio",
+ "tokio-stream",
+ "tonic",
+ "tonic-prost",
+ "tonic-prost-build",
+ "tonic-web",
+ "tower",
+ "tower-http",
+ "tower-layer",
+ "tower-service",
+ "tracing",
+ "vexrs-build",
+ "vexrs-cedar",
+ "vexrs-conformance-runner",
+ "vexrs-core",
+ "vexrs-errors",
+ "vexrs-policy",
+ "vexrs-server",
+ "vexrs-testing",
+]
+
+[[package]]
+name = "vexrs-conformance-runner"
+version = "0.1.0"
+dependencies = [
+ "base64 0.22.1",
+ "bytes",
+ "hmac",
+ "http",
+ "http-body",
+ "http-body-util",
+ "hyper",
+ "hyper-util",
+ "prost",
+ "prost-build",
+ "serde",
+ "serde_json",
+ "sha2",
+ "tokio",
+ "vexrs-build",
+ "vexrs-core",
+ "vexrs-server",
+]
+
+[[package]]
 name = "vexrs-core"
 version = "0.1.0"
 
@@ -3018,10 +3076,16 @@ dependencies = [
 name = "vexrs-testing"
 version = "0.1.0"
 dependencies = [
+ "base64 0.22.1",
  "bytes",
  "getrandom 0.4.3",
+ "hmac",
  "http",
  "http-body-util",
+ "prost",
+ "serde",
+ "serde_json",
+ "sha2",
  "thiserror",
  "tokio",
  "tonic",

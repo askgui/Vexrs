@@ -1,0 +1,8 @@
+{
+  "name": "store-fail-closed",
+  "credential_mode": "strict",
+  "engine": "none",
+  "store_mode": "failing",
+  "store_failure_policy": "fail_closed",
+  "cors_allowed_origins": []
+}

@@ -1,0 +1,9 @@
+{
+  "name": "rate-low",
+  "credential_mode": "strict",
+  "engine": "none",
+  "store_mode": "in_memory",
+  "store_failure_policy": "fail_closed",
+  "rate_override": { "requests": 2, "per_seconds": 60 },
+  "cors_allowed_origins": []
+}

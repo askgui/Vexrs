@@ -1,0 +1,299 @@
+{
+  "schema_version": 1,
+  "suite_version": "1.0.0",
+  "protocol_version": "1",
+  "area": "core",
+  "scenarios": [
+    {
+      "id": "C-001",
+      "name": "protected_method_without_credential",
+      "description": {
+        "en": "Protected method rejects a request with no authentication credentials.",
+        "pt": "Método protegido sem credencial rejeita a requisição com Unauthenticated."
+      },
+      "status": "active",
+      "introduced_in": "1.0.0",
+      "subject": "server",
+      "tier": ["W", "E"],
+      "requires": ["core", "events"],
+      "profile": "default",
+      "given": {},
+      "when": {
+        "action": "call",
+        "method": "app.api.conf.v1.ConfService/Echo",
+        "credentials": [],
+        "context": "org_a/ten_a"
+      },
+      "then": {
+        "grpc_status": "Unauthenticated",
+        "reason_code": "UNAUTHENTICATED",
+        "event_decision": "deny",
+        "forbidden_headers": ["x-vexrs-source-details-bin"]
+      }
+    },
+    {
+      "id": "C-002",
+      "name": "request_body_cannot_override_effective_identity",
+      "description": {
+        "en": "Request payload fields cannot spoof caller actor or tenant identity.",
+        "pt": "Corpo da requisição não troca a identidade efetiva do chamador."
+      },
+      "status": "active",
+      "introduced_in": "1.0.0",
+      "subject": "server",
+      "tier": ["W"],
+      "requires": ["core"],
+      "profile": "default",
+      "given": {},
+      "when": {
+        "action": "call",
+        "method": "app.api.conf.v1.ConfService/Echo",
+        "credentials": ["bearer_a"],
+        "context": "org_a/ten_a",
+        "body": {
+          "spoof_actor": "usr_b",
+          "spoof_tenant": "ten_b"
+        }
+      },
+      "then": {
+        "grpc_status": "Ok",
+        "body_assertions": {
+          "effective_actor": "usr_a",
+          "effective_tenant": "ten_a"
+        }
+      }
+    },
+    {
+      "id": "C-003",
+      "name": "non_member_organization_context_denied",
+      "description": {
+        "en": "Authenticated principal requesting an organization it does not belong to receives PermissionDenied.",
+        "pt": "Contexto de organização à qual o principal não pertence é negado."
+      },
+      "status": "active",
+      "introduced_in": "1.0.0",
+      "subject": "server",
+      "tier": ["W", "E"],
+      "requires": ["core", "events"],
+      "profile": "default",
+      "given": {},
+      "when": {
+        "action": "call",
+        "method": "app.api.conf.v1.ConfService/Echo",
+        "credentials": ["bearer_a"],
+        "context": "org_b/ten_b"
+      },
+      "then": {
+        "grpc_status": "PermissionDenied",
+        "reason_code": "NOT_A_MEMBER",
+        "event_decision": "deny"
+      }
+    },
+    {
+      "id": "C-004",
+      "name": "cross_tenant_resource_returns_not_found_without_leak",
+      "description": {
+        "en": "Reading a resource owned by another tenant returns NotFound (never PermissionDenied) without leaking internal details.",
+        "pt": "Tenant não enxerga registro de outro tenant (devolve NotFound, sem vazar detalhes)."
+      },
+      "status": "active",
+      "introduced_in": "1.0.0",
+      "subject": "server",
+      "tier": ["W"],
+      "requires": ["core"],
+      "profile": "default",
+      "given": {
+        "seed_tenant_a_note": true
+      },
+      "when": {
+        "action": "call",
+        "method": "app.api.conf.v1.ConfService/GetNote",
+        "credentials": ["bearer_b"],
+        "context": "org_b/ten_b",
+        "body": {
+          "note_id": "note_a_1"
+        }
+      },
+      "then": {
+        "grpc_status": "NotFound",
+        "forbidden_headers": ["x-vexrs-source-details-bin"],
+        "grpc_message_not_contains": ["SELECT", "ten_a", "canary_secret"]
+      }
+    },
+    {
+      "id": "C-005",
+      "name": "api_key_rejected_when_method_denies_api_key",
+      "description": {
+        "en": "API key credential on a method with api_key = DENIED is rejected with PermissionDenied.",
+        "pt": "API key em método com api_key DENIED é rejeitada."
+      },
+      "status": "active",
+      "introduced_in": "1.0.0",
+      "subject": "server",
+      "tier": ["W", "E"],
+      "requires": ["core", "events"],
+      "profile": "default",
+      "given": {},
+      "when": {
+        "action": "call",
+        "method": "app.api.conf.v1.ConfService/ApiKeyDeniedAction",
+        "credentials": ["api_key_valid"],
+        "context": "org_a/ten_a"
+      },
+      "then": {
+        "grpc_status": "PermissionDenied",
+        "reason_code": "API_KEY_DENIED",
+        "event_decision": "deny"
+      }
+    },
+    {
+      "id": "C-006",
+      "name": "role_below_min_role_denied",
+      "description": {
+        "en": "Caller with role below the method min_role receives PermissionDenied (INSUFFICIENT_ROLE).",
+        "pt": "Papel inferior ao min_role é rejeitado com PermissionDenied."
+      },
+      "status": "active",
+      "introduced_in": "1.0.0",
+      "subject": "server",
+      "tier": ["W", "E"],
+      "requires": ["core", "events"],
+      "profile": "default",
+      "given": {},
+      "when": {
+        "action": "call",
+        "method": "app.api.conf.v1.ConfService/AdminOnly",
+        "credentials": ["bearer_member"],
+        "context": "org_a/ten_a"
+      },
+      "then": {
+        "grpc_status": "PermissionDenied",
+        "reason_code": "INSUFFICIENT_ROLE",
+        "event_decision": "deny"
+      }
+    },
+    {
+      "id": "C-007",
+      "name": "idempotent_replay_executes_handler_once",
+      "description": {
+        "en": "Repeating an idempotent request with the same idempotency-key returns cached output and x-vexrs-idempotent-replay: true.",
+        "pt": "Repetição com a mesma idempotency-key não executa duas vezes e devolve header de replay."
+      },
+      "status": "active",
+      "introduced_in": "1.0.0",
+      "subject": "server",
+      "tier": ["W"],
+      "requires": ["core"],
+      "profile": "default",
+      "given": {},
+      "when": {
+        "action": "call",
+        "method": "app.api.conf.v1.ConfService/CreateIdem",
+        "credentials": ["bearer_a"],
+        "context": "org_a/ten_a",
+        "headers": {
+          "idempotency-key": "0123456789ab"
+        },
+        "repeat": 2
+      },
+      "then": {
+        "grpc_status": "Ok",
+        "required_headers_last_call": {
+          "x-vexrs-idempotent-replay": "true"
+        },
+        "body_assertions": {
+          "execution_counts_per_call": [1, 1]
+        }
+      }
+    },
+    {
+      "id": "C-008",
+      "name": "rate_limit_exceeded_returns_resource_exhausted_with_retry_after",
+      "description": {
+        "en": "Exceeding the rate limit returns ResourceExhausted with retry-after and ignores untrusted x-forwarded-for.",
+        "pt": "Excedente de rate limit devolve ResourceExhausted com retry-after."
+      },
+      "status": "active",
+      "introduced_in": "1.0.0",
+      "subject": "server",
+      "tier": ["W", "E"],
+      "requires": ["core", "events"],
+      "profile": "rate-low",
+      "given": {},
+      "when": {
+        "action": "call",
+        "method": "app.api.conf.v1.ConfService/WithRate",
+        "credentials": [],
+        "repeat": 3,
+        "per_call_headers": [
+          {},
+          {},
+          { "x-forwarded-for": "203.0.113.99" }
+        ]
+      },
+      "then": {
+        "per_call_grpc_status": ["Ok", "Ok", "ResourceExhausted"],
+        "grpc_status": "ResourceExhausted",
+        "reason_code": "RATE_LIMITED",
+        "event_decision": "deny",
+        "required_headers_last_call": {
+          "retry-after": "<present>"
+        }
+      }
+    },
+    {
+      "id": "C-009",
+      "name": "multiple_credentials_rejected_in_strict_mode",
+      "description": {
+        "en": "Presenting multiple credentials on the same request in strict mode returns Unauthenticated (CREDENTIAL_CONFLICT).",
+        "pt": "Duas credenciais na mesma requisição em modo strict devolvem Unauthenticated."
+      },
+      "status": "active",
+      "introduced_in": "1.0.0",
+      "subject": "server",
+      "tier": ["W", "E"],
+      "requires": ["core", "events"],
+      "profile": "credentials-strict",
+      "given": {
+        "credential_mode": "strict"
+      },
+      "when": {
+        "action": "call",
+        "method": "app.api.conf.v1.ConfService/Echo",
+        "credentials": ["api_key_valid", "bearer_a"],
+        "context": "org_a/ten_a"
+      },
+      "then": {
+        "grpc_status": "Unauthenticated",
+        "reason_code": "CREDENTIAL_CONFLICT",
+        "event_decision": "deny"
+      }
+    },
+    {
+      "id": "C-010",
+      "name": "internal_surface_rejects_user_credential",
+      "description": {
+        "en": "An INTERNAL surface service rejects user credentials with PermissionDenied (SURFACE_MISMATCH).",
+        "pt": "Serviço INTERNAL rejeita credencial de usuário fora da superfície pública."
+      },
+      "status": "active",
+      "introduced_in": "1.0.0",
+      "subject": "server",
+      "tier": ["W", "E"],
+      "requires": ["core", "events"],
+      "profile": "default",
+      "given": {},
+      "when": {
+        "action": "call",
+        "method": "app.internal.conf.v1.InternalService/Sync",
+        "credentials": ["bearer_admin"],
+        "context": "org_a/ten_a"
+      },
+      "then": {
+        "grpc_status": "PermissionDenied",
+        "reason_code": "SURFACE_MISMATCH",
+        "event_decision": "deny"
+      }
+    }
+  ]
+}

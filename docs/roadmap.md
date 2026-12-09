@@ -1,6 +1,6 @@
 # Vexrs Roadmap
 
-> **Current stage:** Pre-`v1.0` (`0.1.0` preview release; API unstable, not for production use). Core Rust crates, RustCrypto-backed `JobContext`, `vexrs-store-postgres`, `vexrs-store-redis`, the opt-in `vexrs-cedar` engine, TypeScript packages, `examples/notes/web`, the CLI, and the conformance suite (`C-001`..`C-020`) are implemented. Rows marked *CI pending* are implemented and wired into CI, but have not had their first full run yet.
+> **Current stage:** Pre-`v1.0` (`0.1.0` preview release; API unstable, not for production use). Core Rust crates, RustCrypto-backed `JobContext`, `vexrs-store-postgres`, `vexrs-store-redis`, the opt-in `vexrs-cedar` engine, TypeScript packages, `examples/notes/web`, the CLI, and the language-independent conformance suite (`C-001`..`C-032`, [ADR 036](adr/036-suite-de-conformidade-independente.md)) are implemented. Rows marked *CI pending* are implemented and wired into CI, but have not had their first full run yet.
 
 ## Pre-`v1.0` Release Gates
 

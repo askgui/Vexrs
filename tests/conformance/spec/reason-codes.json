@@ -1,0 +1,96 @@
+{
+  "schema_version": 1,
+  "suite_version": "1.0.0",
+  "reason_codes": [
+    {
+      "code": "UNAUTHENTICATED",
+      "rust_variant": "Unauthenticated",
+      "default_grpc_status": "Unauthenticated",
+      "description": "Missing, malformed, or rejected authentication credential."
+    },
+    {
+      "code": "CREDENTIAL_CONFLICT",
+      "rust_variant": "CredentialConflict",
+      "default_grpc_status": "Unauthenticated",
+      "description": "Multiple credentials presented simultaneously under CredentialMode::Strict."
+    },
+    {
+      "code": "NOT_A_MEMBER",
+      "rust_variant": "NotAMember",
+      "default_grpc_status": "PermissionDenied",
+      "description": "Authenticated principal is not a member of the requested organization or tenant."
+    },
+    {
+      "code": "INSUFFICIENT_ROLE",
+      "rust_variant": "InsufficientRole",
+      "default_grpc_status": "PermissionDenied",
+      "description": "Caller role is below the method's min_role requirement."
+    },
+    {
+      "code": "API_KEY_DENIED",
+      "rust_variant": "ApiKeyDenied",
+      "default_grpc_status": "PermissionDenied",
+      "description": "API key credential used on a method declaring api_key = DENIED."
+    },
+    {
+      "code": "SURFACE_MISMATCH",
+      "rust_variant": "SurfaceMismatch",
+      "default_grpc_status": "PermissionDenied",
+      "description": "Caller credential is not permitted on the service's exposure surface (e.g., INTERNAL)."
+    },
+    {
+      "code": "RATE_LIMITED",
+      "rust_variant": "RateLimited",
+      "default_grpc_status": "ResourceExhausted",
+      "description": "Rate limit exceeded for the configured bucket key."
+    },
+    {
+      "code": "CLIENT_IP_UNAVAILABLE",
+      "rust_variant": "ClientIpUnavailable",
+      "default_grpc_status": "Internal",
+      "description": "ByIp rate limit configured but no trusted client IP could be determined."
+    },
+    {
+      "code": "IDEMPOTENCY_CONFLICT",
+      "rust_variant": "IdempotencyConflict",
+      "default_grpc_status": "Aborted",
+      "description": "Duplicate call with an identical idempotency-key is currently in flight."
+    },
+    {
+      "code": "IDEMPOTENCY_RESPONSE_TOO_LARGE",
+      "rust_variant": "IdempotencyResponseTooLarge",
+      "default_grpc_status": "Ok",
+      "description": "Response exceeded max_idempotency_response_bytes and was not cached."
+    },
+    {
+      "code": "STORE_UNAVAILABLE",
+      "rust_variant": "StoreUnavailable",
+      "default_grpc_status": "Unavailable",
+      "description": "Rate limit, idempotency, or role-cache backend failed (Unavailable when FailClosed, Ok when FailOpen)."
+    },
+    {
+      "code": "POLICY_MISSING",
+      "rust_variant": "PolicyMissing",
+      "default_grpc_status": "PermissionDenied",
+      "description": "Requested gRPC path is not registered in the loaded PolicyModel (deny by default)."
+    },
+    {
+      "code": "ENGINE_DENIED",
+      "rust_variant": "EngineDenied",
+      "default_grpc_status": "PermissionDenied",
+      "description": "Pluggable AuthorizationEngine denied the request (or logged denial in Shadow mode)."
+    },
+    {
+      "code": "ENGINE_ERROR",
+      "rust_variant": "EngineError",
+      "default_grpc_status": "Internal",
+      "description": "Pluggable AuthorizationEngine or EntityProvider failed; gate fails closed."
+    },
+    {
+      "code": "ENGINE_NOT_CONSULTED",
+      "rust_variant": "EngineNotConsulted",
+      "default_grpc_status": "Internal",
+      "description": "Handler for a RESOURCE-stage method completed successfully without calling authz().check()."
+    }
+  ]
+}
