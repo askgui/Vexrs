@@ -35,4 +35,4 @@ tonic = { version = "0.14.6", default-features = false }
 tower-layer = "0.3"
 tower-service = "0.3"
 vexrs-errors.workspace = true
-vexrs-testing.workspace = true
+vexrs-testing = { workspace = true, features = ["conformance"] }
