@@ -19,3 +19,9 @@ Adotar a alternativa **2**:
 ## Consequências
 - Regras continuam centralizadas em [`CONVENTIONS.md`](../../CONVENTIONS.md) e na implementação Rust, evitando divergência quando invariantes evoluem.
 - Projetos consumidores podem instalar ou referenciar `skills/` diretamente.
+
+## Adendo (2026-12-09): Distribuição embutida via `vexrs new app` e `vexrs skills`
+- O catálogo de skills foi expandido para cobrir todo o ciclo do framework (`vexrs-setup`, `vexrs-add-service`, `vexrs-write-security-tests`, `vexrs-security-review`, `vexrs-cedar-policies`, `vexrs-persistence-outbox` e `vexrs-ci-diff`).
+- As skills passam a ser embutidas no binário `vexrs-cli` (via `cli/skills/`, com teste garantindo paridade com `skills/` na raiz do repositório) e gravadas em `.agents/skills/` por padrão ao executar `vexrs new app` (com `--no-skills` para desabilitar).
+- Projetos existentes podem inicializar ou atualizar as skills com `vexrs skills init` e `vexrs skills update`.
+- Para evitar links quebrados em projetos consumidores externos, as skills são autocontidas e consultam `proto/vexrs/policy/v1/policy.proto` e os verificadores executáveis (`vexrs check --report`, `vexrs explain`, `Vexrs::builder().build()`, `TestApp::sweep`, `vexrs diff`) como árbitro final.
