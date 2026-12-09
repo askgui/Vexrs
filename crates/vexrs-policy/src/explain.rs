@@ -224,7 +224,10 @@ pub fn explain(model: &PolicyModel, req: &ExplainRequest) -> ExplainResult {
     steps.push(ExplainStep {
         status: StepStatus::Pass,
         stage: "Pertencimento ao escopo",
-        detail: format!("cenário avaliado no escopo {}", scope.as_str().to_lowercase()),
+        detail: format!(
+            "cenário avaliado no escopo {}",
+            scope.as_str().to_lowercase()
+        ),
     });
 
     if surface == Surface::Internal && !is_service {
