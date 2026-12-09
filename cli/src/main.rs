@@ -2287,10 +2287,22 @@ mod tests {
         assert!(app_readme.contains(vexrs_core::TAGLINE));
         assert!(app_readme.contains("cd billing-app"));
         assert!(!app_readme.contains("notes"));
-        assert!(app.root.join(".agents/skills/vexrs-setup/SKILL.md").exists());
-        assert!(app.root.join(".agents/skills/vexrs-cedar-policies/SKILL.md").exists());
-        assert!(app.root.join(".agents/skills/vexrs-persistence-outbox/SKILL.md").exists());
-        assert!(app.root.join(".agents/skills/vexrs-ci-diff/SKILL.md").exists());
+        assert!(app
+            .root
+            .join(".agents/skills/vexrs-setup/SKILL.md")
+            .exists());
+        assert!(app
+            .root
+            .join(".agents/skills/vexrs-cedar-policies/SKILL.md")
+            .exists());
+        assert!(app
+            .root
+            .join(".agents/skills/vexrs-persistence-outbox/SKILL.md")
+            .exists());
+        assert!(app
+            .root
+            .join(".agents/skills/vexrs-ci-diff/SKILL.md")
+            .exists());
 
         let build_rs = std::fs::read_to_string(app.root.join("server/build.rs")).unwrap();
         assert!(build_rs.contains("tonic_prost_build"));
@@ -2327,7 +2339,8 @@ mod tests {
         assert!(services_mod.contains("pub mod invoices;"));
         let lib_rs = std::fs::read_to_string(app.root.join("server/src/lib.rs")).unwrap();
         assert!(lib_rs.contains("app.api.invoices.v1.rs"));
-        assert!(lib_rs.contains("InvoicesServiceServer::<services::invoices::service::InvoicesRpc>::NAME"));
+        assert!(lib_rs
+            .contains("InvoicesServiceServer::<services::invoices::service::InvoicesRpc>::NAME"));
         assert!(lib_rs.contains("InvoicesServiceServer::new(services::invoices::service::InvoicesRpc::new(state.clone()))"));
 
         let hook_ts =
@@ -2372,14 +2385,9 @@ mod tests {
         let app = scaffold::scaffold_new_app("meu-app", &tmp, false).unwrap();
         assert!(app.root.exists());
 
-        let err = scaffold::scaffold_new_service(
-            "notas",
-            vexrs_policy::Surface::Api,
-            &tmp,
-            "app",
-            false,
-        )
-        .unwrap_err();
+        let err =
+            scaffold::scaffold_new_service("notas", vexrs_policy::Surface::Api, &tmp, "app", false)
+                .unwrap_err();
         assert!(
             err.contains("cd meu-app") && err.contains("--dir meu-app"),
             "mensagem inesperada: {}",
@@ -2430,7 +2438,10 @@ mod tests {
         // `vexrs skills init` popula `.agents/skills/` e `update` atualiza.
         let init_files = scaffold::scaffold_skills(&app.root, false, false).unwrap();
         assert_eq!(init_files.len(), 8);
-        assert!(app.root.join(".agents/skills/vexrs-setup/SKILL.md").exists());
+        assert!(app
+            .root
+            .join(".agents/skills/vexrs-setup/SKILL.md")
+            .exists());
         assert!(scaffold::scaffold_skills(&app.root, false, false).is_err());
         scaffold::scaffold_skills(&app.root, false, true).unwrap();
 

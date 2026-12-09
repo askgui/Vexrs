@@ -1080,7 +1080,10 @@ plugins:
             server_cargo_toml(&app_kebab, opts.no_web),
         ),
         (root.join("server/build.rs"), server_build_rs().to_string()),
-        (root.join("server/src/auth.rs"), server_auth_rs().to_string()),
+        (
+            root.join("server/src/auth.rs"),
+            server_auth_rs().to_string(),
+        ),
         (root.join("server/src/services/mod.rs"), String::new()),
         (root.join("server/src/lib.rs"), server_lib_rs(opts.no_web)),
         (
@@ -1099,7 +1102,10 @@ plugins:
 
     if !opts.no_skills {
         for (rel, content) in EMBEDDED_SKILLS {
-            files.push((root.join(".agents/skills").join(rel), (*content).to_string()));
+            files.push((
+                root.join(".agents/skills").join(rel),
+                (*content).to_string(),
+            ));
         }
     }
 
@@ -1159,7 +1165,11 @@ fn register_service_in_server(
                 })?;
             }
             fs::write(&services_mod_path, next).map_err(|e| {
-                format!("falha ao atualizar `{}`: {}", services_mod_path.display(), e)
+                format!(
+                    "falha ao atualizar `{}`: {}",
+                    services_mod_path.display(),
+                    e
+                )
             })?;
         }
     }
@@ -1575,11 +1585,7 @@ pub fn run_gen_cedar_schema(
     Ok(model.method_count())
 }
 
-pub fn scaffold_skills(
-    app_root: &Path,
-    force: bool,
-    update: bool,
-) -> Result<Vec<PathBuf>, String> {
+pub fn scaffold_skills(app_root: &Path, force: bool, update: bool) -> Result<Vec<PathBuf>, String> {
     validate_app_root(app_root)?;
     let overwrite = force || update;
     let skills_root = app_root.join(".agents/skills");
