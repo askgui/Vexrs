@@ -1,0 +1,9 @@
+{
+  "name": "missing-ip",
+  "credential_mode": "strict",
+  "engine": "none",
+  "store_mode": "in_memory",
+  "store_failure_policy": "fail_closed",
+  "inject_missing_peer_ip": true,
+  "cors_allowed_origins": []
+}

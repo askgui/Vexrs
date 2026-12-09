@@ -1,0 +1,83 @@
+syntax = "proto3";
+
+package app.api.conf.v1;
+
+import "vexrs/policy/v1/policy.proto";
+
+service EngineService {
+  option (vexrs.policy.v1.service) = {
+    surface: API
+    default_scope: TENANT
+    default_engine_stage: ENGINE_OFF
+  };
+
+  rpc GatePaid(GatePaidRequest) returns (GatePaidResponse) {
+    option (vexrs.policy.v1.method) = {
+      auth: REQUIRED
+      min_role: ADMIN_ROLE
+      api_key: DENIED
+      read_only: true
+      engine: {
+        stage: ENGINE_GATE
+      }
+    };
+  }
+
+  rpc RuntimeEvalError(RuntimeEvalErrorRequest) returns (RuntimeEvalErrorResponse) {
+    option (vexrs.policy.v1.method) = {
+      auth: REQUIRED
+      min_role: MEMBER
+      api_key: ALLOWED
+      read_only: true
+      engine: {
+        stage: ENGINE_GATE
+      }
+    };
+  }
+
+  rpc ForbidWins(ForbidWinsRequest) returns (ForbidWinsResponse) {
+    option (vexrs.policy.v1.method) = {
+      auth: REQUIRED
+      min_role: MEMBER
+      api_key: ALLOWED
+      read_only: true
+      engine: {
+        stage: ENGINE_GATE
+      }
+    };
+  }
+
+  rpc UpdateNote(UpdateNoteRequest) returns (UpdateNoteResponse) {
+    option (vexrs.policy.v1.method) = {
+      auth: REQUIRED
+      min_role: MEMBER
+      api_key: DENIED
+      idempotent: true
+      engine: {
+        stage: ENGINE_RESOURCE
+        resource_type: "App::Note"
+      }
+    };
+  }
+}
+
+message GatePaidRequest {}
+
+message GatePaidResponse {}
+
+message RuntimeEvalErrorRequest {}
+
+message RuntimeEvalErrorResponse {}
+
+message ForbidWinsRequest {}
+
+message ForbidWinsResponse {}
+
+message UpdateNoteRequest {
+  string note_id = 1;
+  bool reserved_attr = 2;
+}
+
+message UpdateNoteResponse {
+  uint64 execution_count = 1;
+}

@@ -1,0 +1,10 @@
+{
+  "name": "engine-reserved-attr",
+  "credential_mode": "strict",
+  "engine": "cedar",
+  "tenant_plan": "paid",
+  "enforcement": "enforce",
+  "entity_provider_fail": false,
+  "resource_mode": "reserved_attr",
+  "cors_allowed_origins": []
+}
