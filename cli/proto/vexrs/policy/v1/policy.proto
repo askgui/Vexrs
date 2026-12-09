@@ -2,10 +2,7 @@
 // This file defines the exposure rules (service, method and field policies) declared next to the contract.
 //
 // Política declarada ao lado do contrato.
-// Regra de ouro: todo enum tem *_UNSPECIFIED = 0 e UNSPECIFIED é ERRO no boot/build.
-//
-// Os números de extensão 50100–50102 são do intervalo interno (50000–99999).
-// Registrar um número no registro global do Protobuf antes da v1.0 (ADR-009).
+// Regra de ouro: todo enum tem *_UNSPECIFIED = 0 e valores UNSPECIFIED são recusados no boot e no build.
 syntax = "proto3";
 
 package vexrs.policy.v1;
@@ -51,7 +48,7 @@ enum Role {
   ROLE_UNSPECIFIED = 0;
   MEMBER = 1;
   ADMIN_ROLE = 2;
-  // Só na superfície ADMIN (invariante I11).
+  // Permitido exclusivamente na superfície ADMIN (obrigatório nela).
   PLATFORM_ADMIN = 3;
 }
 
@@ -68,9 +65,9 @@ enum RateKey {
   BY_TENANT = 3;
 }
 
-// Em quais pontos o motor de autorização é consultado (ADR-030).
+// Em quais pontos o motor de autorização plugável (ex.: Cedar) é consultado.
 enum EngineStage {
-  // ERRO quando o projeto optou pelo motor (I14).
+  // Obrigatório definir explicitamente quando o projeto habilita o motor de autorização.
   ENGINE_STAGE_UNSPECIFIED = 0;
   // Sem motor: só o .proto decide.
   ENGINE_OFF = 1;
@@ -84,8 +81,8 @@ enum EngineStage {
 
 message EnginePolicy {
   EngineStage stage = 1;
-  // Tipo Cedar do recurso, ex.: "App::Note". Obrigatório quando o estágio
-  // inclui RESOURCE (I14). Ignorado em GATE (o recurso é a entidade de escopo).
+  // Tipo do recurso no motor (ex.: "App::Order"). Obrigatório quando o estágio
+  // inclui RESOURCE; ignorado em GATE (onde o recurso avaliado é o escopo da chamada).
   string resource_type = 2;
 }
 
@@ -106,9 +103,9 @@ message ServicePolicy {
 message MethodPolicy {
   Auth auth = 1;
   Scope scope = 2;
-  // Obrigatório em todo método com auth: REQUIRED, leitura inclusive (I8).
+  // Papel mínimo exigido em todo método com auth: REQUIRED (inclusive leitura).
   Role min_role = 3;
-  // Obrigatório em métodos REQUIRED: só ALLOWED explícito libera API key (I2).
+  // Política explícita para API key em métodos REQUIRED (somente ALLOWED libera acesso).
   ApiKeyAccess api_key = 4;
   bool idempotent = 5;
   RateLimit rate = 6;
@@ -120,6 +117,6 @@ message MethodPolicy {
 // Marca um campo de requisição como "alvo da operação", não identidade do chamador.
 message FieldPolicy {
   bool target = 1;
-  // Obrigatório quando target = true (I12).
+  // Justificativa obrigatória e não vazia quando target = true.
   string reason = 2;
 }
