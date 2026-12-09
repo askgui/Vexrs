@@ -358,7 +358,7 @@ pub fn diff_models_with_cedar(
                 opening: false,
                 review: false,
                 waived: false,
-                rule: Some("ADR-030"),
+                rule: Some("engine-policy"),
             });
         }
         if b_forbids != t_forbids {
@@ -369,7 +369,7 @@ pub fn diff_models_with_cedar(
                 opening: false,
                 review: false,
                 waived: false,
-                rule: Some("ADR-030"),
+                rule: Some("engine-policy"),
             });
         }
         if b_active && !t_active && b_forbids > 0 {
@@ -380,7 +380,7 @@ pub fn diff_models_with_cedar(
                 opening: true,
                 review: false,
                 waived: false,
-                rule: Some("ADR-030"),
+                rule: Some("engine-policy"),
             });
         } else if !b_active && t_active && t_forbids > 0 {
             extra.push(FieldChange {
@@ -390,7 +390,7 @@ pub fn diff_models_with_cedar(
                 opening: false,
                 review: false,
                 waived: false,
-                rule: Some("ADR-030"),
+                rule: Some("engine-policy"),
             });
         }
 
@@ -710,7 +710,7 @@ fn diff_fields(b: &MethodSnapshot, t: &MethodSnapshot) -> Vec<FieldChange> {
             opening,
             review,
             waived: false,
-            rule: Some("ADR-003"),
+            rule: Some("scope-isolation"),
         });
     }
     if b.surface != t.surface {
@@ -745,7 +745,7 @@ fn diff_fields(b: &MethodSnapshot, t: &MethodSnapshot) -> Vec<FieldChange> {
             opening: false,
             review: !b.idempotent && t.idempotent,
             waived: false,
-            rule: Some("ADR-004"),
+            rule: Some("idempotency"),
         });
     }
     if b.read_only != t.read_only {
@@ -801,7 +801,7 @@ fn diff_fields(b: &MethodSnapshot, t: &MethodSnapshot) -> Vec<FieldChange> {
                     opening: true,
                     review: false,
                     waived: false,
-                    rule: Some("I7/ADR-015"),
+                    rule: Some("I7/field-target"),
                 });
             }
             (Some(old_r), Some(new_r)) if old_r != new_r => {
@@ -812,7 +812,7 @@ fn diff_fields(b: &MethodSnapshot, t: &MethodSnapshot) -> Vec<FieldChange> {
                     opening: false,
                     review: true,
                     waived: false,
-                    rule: Some("I7/ADR-015"),
+                    rule: Some("I7/field-target"),
                 });
             }
             (Some(old_r), None) => {
@@ -823,7 +823,7 @@ fn diff_fields(b: &MethodSnapshot, t: &MethodSnapshot) -> Vec<FieldChange> {
                     opening: false,
                     review: false,
                     waived: false,
-                    rule: Some("I7/ADR-015"),
+                    rule: Some("I7/field-target"),
                 });
             }
             _ => {}
@@ -843,7 +843,7 @@ fn diff_fields(b: &MethodSnapshot, t: &MethodSnapshot) -> Vec<FieldChange> {
             opening,
             review,
             waived: false,
-            rule: Some("ADR-030"),
+            rule: Some("engine-policy"),
         });
     }
     changes
@@ -876,7 +876,7 @@ fn added_method_changes(t: &MethodSnapshot) -> Vec<FieldChange> {
             opening: matches!(t.scope, Scope::None | Scope::Unspecified),
             review: false,
             waived: false,
-            rule: Some("ADR-003"),
+            rule: Some("scope-isolation"),
         },
         FieldChange {
             field: "min_role",
@@ -917,7 +917,7 @@ fn added_method_changes(t: &MethodSnapshot) -> Vec<FieldChange> {
             opening: false,
             review: false,
             waived: false,
-            rule: Some("ADR-004"),
+            rule: Some("idempotency"),
         },
         FieldChange {
             field: "engine",
@@ -929,7 +929,7 @@ fn added_method_changes(t: &MethodSnapshot) -> Vec<FieldChange> {
             review: is_active_stage(t.service_default_engine_stage)
                 && !is_active_stage(t.engine_stage),
             waived: false,
-            rule: Some("ADR-030"),
+            rule: Some("engine-policy"),
         },
         FieldChange {
             field: "read_only",
@@ -960,7 +960,7 @@ fn added_method_changes(t: &MethodSnapshot) -> Vec<FieldChange> {
             opening: true,
             review: false,
             waived: false,
-            rule: Some("I7/ADR-015"),
+            rule: Some("I7/field-target"),
         });
     }
     changes
