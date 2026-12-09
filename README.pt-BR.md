@@ -41,6 +41,6 @@ buf lint   # quando `buf` estiver no PATH
 - `crates/vexrs-cedar`: plugin opt-in de motor de autorização Cedar em processo (`AuthorizationEngine`, estágios `GATE` + `RESOURCE`, invariantes I14–I18, validação estrita, `EntityProvider`).
 - `cli/` (`vexrs-cli`, binário `vexrs`): `check` (`--engine cedar`), `report`, `diff` (`--base-ref`, `--engine cedar`, `--waivers`, `--lang`), `explain` (`--engine cedar`), `doctor`, `new app|service`, `gen` (`--cedar-schema`).
 - `packages/{client,react}`: `@vexrs/client` (gRPC-Web e interceptors) e `@vexrs/react` (`VexrsProvider`, `useQuery`, `useMutation`).
-- `examples/{notes,playground}`, `skills/`, `tests/{conformance,security}/`: servidor de prova, playground interativo no navegador, skills para agentes e suíte de conformidade (`C-001`..`C-020`).
+- `examples/{notes,playground}`, `skills/`, `tests/{conformance,security}/`: servidor de prova, playground interativo no navegador, skills para agentes e suíte executável de conformidade independente de linguagem (`C-001`..`C-032` em `spec/`, `scenarios/`, `fixtures/`, `fixture-server/`, `runner/`).
 
 Consulte o [`CHANGELOG.md`](CHANGELOG.md) para o histórico do que já existe e [`docs/roadmap.md`](docs/roadmap.md) para as pendências pré-`v1.0`.

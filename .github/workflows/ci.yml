@@ -38,6 +38,8 @@ jobs:
       - run: cargo clippy --workspace --all-targets --locked -- -D warnings
       - run: cargo check -p vexrs-server --no-default-features --locked
       - run: cargo test -p vexrs-server --no-default-features --locked
+      - run: cargo test -p vexrs-testing --no-default-features --locked
+      - run: cargo test -p vexrs-testing --features conformance --locked
       - run: cargo test --workspace --locked
       - run: cargo run -q -p vexrs-cli --locked -- check --report
       - run: cargo run -q -p vexrs-cli --locked -- check --demo-ok
@@ -128,11 +130,47 @@ jobs:
           version: ${{ env.PROTOC_VERSION }}
           repo-token: ${{ secrets.GITHUB_TOKEN }}
       - uses: Swatinem/rust-cache@v2
-      - run: cargo check --workspace --exclude vexrs-cedar --exclude vexrs-cli --locked --all-targets
+      - run: cargo check --workspace --exclude vexrs-cedar --exclude vexrs-cli --exclude vexrs-conformance-fixture --locked --all-targets
       - uses: dtolnay/rust-toolchain@master
         with:
           toolchain: "1.89.0"
       - run: cargo check --workspace --locked --all-targets
+
+  conformance:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: arduino/setup-protoc@v3
+        with:
+          version: ${{ env.PROTOC_VERSION }}
+          repo-token: ${{ secrets.GITHUB_TOKEN }}
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - uses: Swatinem/rust-cache@v2
+      - name: Validate conformance schema and ID immutability
+        run: |
+          if [ "${{ github.event_name }}" = "pull_request" ] && git ls-tree -r --name-only "origin/${{ github.base_ref }}" -- tests/conformance/scenarios | grep -q '\.json$'; then
+            node tests/conformance/spec/validate.mjs --base-ref "origin/${{ github.base_ref }}"
+          else
+            node tests/conformance/spec/validate.mjs
+          fi
+      - name: Build conformance fixture server and black-box runner
+        run: cargo build -p vexrs-conformance-fixture -p vexrs-conformance-runner --locked
+      - name: Run black-box conformance suite
+        run: |
+          target/debug/vexrs-conformance-runner \
+            --sut-cmd "target/debug/vexrs-conformance-fixture --profile {profile} --events-out {events_out} --listen {listen}" \
+            --report conformance-report.json
+      - name: Run cross-adapter consistency and negative controls
+        run: cargo test -p vexrs-conformance-fixture --test conformance_e2e --locked
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: conformance-report
+          path: conformance-report.json
 
   postgres-rls:
     runs-on: ubuntu-latest

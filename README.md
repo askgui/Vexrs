@@ -47,6 +47,6 @@ buf lint   # when `buf` is installed in PATH
 - `crates/vexrs-cedar`: Opt-in in-process Cedar authorization engine (`AuthorizationEngine`, `GATE` + `RESOURCE` stages, invariants I14–I18, strict validation, `EntityProvider`).
 - `cli/` (`vexrs-cli`, binary `vexrs`): `check` (`--engine cedar`), `report`, `diff` (`--base-ref`, `--engine cedar`, `--waivers`, `--lang`), `explain` (`--engine cedar`), `doctor`, `new app|service`, `gen` (`--cedar-schema`).
 - `packages/{client,react}`: `@vexrs/client` (gRPC-Web transport & interceptors) and `@vexrs/react` (`VexrsProvider`, `useQuery`, `useMutation`).
-- `examples/{notes,playground}`, `skills/`, `tests/{conformance,security}/`: Reference Tonic/gRPC-Web server, interactive browser playground, AI agent skills, and protocol conformance tests (`C-001`..`C-020`).
+- `examples/{notes,playground}`, `skills/`, `tests/{conformance,security}/`: Reference Tonic/gRPC-Web server, interactive browser playground, AI agent skills, and executable language-independent conformance suite (`C-001`..`C-032` across `spec/`, `scenarios/`, `fixtures/`, `fixture-server/`, `runner/`).
 
 See [`CHANGELOG.md`](CHANGELOG.md) for implemented details and [`docs/roadmap.md`](docs/roadmap.md) for remaining pre-`v1.0` work.
