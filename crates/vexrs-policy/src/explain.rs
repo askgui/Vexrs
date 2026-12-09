@@ -178,7 +178,7 @@ pub fn explain(model: &PolicyModel, req: &ExplainRequest) -> ExplainResult {
             steps.push(ExplainStep {
                 status: StepStatus::Pass,
                 stage: "Autenticação",
-                detail: "credencial Bearer simulada".to_string(),
+                detail: "credencial Bearer avaliada".to_string(),
             });
             (role, false, false)
         }
@@ -186,7 +186,7 @@ pub fn explain(model: &PolicyModel, req: &ExplainRequest) -> ExplainResult {
             steps.push(ExplainStep {
                 status: StepStatus::Pass,
                 stage: "Autenticação",
-                detail: "credencial API key simulada".to_string(),
+                detail: "credencial API key avaliada".to_string(),
             });
             (role, true, false)
         }
@@ -194,7 +194,7 @@ pub fn explain(model: &PolicyModel, req: &ExplainRequest) -> ExplainResult {
             steps.push(ExplainStep {
                 status: StepStatus::Pass,
                 stage: "Autenticação",
-                detail: "credencial de serviço simulada".to_string(),
+                detail: "credencial de serviço avaliada".to_string(),
             });
             (MinRole::Member, false, true)
         }
@@ -224,7 +224,7 @@ pub fn explain(model: &PolicyModel, req: &ExplainRequest) -> ExplainResult {
     steps.push(ExplainStep {
         status: StepStatus::Pass,
         stage: "Pertencimento ao escopo",
-        detail: format!("{} simulado", scope.as_str().to_lowercase()),
+        detail: format!("cenário avaliado no escopo {}", scope.as_str().to_lowercase()),
     });
 
     if surface == Surface::Internal && !is_service {
@@ -242,7 +242,7 @@ pub fn explain(model: &PolicyModel, req: &ExplainRequest) -> ExplainResult {
                 status: StepStatus::Fail,
                 stage: "Superfície",
                 detail: format!(
-                    "exige escopo {}, simulado {}",
+                    "exige escopo {}, avaliado {}",
                     scope.as_str(),
                     requested_scope.as_str()
                 ),
@@ -272,7 +272,7 @@ pub fn explain(model: &PolicyModel, req: &ExplainRequest) -> ExplainResult {
             status: StepStatus::Fail,
             stage: "Papel mínimo",
             detail: format!(
-                "superfície ADMIN exige PLATFORM_ADMIN, simulado {}",
+                "superfície ADMIN exige PLATFORM_ADMIN, avaliado {}",
                 actor_role.as_str()
             ),
         });
@@ -284,7 +284,7 @@ pub fn explain(model: &PolicyModel, req: &ExplainRequest) -> ExplainResult {
             status: StepStatus::Fail,
             stage: "Papel mínimo",
             detail: format!(
-                "exige {}, simulado {}",
+                "exige {}, avaliado {}",
                 method_policy.min_role.as_str(),
                 actor_role.as_str()
             ),
@@ -296,7 +296,7 @@ pub fn explain(model: &PolicyModel, req: &ExplainRequest) -> ExplainResult {
         status: StepStatus::Pass,
         stage: "Papel mínimo",
         detail: format!(
-            "exige {}, simulado {}",
+            "exige {}, avaliado {}",
             method_policy.min_role.as_str(),
             actor_role.as_str()
         ),
