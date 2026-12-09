@@ -30,8 +30,9 @@ use vexrs_server::{
 
 const HELP: &str = "\
 USO:
-    vexrs new app <nome> [--dir <DIR>] [--force]
-    vexrs new service <nome> --surface <api|portal|admin|internal> [--dir <DIR>] [--package <PKG>] [--force]
+    vexrs new app <nome> [--dir <DIR>] [--no-web] [--no-skills] [--force]
+    vexrs new service <nome> --surface <api|portal|admin|internal> [--dir <DIR>] [--package <PKG>] [--no-web] [--force]
+    vexrs skills <init|update> [--dir <DIR>] [--force]
     vexrs gen     [--proto <DIR>...] [--out <ARQUIVO>] [--descriptor-only] [--cedar-schema] [--check] [--tenant-profile-type <TIPO>] [--user-profile-type <TIPO>]
     vexrs check   [--proto <DIR>...] [--demo | --demo-ok] [--report] [--format <text|markdown|json>] [--strict-package] [--engine <cedar>] [--policies <DIR>] [--schema <DIR>] [--deny-warnings] [--review-days <N>]
     vexrs report  [--proto <DIR>...] [--demo | --demo-ok] [--format <text|markdown|json>] [--strict-package]
@@ -42,12 +43,12 @@ USO:
     vexrs --version
 
 NOTAS:
-    Sem --demo/--demo-ok, lê os diretórios informados em --proto (ou detecta `proto` e `examples/notes/proto`).
-    --demo     modelo em memória com violações de propósito (I1, I7, I8)
-    --demo-ok  modelo válido em memória
+    Sem --demo/--demo-ok, lê os diretórios informados em --proto (ou detecta `proto` no projeto atual).
+    --demo     flag opcional de demonstração da CLI (modelo com violações propositais I1, I7, I8)
+    --demo-ok  flag opcional de demonstração da CLI (modelo válido em memória)
     --as       ANONYMOUS | MEMBER | ADMIN_ROLE | PLATFORM_ADMIN | API_KEY | SERVICE | CONFLICT
     --scope    TENANT | ORGANIZATION | USER | RESOURCE | NONE
-    --engine   ativa verificação/simulação/diff com motor plugável (`cedar`)
+    --engine   ativa verificação/avaliação offline/diff com motor plugável (`cedar`)
     diff       modos: caminhos (--base/--target) ou refs git (--base-ref, merge-base padrão, ou --no-merge-base; --head-ref opcional)
                saída: 0 sem falhas · 1 abertura/revisão conforme --fail-on · 2 erro de uso, git, protoc ou snapshot Cedar
     --fail-on  opening (padrão) falha em aberturas; review falha em abertura ou revisão; none só relata
@@ -630,7 +631,7 @@ fn parse_explain_args(
         i += 1;
     }
 
-    let method = method.ok_or("informe o método (ex.: NotesService/DeleteNote)")?;
+    let method = method.ok_or("informe o método (ex.: <Servico>/<Metodo>)")?;
     let engine_cfg = if engine_enabled {
         Some(ExplainEngineConfig {
             policies_dir,
@@ -678,17 +679,19 @@ fn to_core_role(role: MinRole) -> Result<Role, String> {
         MinRole::Member => Ok(Role::Member),
         MinRole::AdminRole => Ok(Role::Admin),
         MinRole::PlatformAdmin => Ok(Role::PlatformAdmin),
-        MinRole::Unspecified => Err("min_role UNSPECIFIED não mapeável para simulação".to_string()),
+        MinRole::Unspecified => {
+            Err("min_role UNSPECIFIED não mapeável para avaliação offline".to_string())
+        }
     }
 }
 
-fn build_simulated_state(
+fn build_eval_state(
     actor: &SimulatedActor,
     scope: Scope,
 ) -> Result<(AuthorizedState, EngineCredential), String> {
-    let org = OrganizationId::from_proto("sim-org").map_err(|e| e.to_string())?;
-    let tenant = TenantId::from_proto("sim-tenant").map_err(|e| e.to_string())?;
-    let user = UserId::from_proto("sim-user").map_err(|e| e.to_string())?;
+    let org = OrganizationId::from_proto("eval-org").map_err(|e| e.to_string())?;
+    let tenant = TenantId::from_proto("eval-tenant").map_err(|e| e.to_string())?;
+    let user = UserId::from_proto("eval-user").map_err(|e| e.to_string())?;
 
     let (core_actor, role, cred) = match actor {
         SimulatedActor::Bearer { role } => (
@@ -698,14 +701,14 @@ fn build_simulated_state(
         ),
         SimulatedActor::ApiKey { role } => (
             Actor::ApiKey {
-                id: "sim-key".to_string(),
+                id: "eval-key".to_string(),
             },
             to_core_role(*role)?,
             EngineCredential::ApiKey,
         ),
         SimulatedActor::Service => (
             Actor::Service {
-                name: "sim-service".to_string(),
+                name: "eval-service".to_string(),
             },
             Role::Member,
             EngineCredential::Service,
@@ -732,11 +735,11 @@ fn build_simulated_state(
         },
         Scope::User => AuthorizedState::User { user },
         Scope::Resource => AuthorizedState::Resource {
-            resource: "sim-resource".to_string(),
+            resource: "eval-resource".to_string(),
         },
         Scope::None => match actor {
             SimulatedActor::Service => AuthorizedState::Service {
-                name: "sim-service".to_string(),
+                name: "eval-service".to_string(),
             },
             _ => AuthorizedState::User { user },
         },
@@ -748,7 +751,7 @@ fn build_simulated_state(
     Ok((state, cred))
 }
 
-fn build_simulated_attrs(pairs: &[(String, ResourceAttrValue)]) -> ResourceAttrs {
+fn build_eval_attrs(pairs: &[(String, ResourceAttrValue)]) -> ResourceAttrs {
     let mut attrs = ResourceAttrs::new();
     for (k, v) in pairs {
         attrs = match v {
@@ -803,7 +806,7 @@ fn run_engine_explain(
     }
 
     let scope = effective_scope(method_policy, Some(svc_policy));
-    let (state, credential) = build_simulated_state(&req.actor, scope)?;
+    let (state, credential) = build_eval_state(&req.actor, scope)?;
 
     if res
         .steps
@@ -868,7 +871,7 @@ fn run_engine_explain(
 
     if stage.includes_resource() {
         if let Some(ref res_type) = cfg.resource_type {
-            let attrs = build_simulated_attrs(&cfg.resource_attrs);
+            let attrs = build_eval_attrs(&cfg.resource_attrs);
             let res_query = OfflineExplainQuery {
                 method: full_method,
                 state,
@@ -877,7 +880,7 @@ fn run_engine_explain(
                 credential,
                 read_only: method_policy.read_only,
                 stage: EngineQueryStage::Resource,
-                resource: Some((res_type.clone(), "sim-resource".to_string(), attrs)),
+                resource: Some((res_type.clone(), "eval-resource".to_string(), attrs)),
             };
             match engine.explain_offline(&res_query) {
                 Ok(EngineDecision::Allow { determining }) => {
@@ -1111,11 +1114,13 @@ fn cmd_new(args: &[String]) -> ExitCode {
         "app" => {
             let mut name: Option<String> = None;
             let mut dir = PathBuf::from(".");
-            let mut force = false;
+            let mut opts = scaffold::NewAppOptions::default();
             let mut i = 0;
             while i < rest.len() {
                 match rest[i].as_str() {
-                    "--force" => force = true,
+                    "--force" => opts.force = true,
+                    "--no-web" => opts.no_web = true,
+                    "--no-skills" => opts.no_skills = true,
                     "--dir" => {
                         i += 1;
                         let Some(val) = rest.get(i) else {
@@ -1140,7 +1145,7 @@ fn cmd_new(args: &[String]) -> ExitCode {
                 eprintln!("vexrs new app: informe o nome do app");
                 return ExitCode::from(2);
             };
-            match scaffold::scaffold_new_app(&app_name, &dir, force) {
+            match scaffold::scaffold_new_app_with_options(&app_name, &dir, opts) {
                 Ok(res) => {
                     println!(
                         "vexrs new app: {} arquivos criados em {}",
@@ -1160,11 +1165,12 @@ fn cmd_new(args: &[String]) -> ExitCode {
             let mut surface: Option<vexrs_policy::Surface> = None;
             let mut dir = PathBuf::from(".");
             let mut app_package = "app".to_string();
-            let mut force = false;
+            let mut opts = scaffold::NewServiceOptions::default();
             let mut i = 0;
             while i < rest.len() {
                 match rest[i].as_str() {
-                    "--force" => force = true,
+                    "--force" => opts.force = true,
+                    "--no-web" => opts.no_web = true,
                     "--dir" => {
                         i += 1;
                         let Some(val) = rest.get(i) else {
@@ -1217,13 +1223,24 @@ fn cmd_new(args: &[String]) -> ExitCode {
                 );
                 return ExitCode::from(2);
             };
-            match scaffold::scaffold_new_service(&svc_name, surface, &dir, &app_package, force) {
+            match scaffold::scaffold_new_service_with_options(
+                &svc_name,
+                surface,
+                &dir,
+                &app_package,
+                opts,
+            ) {
                 Ok(res) => {
                     println!(
                         "vexrs new service: {} arquivos criados; preencha os TODOs em {} antes de rodar `vexrs check`.",
                         res.created_files.len(),
                         res.proto_file.display()
                     );
+                    if res.skipped_web {
+                        println!(
+                            "vexrs new service: pasta `web/` ausente ou `--no-web` informado; hook TypeScript não gerado."
+                        );
+                    }
                     ExitCode::SUCCESS
                 }
                 Err(msg) => {
@@ -1238,6 +1255,63 @@ fn cmd_new(args: &[String]) -> ExitCode {
                 other
             );
             ExitCode::from(2)
+        }
+    }
+}
+
+fn cmd_skills(args: &[String]) -> ExitCode {
+    let Some(sub) = args.first().map(String::as_str) else {
+        eprintln!("vexrs skills: informe `init` ou `update`");
+        return ExitCode::from(2);
+    };
+    let update = match sub {
+        "init" => false,
+        "update" => true,
+        other => {
+            eprintln!(
+                "vexrs skills: subcomando desconhecido `{}` (use `init` ou `update`)",
+                other
+            );
+            return ExitCode::from(2);
+        }
+    };
+
+    let mut dir = PathBuf::from(".");
+    let mut force = false;
+    let rest = &args[1..];
+    let mut i = 0;
+    while i < rest.len() {
+        match rest[i].as_str() {
+            "--force" => force = true,
+            "--dir" => {
+                i += 1;
+                let Some(val) = rest.get(i) else {
+                    eprintln!("vexrs skills {}: falta caminho após --dir", sub);
+                    return ExitCode::from(2);
+                };
+                dir = PathBuf::from(val);
+            }
+            flag => {
+                eprintln!("vexrs skills {}: flag desconhecida `{}`", sub, flag);
+                return ExitCode::from(2);
+            }
+        }
+        i += 1;
+    }
+
+    match scaffold::scaffold_skills(&dir, force, update) {
+        Ok(written) => {
+            println!(
+                "vexrs skills {}: {} arquivos gravados em {}",
+                sub,
+                written.len(),
+                dir.join(".agents/skills").display()
+            );
+            ExitCode::SUCCESS
+        }
+        Err(msg) => {
+            eprintln!("vexrs skills {}: {}", sub, msg);
+            ExitCode::from(1)
         }
     }
 }
@@ -2099,6 +2173,7 @@ fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
     match args.first().map(String::as_str) {
         Some("new") => cmd_new(&args[1..]),
+        Some("skills") => cmd_skills(&args[1..]),
         Some("gen") => cmd_gen(&args[1..]),
         Some("check") => cmd_check(&args[1..]),
         Some("report") => cmd_report(&args[1..]),
@@ -2210,6 +2285,21 @@ mod tests {
         assert!(app.root.join("web/src/transport.ts").exists());
         let app_readme = std::fs::read_to_string(app.root.join("README.md")).unwrap();
         assert!(app_readme.contains(vexrs_core::TAGLINE));
+        assert!(app_readme.contains("cd billing-app"));
+        assert!(!app_readme.contains("notes"));
+        assert!(app.root.join(".agents/skills/vexrs-setup/SKILL.md").exists());
+        assert!(app.root.join(".agents/skills/vexrs-cedar-policies/SKILL.md").exists());
+        assert!(app.root.join(".agents/skills/vexrs-persistence-outbox/SKILL.md").exists());
+        assert!(app.root.join(".agents/skills/vexrs-ci-diff/SKILL.md").exists());
+
+        let build_rs = std::fs::read_to_string(app.root.join("server/build.rs")).unwrap();
+        assert!(build_rs.contains("tonic_prost_build"));
+        assert!(build_rs.contains("vexrs_build::resolve_protoc()"));
+
+        let transport_ts = std::fs::read_to_string(app.root.join("web/src/transport.ts")).unwrap();
+        assert!(transport_ts.contains("VITE_API_URL"));
+        assert!(!transport_ts.contains("() => undefined"));
+        assert!(!transport_ts.contains("() => {}"));
 
         let svc = scaffold::scaffold_new_service(
             "invoices",
@@ -2219,6 +2309,7 @@ mod tests {
             false,
         )
         .unwrap();
+        assert!(!svc.skipped_web);
         assert!(svc.proto_file.exists());
         let svc_proto = std::fs::read_to_string(&svc.proto_file).unwrap();
         assert!(svc_proto.contains(vexrs_core::TAGLINE));
@@ -2226,7 +2317,24 @@ mod tests {
             .root
             .join("server/src/services/invoices/error.rs")
             .exists());
-        assert!(app.root.join("web/src/hooks/useInvoices.ts").exists());
+        let service_rs =
+            std::fs::read_to_string(app.root.join("server/src/services/invoices/service.rs"))
+                .unwrap();
+        assert!(service_rs.contains("impl InvoicesService for InvoicesRpc"));
+        assert!(service_rs.contains("request.tenant_scope()?"));
+        let services_mod =
+            std::fs::read_to_string(app.root.join("server/src/services/mod.rs")).unwrap();
+        assert!(services_mod.contains("pub mod invoices;"));
+        let lib_rs = std::fs::read_to_string(app.root.join("server/src/lib.rs")).unwrap();
+        assert!(lib_rs.contains("app.api.invoices.v1.rs"));
+        assert!(lib_rs.contains("InvoicesServiceServer::<services::invoices::service::InvoicesRpc>::NAME"));
+        assert!(lib_rs.contains("InvoicesServiceServer::new(services::invoices::service::InvoicesRpc::new(state.clone()))"));
+
+        let hook_ts =
+            std::fs::read_to_string(app.root.join("web/src/hooks/useInvoices.ts")).unwrap();
+        assert!(hook_ts.contains("useListInvoices"));
+        assert!(hook_ts.contains("useCreateInvoices"));
+        assert!(hook_ts.contains("invoices-InvoicesService_connectquery"));
 
         // By design, generated .proto files contain UNSPECIFIED placeholders and fail check until completed.
         let proto_dir = app.root.join("proto");
@@ -2256,6 +2364,104 @@ mod tests {
         assert!(cedar_text.contains("@vexrs_todo"));
 
         let _ = std::fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn new_service_rejects_outside_app_root_without_creating_files() {
+        let tmp = temp_workspace("outside_root");
+        let app = scaffold::scaffold_new_app("meu-app", &tmp, false).unwrap();
+        assert!(app.root.exists());
+
+        let err = scaffold::scaffold_new_service(
+            "notas",
+            vexrs_policy::Surface::Api,
+            &tmp,
+            "app",
+            false,
+        )
+        .unwrap_err();
+        assert!(
+            err.contains("cd meu-app") && err.contains("--dir meu-app"),
+            "mensagem inesperada: {}",
+            err
+        );
+        assert!(!tmp.join("proto").exists());
+        assert!(!tmp.join("server").exists());
+        assert!(!tmp.join("policies").exists());
+        assert!(!tmp.join("web").exists());
+
+        let _ = std::fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn no_web_app_and_service_skip_web_files_and_skills_init_update() {
+        let tmp = temp_workspace("no_web_and_skills");
+        let app = scaffold::scaffold_new_app_with_options(
+            "api-only",
+            &tmp,
+            scaffold::NewAppOptions {
+                force: false,
+                no_web: true,
+                no_skills: true,
+            },
+        )
+        .unwrap();
+
+        assert!(!app.root.join("web").exists());
+        assert!(!app.root.join("buf.yaml").exists());
+        assert!(!app.root.join("buf.gen.yaml").exists());
+        assert!(!app.root.join(".agents").exists());
+
+        let cargo_toml = std::fs::read_to_string(app.root.join("server/Cargo.toml")).unwrap();
+        assert!(!cargo_toml.contains("tonic-web"));
+        assert!(!cargo_toml.contains("tower-http"));
+
+        let svc = scaffold::scaffold_new_service(
+            "orders",
+            vexrs_policy::Surface::Api,
+            &app.root,
+            "app",
+            false,
+        )
+        .unwrap();
+        assert!(svc.skipped_web);
+        assert!(!app.root.join("web").exists());
+
+        // `vexrs skills init` popula `.agents/skills/` e `update` atualiza.
+        let init_files = scaffold::scaffold_skills(&app.root, false, false).unwrap();
+        assert_eq!(init_files.len(), 8);
+        assert!(app.root.join(".agents/skills/vexrs-setup/SKILL.md").exists());
+        assert!(scaffold::scaffold_skills(&app.root, false, false).is_err());
+        scaffold::scaffold_skills(&app.root, false, true).unwrap();
+
+        let _ = std::fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn policy_proto_and_explain_have_no_internal_jargon() {
+        let policy_proto = std::fs::read_to_string(
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("proto/vexrs/policy/v1/policy.proto"),
+        )
+        .unwrap();
+        assert!(!policy_proto.contains("ADR-"));
+        assert!(!policy_proto.contains("v1.0"));
+        assert!(!policy_proto.contains("invariante I"));
+
+        let model = vexrs_policy::demo::valid_model();
+        let res = explain(
+            &model,
+            &ExplainRequest {
+                method: "NotesService/DeleteNote".into(),
+                actor: SimulatedActor::Bearer {
+                    role: MinRole::Member,
+                },
+                scope: Some(Scope::Tenant),
+                is_member: true,
+            },
+        );
+        let rendered = format_explain(&res);
+        assert!(!rendered.contains("simulado"));
+        assert!(!rendered.contains("simulada"));
     }
 
     #[test]
