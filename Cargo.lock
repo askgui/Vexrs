@@ -2868,6 +2868,7 @@ dependencies = [
  "prost",
  "prost-types",
  "vexrs-policy",
+ "vexrs-test-fixtures",
 ]
 
 [[package]]
@@ -3071,6 +3072,10 @@ dependencies = [
  "vexrs-server",
  "vexrs-testing",
 ]
+
+[[package]]
+name = "vexrs-test-fixtures"
+version = "0.1.0"
 
 [[package]]
 name = "vexrs-testing"
