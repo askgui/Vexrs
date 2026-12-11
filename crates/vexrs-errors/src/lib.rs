@@ -158,7 +158,7 @@ pub const DEFAULT_PUBLIC_MESSAGE: &str = "request failed";
 ///     #[error("bad")]
 ///     #[code(PermissionDenied)]
 ///     #[public("negado")]
-///     #[origin("Notes.Bad-Rule")]
+///     #[origin("Widget.Bad-Rule")]
 ///     Denied,
 /// }
 /// ```
@@ -230,16 +230,16 @@ mod tests {
     use std::io;
 
     #[derive(Debug, thiserror::Error, VexrsError)]
-    enum NoteError {
+    enum WidgetError {
         #[error("missing argument: {0}")]
         #[code(InvalidArgument)]
         #[public("argumento obrigatório ausente")]
         MissingArgument(String),
 
-        #[error("note {note_id} not found for tenant {tenant}")]
+        #[error("widget {widget_id} not found for tenant {tenant}")]
         #[code(NotFound)]
-        #[public("nota não encontrada")]
-        NotFound { note_id: String, tenant: String },
+        #[public("item não encontrado")]
+        NotFound { widget_id: String, tenant: String },
 
         #[error("storage error")]
         #[code(Internal)]
@@ -250,36 +250,36 @@ mod tests {
         #[public("estado inválido")]
         EmptyState,
 
-        #[error("actor cannot delete this note")]
+        #[error("actor cannot delete this widget")]
         #[code(PermissionDenied)]
         #[public("operação não permitida")]
-        #[origin("notes.only_author_can_delete")]
-        NotAuthor,
+        #[origin("widget.only_owner_can_delete")]
+        NotOwner,
     }
 
     #[test]
     fn public_message_replaces_display() {
-        let err = NoteError::MissingArgument("data".into());
+        let err = WidgetError::MissingArgument("data".into());
         let status = to_public_status(&err);
         assert_eq!(status.code, Code::InvalidArgument);
         assert_eq!(status.message, "argumento obrigatório ausente");
         assert!(!status.message.contains("data"));
 
-        let empty = NoteError::EmptyState;
+        let empty = WidgetError::EmptyState;
         assert_eq!(to_public_status(&empty).code, Code::FailedPrecondition);
 
-        let nf = NoteError::NotFound {
-            note_id: "n_1".into(),
+        let nf = WidgetError::NotFound {
+            widget_id: "w_1".into(),
             tenant: "t_1".into(),
         };
         let nf_status = to_public_status(&nf);
         assert_eq!(nf_status.code, Code::NotFound);
-        assert_eq!(nf_status.message, "nota não encontrada");
+        assert_eq!(nf_status.message, "item não encontrado");
     }
 
     #[test]
     fn internal_never_leaks_detail() {
-        let err = NoteError::Storage(io::Error::other("SELECT * FROM notes WHERE secret=1"));
+        let err = WidgetError::Storage(io::Error::other("SELECT * FROM widgets WHERE secret=1"));
         let status = to_public_status(&err);
         assert_eq!(status.code, Code::Internal);
         assert_eq!(status.message, INTERNAL_PUBLIC_MESSAGE);
@@ -288,7 +288,7 @@ mod tests {
 
     #[test]
     fn tonic_status_keeps_public_message_and_attaches_internal_metadata() {
-        let err = NoteError::Storage(io::Error::other("SELECT * FROM notes WHERE secret=1"));
+        let err = WidgetError::Storage(io::Error::other("SELECT * FROM widgets WHERE secret=1"));
         let status: tonic::Status = err.into();
         assert_eq!(status.code(), tonic::Code::Internal);
         assert_eq!(status.message(), INTERNAL_PUBLIC_MESSAGE);
@@ -300,7 +300,7 @@ mod tests {
             .expect("source details bin must be attached for log layer");
         let text = String::from_utf8(raw.to_bytes().unwrap().to_vec()).unwrap();
         assert!(text.contains("storage error"));
-        assert!(text.contains("SELECT * FROM notes"));
+        assert!(text.contains("SELECT * FROM widgets"));
     }
 
     #[test]
@@ -312,23 +312,23 @@ mod tests {
 
     #[test]
     fn origin_is_internal_and_never_in_public_message_or_source_details_bin() {
-        let err = NoteError::NotAuthor;
-        assert_eq!(err.internal_origin(), Some("notes.only_author_can_delete"));
-        assert_eq!(NoteError::EmptyState.internal_origin(), None);
+        let err = WidgetError::NotOwner;
+        assert_eq!(err.internal_origin(), Some("widget.only_owner_can_delete"));
+        assert_eq!(WidgetError::EmptyState.internal_origin(), None);
 
         let status: tonic::Status = err.into();
         assert_eq!(status.code(), tonic::Code::PermissionDenied);
         assert_eq!(status.message(), "operação não permitida");
-        assert!(!status.message().contains("notes.only_author_can_delete"));
+        assert!(!status.message().contains("widget.only_owner_can_delete"));
 
         let key = MetadataKey::<Binary>::from_static(SOURCE_DETAILS_BIN);
         let raw = status.metadata().get_bin(key).expect("source details bin");
         let text = String::from_utf8(raw.to_bytes().unwrap().to_vec()).unwrap();
-        assert!(!text.contains("notes.only_author_can_delete"));
+        assert!(!text.contains("widget.only_owner_can_delete"));
 
         let source_origin = std::error::Error::source(&status)
             .and_then(|s| s.downcast_ref::<DomainOrigin>())
             .map(|o| o.0);
-        assert_eq!(source_origin, Some("notes.only_author_can_delete"));
+        assert_eq!(source_origin, Some("widget.only_owner_can_delete"));
     }
 }

@@ -198,7 +198,7 @@ impl ResourceAttrs {
 
 /// Recurso de domínio autorizável no estágio `RESOURCE`.
 pub trait PolicyResource {
-    /// Tipo do recurso no schema do motor (ex.: `"App::Note"`).
+    /// Tipo do recurso no schema do motor (ex.: `"App::Widget"`).
     const TYPE: &'static str;
     fn id(&self) -> String;
     fn attrs(&self) -> ResourceAttrs;
@@ -295,7 +295,7 @@ impl From<AuthzError> for Status {
 /// use vexrs_server::engine::{EngineCredential, EngineQuery, EngineQueryStage};
 /// let q = EngineQuery {
 ///     stage: EngineQueryStage::Gate,
-///     method: "app.api.notes.v1.NotesService/ExportNotes".to_string(),
+///     method: "fixture.v1.WidgetService/ExportWidgets".to_string(),
 ///     state: AuthorizedState::User { user: UserId::from_proto("usr_1").unwrap() },
 ///     surface: Surface::Api,
 ///     scope: Scope::User,
@@ -746,14 +746,14 @@ mod tests {
             user: UserId::from_proto("usr_1").unwrap(),
         };
         let q = EngineQuery::for_gate(
-            "app.api.notes.v1.NotesService/ExportNotes",
+            "fixture.v1.WidgetService/ExportWidgets",
             state.clone(),
             Surface::Api,
             Scope::User,
             true,
         );
         assert_eq!(q.stage(), EngineQueryStage::Gate);
-        assert_eq!(q.method(), "app.api.notes.v1.NotesService/ExportNotes");
+        assert_eq!(q.method(), "fixture.v1.WidgetService/ExportWidgets");
         assert_eq!(q.state(), &state);
         assert_eq!(q.surface(), Surface::Api);
         assert_eq!(q.scope(), Scope::User);

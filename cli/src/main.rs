@@ -64,11 +64,9 @@ fn banner() -> String {
 
 fn default_proto_dirs() -> Vec<PathBuf> {
     let mut dirs = Vec::new();
-    for candidate in ["proto", "examples/notes/proto"] {
-        let p = Path::new(candidate);
-        if p.exists() {
-            dirs.push(p.to_path_buf());
-        }
+    let p = Path::new("proto");
+    if p.exists() {
+        dirs.push(p.to_path_buf());
     }
     dirs
 }

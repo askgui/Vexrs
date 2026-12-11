@@ -159,7 +159,7 @@ impl EngineStage {
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct EnginePolicy {
     pub stage: EngineStage,
-    /// Tipo Cedar do recurso, ex.: `"App::Note"`. Obrigatório quando inclui `RESOURCE` (I14).
+    /// Tipo Cedar do recurso, ex.: `"App::Widget"`. Obrigatório quando inclui `RESOURCE` (I14).
     pub resource_type: String,
 }
 

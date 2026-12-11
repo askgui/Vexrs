@@ -125,7 +125,7 @@ pub fn effective_engine_stage(
     }
 }
 
-/// Checks whether `raw` is a valid Cedar entity type name (e.g. `App::Note`).
+/// Checks whether `raw` is a valid Cedar entity type name (e.g. `App::Widget`).
 pub fn is_valid_cedar_type_name(raw: &str) -> bool {
     const RESERVED: [&str; 10] = [
         "true", "false", "if", "then", "else", "in", "is", "like", "has", "__cedar",
@@ -354,7 +354,7 @@ fn validate_method(
                     out.push(violation(
                         Invariant::I14,
                         &full,
-                        "`ENGINE_RESOURCE`/`ENGINE_GATE_AND_RESOURCE` exige `engine.resource_type` Cedar válido e não vazio (ex.: `App::Note`)",
+                        "`ENGINE_RESOURCE`/`ENGINE_GATE_AND_RESOURCE` exige `engine.resource_type` Cedar válido e não vazio (ex.: `App::Widget`)",
                     ));
                 }
             }
@@ -856,7 +856,7 @@ mod tests {
         assert!(validate(&model(svc_default_off), &engine_opts()).is_empty());
 
         // RESOURCE com resource_type vazio ou inválido -> I14
-        for bad in ["", "App::", "::Note", "App::123", "App::if", "App::Note-1"] {
+        for bad in ["", "App::", "::Widget", "App::123", "App::if", "App::Widget-1"] {
             let svc_bad = service_with(
                 Surface::Api,
                 vec![method(
@@ -873,18 +873,18 @@ mod tests {
             );
         }
 
-        // GATE sem resource_type -> válido; RESOURCE e GATE_AND_RESOURCE com "App::Note" -> válido
+        // GATE sem resource_type -> válido; RESOURCE e GATE_AND_RESOURCE com "App::Widget" -> válido
         let svc_ok = service_with(
             Surface::Api,
             vec![
                 method("Export", Some(with_engine(EngineStage::Gate, ""))),
                 method(
                     "Update",
-                    Some(with_engine(EngineStage::Resource, "App::Note")),
+                    Some(with_engine(EngineStage::Resource, "App::Widget")),
                 ),
                 method(
                     "Delete",
-                    Some(with_engine(EngineStage::GateAndResource, "App::Note")),
+                    Some(with_engine(EngineStage::GateAndResource, "App::Widget")),
                 ),
             ],
         );
@@ -971,7 +971,7 @@ mod tests {
         // server_streaming com RESOURCE é permitido; client_streaming com GATE é permitido.
         let mut server_res = method(
             "Watch",
-            Some(with_engine(EngineStage::Resource, "App::Note")),
+            Some(with_engine(EngineStage::Resource, "App::Widget")),
         );
         server_res.server_streaming = true;
         let mut client_gate = method("Ingest", Some(with_engine(EngineStage::Gate, "")));
