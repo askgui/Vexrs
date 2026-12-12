@@ -363,13 +363,13 @@ mod tests {
         assert_eq!(stmts[0], "SET LOCAL app.organization_id = 'acme';");
         assert_eq!(stmts[1], "SET LOCAL app.tenant_id = 'prod';");
 
-        let sql = rls.table_policy_sql("public.notes").unwrap();
+        let sql = rls.table_policy_sql("public.widgets").unwrap();
         assert!(sql.contains("ENABLE ROW LEVEL SECURITY"));
         assert!(sql.contains("FORCE ROW LEVEL SECURITY"));
         assert!(sql.contains("current_setting('app.tenant_id', true)"));
 
         // Identificador inválido/injeção deve falhar antes de gerar DDL.
-        let bad = rls.table_policy_sql("notes; DROP TABLE users;--");
+        let bad = rls.table_policy_sql("widgets; DROP TABLE users;--");
         assert!(matches!(bad, Err(StoreError::InvalidSqlIdentifier(_))));
     }
 

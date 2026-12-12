@@ -567,7 +567,7 @@ mod tests {
             .authenticator(bearer())
             .authenticator(api_key())
             .context_resolver(DenyAllResolver)
-            .service_name("app.api.notes.v1.NotesService")
+            .service_name("fixture.v1.WidgetService")
             .build();
         assert!(v.is_ok());
     }
@@ -680,7 +680,7 @@ mod tests {
             if self.fail_verify {
                 Err(vec![Violation {
                     invariant: Invariant::I15,
-                    target: "app.api.notes.v1.NotesService/ListNotes".to_string(),
+                    target: "fixture.v1.WidgetService/ListWidgets".to_string(),
                     message: "nenhuma política permit cobre o método".to_string(),
                 }])
             } else {

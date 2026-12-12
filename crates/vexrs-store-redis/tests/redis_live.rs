@@ -57,31 +57,31 @@ fn unique_prefix(label: &str) -> String {
 }
 
 #[derive(Debug, VexrsError)]
-enum NotesDomainError {
+enum WidgetDomainError {
     #[code(NotFound)]
-    #[public("nota não encontrada")]
+    #[public("item não encontrado")]
     NotFound { id: String },
 }
 
-impl std::fmt::Display for NotesDomainError {
+impl std::fmt::Display for WidgetDomainError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            NotesDomainError::NotFound { id } => {
-                write!(f, "note {id} belongs to another tenant")
+            WidgetDomainError::NotFound { id } => {
+                write!(f, "widget {id} belongs to another tenant")
             }
         }
     }
 }
 
-impl std::error::Error for NotesDomainError {}
+impl std::error::Error for WidgetDomainError {}
 
 #[derive(Clone, Default)]
-struct SharedNotesRouter {
-    notes_owner_tenant: Arc<Mutex<HashMap<String, String>>>,
+struct SharedWidgetsRouter {
+    widgets_owner_tenant: Arc<Mutex<HashMap<String, String>>>,
     create_calls: Arc<AtomicUsize>,
 }
 
-impl Service<Request<tonic::body::Body>> for SharedNotesRouter {
+impl Service<Request<tonic::body::Body>> for SharedWidgetsRouter {
     type Response = Response<tonic::body::Body>;
     type Error = Infallible;
     type Future = Ready<Result<Response<tonic::body::Body>, Infallible>>;
@@ -95,26 +95,26 @@ impl Service<Request<tonic::body::Body>> for SharedNotesRouter {
         let tonic_req = tonic::Request::from_http(req);
 
         match path.as_str() {
-            "/app.api.notes.v1.NotesService/CreateNote" => {
+            "/fixture.v1.WidgetService/CreateWidget" => {
                 let tenant = tonic_req.tenant().unwrap();
                 self.create_calls.fetch_add(1, Ordering::SeqCst);
-                self.notes_owner_tenant
+                self.widgets_owner_tenant
                     .lock()
                     .unwrap()
-                    .insert("note_1".to_string(), tenant.as_str().to_string());
+                    .insert("widget_1".to_string(), tenant.as_str().to_string());
                 std::future::ready(Ok(Response::builder()
                     .status(StatusCode::OK)
                     .header("grpc-status", "0")
                     .body(tonic::body::Body::empty())
                     .unwrap()))
             }
-            "/app.api.notes.v1.NotesService/ListNotes" => {
+            "/fixture.v1.WidgetService/ListWidgets" => {
                 let tenant = tonic_req.tenant().unwrap();
-                let owners = self.notes_owner_tenant.lock().unwrap();
-                if let Some(owner) = owners.get("note_1") {
+                let owners = self.widgets_owner_tenant.lock().unwrap();
+                if let Some(owner) = owners.get("widget_1") {
                     if owner != tenant.as_str() {
-                        let status: tonic::Status = NotesDomainError::NotFound {
-                            id: "note_1".into(),
+                        let status: tonic::Status = WidgetDomainError::NotFound {
+                            id: "widget_1".into(),
                         }
                         .into();
                         return std::future::ready(Ok(status.into_http::<tonic::body::Body>()));
@@ -283,8 +283,8 @@ fn build_replica(
     stores: &RedisStores,
     resolver_calls: Arc<AtomicUsize>,
     revoked_member: Arc<AtomicBool>,
-    router: SharedNotesRouter,
-) -> TestApp<SharedNotesRouter> {
+    router: SharedWidgetsRouter,
+) -> TestApp<SharedWidgetsRouter> {
     let builder = Vexrs::builder()
         .policy_model(full_model())
         .authenticator(BearerAuth)
@@ -317,7 +317,7 @@ async fn live_redis_multi_replica_testapp_conformance_and_idempotency() {
         .expect("connect Redis B")
         .with_prefix(prefix.clone());
 
-    let shared_router = SharedNotesRouter::default();
+    let shared_router = SharedWidgetsRouter::default();
     let resolver_calls = Arc::new(AtomicUsize::new(0));
     let revoked = Arc::new(AtomicBool::new(false));
 
@@ -339,19 +339,19 @@ async fn live_redis_multi_replica_testapp_conformance_and_idempotency() {
         .await
         .assert_clean();
     shared_router.create_calls.store(0, Ordering::SeqCst);
-    shared_router.notes_owner_tenant.lock().unwrap().clear();
+    shared_router.widgets_owner_tenant.lock().unwrap().clear();
 
     // C-001: unauthenticated rejected on replica A.
     replica_a
-        .call("app.api.notes.v1.NotesService/ListNotes")
+        .call("fixture.v1.WidgetService/ListWidgets")
         .anonymous()
         .send()
         .await
         .assert_code(Code::Unauthenticated);
 
-    // C-007 across replicas: CreateNote hits replica A, retry hits replica B -> replayed without re-running handler!
+    // C-007 across replicas: CreateWidget hits replica A, retry hits replica B -> replayed without re-running handler!
     let r1 = replica_a
-        .call("app.api.notes.v1.NotesService/CreateNote")
+        .call("fixture.v1.WidgetService/CreateWidget")
         .header("authorization", "Bearer usr_a")
         .header(headers::CONTEXT, "org_a/ten_a")
         .idempotency_key("cross-replica-idem-01")
@@ -361,7 +361,7 @@ async fn live_redis_multi_replica_testapp_conformance_and_idempotency() {
     assert_eq!(shared_router.create_calls.load(Ordering::SeqCst), 1);
 
     let r2 = replica_b
-        .call("app.api.notes.v1.NotesService/CreateNote")
+        .call("fixture.v1.WidgetService/CreateWidget")
         .header("authorization", "Bearer usr_a")
         .header(headers::CONTEXT, "org_a/ten_a")
         .idempotency_key("cross-replica-idem-01")
@@ -371,12 +371,12 @@ async fn live_redis_multi_replica_testapp_conformance_and_idempotency() {
     assert_eq!(
         shared_router.create_calls.load(Ordering::SeqCst),
         1,
-        "retry em réplica B não pode re-executar CreateNote"
+        "retry em réplica B não pode re-executar CreateWidget"
     );
 
     // C-004: cross-tenant isolation on replica B returns NotFound without source details.
     let r_iso = replica_b
-        .call("app.api.notes.v1.NotesService/ListNotes")
+        .call("fixture.v1.WidgetService/ListWidgets")
         .header("authorization", "Bearer usr_b")
         .header(headers::CONTEXT, "org_b/ten_b")
         .send()
@@ -386,7 +386,7 @@ async fn live_redis_multi_replica_testapp_conformance_and_idempotency() {
 
     // Same idempotency key in a different tenant still executes normally on replica B.
     let r3 = replica_b
-        .call("app.api.notes.v1.NotesService/CreateNote")
+        .call("fixture.v1.WidgetService/CreateWidget")
         .header("authorization", "Bearer usr_b")
         .header(headers::CONTEXT, "org_b/ten_b")
         .idempotency_key("cross-replica-idem-01")
@@ -398,13 +398,13 @@ async fn live_redis_multi_replica_testapp_conformance_and_idempotency() {
 
     // C-005 & C-006 on replica B & A.
     replica_b
-        .call("app.api.notes.v1.NotesService/DeleteNote")
+        .call("fixture.v1.WidgetService/DeleteWidget")
         .with_api_key("key_secret_999", "org_a", "ten_a")
         .send()
         .await
         .assert_code(Code::PermissionDenied);
     replica_a
-        .call("app.api.notes.v1.NotesService/DeleteNote")
+        .call("fixture.v1.WidgetService/DeleteWidget")
         .header("authorization", "Bearer usr_a")
         .header(headers::CONTEXT, "org_a/ten_a")
         .send()
@@ -440,7 +440,7 @@ async fn live_redis_multi_replica_testapp_conformance_and_idempotency() {
 
     // C-009 & C-010 across replicas.
     replica_b
-        .call("app.api.notes.v1.NotesService/ListNotes")
+        .call("fixture.v1.WidgetService/ListWidgets")
         .header("authorization", "Bearer usr_a")
         .header(headers::API_KEY, "key_secret_999")
         .header(headers::CONTEXT, "org_a/ten_a")
@@ -646,8 +646,8 @@ async fn live_redis_replay_guard_blocks_cross_worker_replay() {
         actor: Actor::User(UserId::from_proto("usr_a").unwrap()),
         role: Role::Member,
     };
-    let ctx1 = JobContext::from_state(&state, "corr_1", "notes.sync", t0).unwrap();
-    let ctx2 = JobContext::from_state(&state, "corr_2", "notes.sync", t0).unwrap();
+    let ctx1 = JobContext::from_state(&state, "corr_1", "widget.sync", t0).unwrap();
+    let ctx2 = JobContext::from_state(&state, "corr_2", "widget.sync", t0).unwrap();
     let enc1 = ctx1.sign(&ring).unwrap().encode();
     let enc2 = ctx2.sign(&ring).unwrap().encode();
 

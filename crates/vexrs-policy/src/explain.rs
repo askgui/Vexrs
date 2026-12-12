@@ -345,12 +345,12 @@ mod tests {
     use crate::demo;
 
     #[test]
-    fn member_on_delete_note_is_denied_with_insufficient_role() {
+    fn member_on_delete_widget_is_denied_with_insufficient_role() {
         let model = demo::valid_model();
         let res = explain(
             &model,
             &ExplainRequest {
-                method: "NotesService/DeleteNote".into(),
+                method: "WidgetService/DeleteWidget".into(),
                 actor: SimulatedActor::Bearer {
                     role: MinRole::Member,
                 },
@@ -366,12 +366,12 @@ mod tests {
     }
 
     #[test]
-    fn admin_on_delete_note_is_allowed_with_domain_skip() {
+    fn admin_on_delete_widget_is_allowed_with_domain_skip() {
         let model = demo::valid_model();
         let res = explain(
             &model,
             &ExplainRequest {
-                method: "app.api.notes.v1.NotesService/DeleteNote".into(),
+                method: "fixture.v1.WidgetService/DeleteWidget".into(),
                 actor: SimulatedActor::Bearer {
                     role: MinRole::AdminRole,
                 },

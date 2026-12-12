@@ -529,8 +529,8 @@ mod tests {
 
     fn service_with(surface: Surface, methods: Vec<MethodInfo>) -> ServiceInfo {
         ServiceInfo {
-            package: "app.api.notes.v1".to_string(),
-            name: "NotesService".to_string(),
+            package: "fixture.v1".to_string(),
+            name: "WidgetService".to_string(),
             policy: Some(ServicePolicy {
                 surface,
                 default_scope: Scope::Tenant,
@@ -610,7 +610,7 @@ mod tests {
     #[test]
     fn i4_package_must_match_surface_when_enabled() {
         let mut svc = service_with(Surface::Portal, vec![]);
-        svc.package = "app.api.notes.v1".to_string();
+        svc.package = "app.api.widget.v1".to_string();
         let opts = ValidateOptions {
             check_package_surface: true,
             ..ValidateOptions::default()
@@ -758,7 +758,7 @@ mod tests {
         let svc = service_with(Surface::Api, vec![method("Archive", None)]);
         let text = format_violations(&run(svc));
         assert!(text.starts_with("vexrs: 1 violação de política"));
-        assert!(text.contains("[I1] app.api.notes.v1.NotesService/Archive"));
+        assert!(text.contains("[I1] fixture.v1.WidgetService/Archive"));
         assert!(text.contains("vexrs check"));
         assert_eq!(format_violations(&[]), "");
     }

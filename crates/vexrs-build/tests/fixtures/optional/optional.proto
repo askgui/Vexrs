@@ -15,7 +15,7 @@ service OptionalService {
 }
 
 message UpdateRequest {
-  optional string note = 1;
+  optional string label = 1;
 }
 
 message UpdateResponse {}

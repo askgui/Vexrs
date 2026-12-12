@@ -218,7 +218,7 @@ fn main() {
 
     let model = demo::valid_model();
     let explain_req = ExplainRequest {
-        method: "NotesService/DeleteNote".to_string(),
+        method: "WidgetService/DeleteWidget".to_string(),
         actor: SimulatedActor::Bearer {
             role: MinRole::Member,
         },
@@ -244,7 +244,7 @@ fn main() {
         let mut gate = VexrsGateLayer::new(vexrs_cached.clone()).layer(NoopOkService);
         let r_list = gate
             .call(make_request(
-                "/app.api.notes.v1.NotesService/ListNotes",
+                "/fixture.v1.WidgetService/ListWidgets",
                 None,
             ))
             .await
@@ -253,7 +253,7 @@ fn main() {
 
         let r_create = gate
             .call(make_request(
-                "/app.api.notes.v1.NotesService/CreateNote",
+                "/fixture.v1.WidgetService/CreateWidget",
                 Some("bench-idem-key-01"),
             ))
             .await
@@ -262,7 +262,7 @@ fn main() {
 
         let r_replay = gate
             .call(make_request(
-                "/app.api.notes.v1.NotesService/CreateNote",
+                "/fixture.v1.WidgetService/CreateWidget",
                 Some("bench-idem-key-01"),
             ))
             .await
@@ -298,7 +298,7 @@ fn main() {
         rt.block_on(async {
             let res = authorize_request(
                 &vexrs_uncached,
-                "/app.api.notes.v1.NotesService/ListNotes",
+                "/fixture.v1.WidgetService/ListWidgets",
                 &headers_allow,
             )
             .await;
@@ -311,7 +311,7 @@ fn main() {
         rt.block_on(async {
             let resp = gate
                 .call(make_request(
-                    "/app.api.notes.v1.NotesService/ListNotes",
+                    "/fixture.v1.WidgetService/ListWidgets",
                     None,
                 ))
                 .await;
@@ -327,7 +327,7 @@ fn main() {
             rt.block_on(async {
                 let res = authorize_request(
                     &vexrs_cached,
-                    "/app.api.notes.v1.NotesService/ListNotes",
+                    "/fixture.v1.WidgetService/ListWidgets",
                     &headers_empty,
                 )
                 .await;
@@ -345,7 +345,7 @@ fn main() {
             rt.block_on(async {
                 let resp = gate
                     .call(make_request(
-                        "/app.api.notes.v1.NotesService/CreateNote",
+                        "/fixture.v1.WidgetService/CreateWidget",
                         Some("bench-idem-key-01"),
                     ))
                     .await;

@@ -23,7 +23,7 @@ use crate::{to_core_role, MethodEntry, TenantFixture, TestApp, TestIdentity, Tes
 
 /// IDs de recursos semeados para um tenant, indexados pelo nome completo do método que os recebe.
 ///
-/// Exemplo: `"app.api.notes.v1.NotesService/DeleteNote" => vec![note_id]`.
+/// Exemplo: `"fixture.v1.WidgetService/DeleteWidget" => vec![widget_id]`.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct SeededIds {
     pub by_method: BTreeMap<String, Vec<String>>,
@@ -550,7 +550,7 @@ mod tests {
 
     #[derive(Clone, Default)]
     struct LeakyDomainService {
-        notes: Arc<Mutex<Vec<(String, String)>>>,
+        widgets: Arc<Mutex<Vec<(String, String)>>>,
     }
 
     impl Service<Request<tonic::body::Body>> for LeakyDomainService {
@@ -563,7 +563,7 @@ mod tests {
         }
 
         fn call(&mut self, req: Request<tonic::body::Body>) -> Self::Future {
-            let notes = self.notes.clone();
+            let widgets = self.widgets.clone();
             let path = req.uri().path().to_string();
             let scope_tenant = req
                 .extensions()
@@ -579,11 +579,11 @@ mod tests {
                     .await
                     .map(|c| c.to_bytes())
                     .unwrap_or_default();
-                if path.ends_with("/CreateNote") {
+                if path.ends_with("/CreateWidget") {
                     // Corpo de teste enviado pelo seeder contém o canário diretamente em texto.
                     let payload = String::from_utf8_lossy(&body_bytes).into_owned();
-                    let id = format!("note_{}", notes.lock().unwrap().len() + 1);
-                    notes.lock().unwrap().push((id.clone(), payload));
+                    let id = format!("widget_{}", widgets.lock().unwrap().len() + 1);
+                    widgets.lock().unwrap().push((id.clone(), payload));
                     return Ok(Response::builder()
                         .status(http::StatusCode::OK)
                         .header("grpc-status", "0")
@@ -592,9 +592,9 @@ mod tests {
                         )))
                         .unwrap());
                 }
-                if path.ends_with("/ListNotes") {
-                    // Bug intencional de domínio: ignora `scope_tenant` e devolve todas as notas.
-                    let all: Vec<String> = notes
+                if path.ends_with("/ListWidgets") {
+                    // Bug intencional de domínio: ignora `scope_tenant` e devolve todos os widgets.
+                    let all: Vec<String> = widgets
                         .lock()
                         .unwrap()
                         .iter()
@@ -610,7 +610,7 @@ mod tests {
                         ))
                         .unwrap());
                 }
-                if path.ends_with("/DeleteNote") {
+                if path.ends_with("/DeleteWidget") {
                     let _ = scope_tenant;
                     return Ok(Response::builder()
                         .status(http::StatusCode::OK)
@@ -638,7 +638,7 @@ mod tests {
         ) -> BoxFuture<'a, SeededIds> {
             Box::pin(async move {
                 let resp = app
-                    .call("app.api.notes.v1.NotesService/CreateNote")
+                    .call("fixture.v1.WidgetService/CreateWidget")
                     .with_identity(tenant.user(Role::Member))
                     .body(canary.as_bytes().to_vec())
                     .send()
@@ -646,7 +646,7 @@ mod tests {
                 resp.assert_code(Code::Ok);
                 let id = String::from_utf8_lossy(resp.body_bytes()).into_owned();
                 let mut ids = SeededIds::new();
-                ids.push("app.api.notes.v1.NotesService/DeleteNote", id);
+                ids.push("fixture.v1.WidgetService/DeleteWidget", id);
                 ids
             })
         }

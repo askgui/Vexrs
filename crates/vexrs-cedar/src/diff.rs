@@ -566,8 +566,8 @@ mod tests {
         PolicyModel {
             schema_version: PolicyModel::CURRENT_SCHEMA_VERSION,
             services: vec![ServiceInfo {
-                package: "app.api.notes.v1".into(),
-                name: "NotesService".into(),
+                package: "fixture.v1".into(),
+                name: "WidgetService".into(),
                 policy: Some(ServicePolicy {
                     surface: Surface::Api,
                     default_scope: Scope::Tenant,
@@ -575,7 +575,7 @@ mod tests {
                 }),
                 methods: vec![
                     MethodInfo {
-                        name: "ListNotes".into(),
+                        name: "ListWidgets".into(),
                         policy: Some(MethodPolicy {
                             auth: Auth::Required,
                             scope: Scope::Tenant,
@@ -589,21 +589,21 @@ mod tests {
                         ..MethodInfo::default()
                     },
                     MethodInfo {
-                        name: "DeleteNote".into(),
+                        name: "DeleteWidget".into(),
                         policy: Some(MethodPolicy {
                             auth: Auth::Required,
                             scope: Scope::Tenant,
                             min_role: MinRole::AdminRole,
                             engine: Some(EnginePolicy {
                                 stage: EngineStage::Resource,
-                                resource_type: "App::Note".into(),
+                                resource_type: "App::Widget".into(),
                             }),
                             ..MethodPolicy::default()
                         }),
                         ..MethodInfo::default()
                     },
                     MethodInfo {
-                        name: "ExportNotes".into(),
+                        name: "ExportWidgets".into(),
                         policy: Some(MethodPolicy {
                             auth: Auth::Required,
                             scope: Scope::Tenant,
@@ -631,7 +631,7 @@ mod tests {
         )
         .unwrap();
         format!(
-            "{}\nnamespace App {{\n  entity TenantProfile = {{ plan: String }};\n  entity Note = {{ owner: Vexrs::User, archived: Bool }};\n}}\n",
+            "{}\nnamespace App {{\n  entity TenantProfile = {{ plan: String }};\n  entity Widget = {{ owner: Vexrs::User, archived: Bool }};\n}}\n",
             gen_s
         )
     }
@@ -655,10 +655,10 @@ mod tests {
         let s = snap(&[(
             "a.cedar",
             r#"
-@id("notes.list")
+@id("widget.list")
 permit(
   principal is Vexrs::User,
-  action == Vexrs::Action::"app.api.notes.v1.NotesService/ListNotes",
+  action == Vexrs::Action::"fixture.v1.WidgetService/ListWidgets",
   resource is Vexrs::Tenant
 );
 "#,
@@ -674,18 +674,18 @@ permit(
         let a = snap(&[(
             "a.cedar",
             r#"
-@id("notes.list")
-permit(principal is Vexrs::User, action == Vexrs::Action::"app.api.notes.v1.NotesService/ListNotes", resource is Vexrs::Tenant);
+@id("widget.list")
+permit(principal is Vexrs::User, action == Vexrs::Action::"fixture.v1.WidgetService/ListWidgets", resource is Vexrs::Tenant);
 "#,
         )]);
         let b = snap(&[(
             "renamed_file.cedar",
             r#"
 // Comentário novo
-@id("notes.list")
+@id("widget.list")
 permit (
   principal is Vexrs::User,
-  action == Vexrs::Action::"app.api.notes.v1.NotesService/ListNotes",
+  action == Vexrs::Action::"fixture.v1.WidgetService/ListWidgets",
   resource is Vexrs::Tenant
 );
 "#,
@@ -700,8 +700,8 @@ permit (
         let b = snap(&[(
             "a.cedar",
             r#"
-@id("notes.list")
-permit(principal is Vexrs::User, action == Vexrs::Action::"app.api.notes.v1.NotesService/ListNotes", resource is Vexrs::Tenant);
+@id("widget.list")
+permit(principal is Vexrs::User, action == Vexrs::Action::"fixture.v1.WidgetService/ListWidgets", resource is Vexrs::Tenant);
 "#,
         )]);
         let d = diff_snapshots(Some(&a), Some(&b));
@@ -717,8 +717,8 @@ permit(principal is Vexrs::User, action == Vexrs::Action::"app.api.notes.v1.Note
         let b = snap(&[(
             "a.cedar",
             r#"
-@id("notes.deny")
-forbid(principal is Vexrs::User, action == Vexrs::Action::"app.api.notes.v1.NotesService/ListNotes", resource is Vexrs::Tenant);
+@id("widget.deny")
+forbid(principal is Vexrs::User, action == Vexrs::Action::"fixture.v1.WidgetService/ListWidgets", resource is Vexrs::Tenant);
 "#,
         )]);
         let d = diff_snapshots(Some(&a), Some(&b));
@@ -733,8 +733,8 @@ forbid(principal is Vexrs::User, action == Vexrs::Action::"app.api.notes.v1.Note
         let a = snap(&[(
             "a.cedar",
             r#"
-@id("notes.deny")
-forbid(principal is Vexrs::User, action == Vexrs::Action::"app.api.notes.v1.NotesService/ListNotes", resource is Vexrs::Tenant);
+@id("widget.deny")
+forbid(principal is Vexrs::User, action == Vexrs::Action::"fixture.v1.WidgetService/ListWidgets", resource is Vexrs::Tenant);
 "#,
         )]);
         let b = snap(&[]);
@@ -749,8 +749,8 @@ forbid(principal is Vexrs::User, action == Vexrs::Action::"app.api.notes.v1.Note
         let a = snap(&[(
             "a.cedar",
             r#"
-@id("notes.list")
-permit(principal is Vexrs::User, action == Vexrs::Action::"app.api.notes.v1.NotesService/ListNotes", resource is Vexrs::Tenant);
+@id("widget.list")
+permit(principal is Vexrs::User, action == Vexrs::Action::"fixture.v1.WidgetService/ListWidgets", resource is Vexrs::Tenant);
 "#,
         )]);
         let b = snap(&[]);
@@ -766,15 +766,15 @@ permit(principal is Vexrs::User, action == Vexrs::Action::"app.api.notes.v1.Note
         let a = snap(&[(
             "a.cedar",
             r#"
-@id("notes.rule")
-forbid(principal is Vexrs::User, action == Vexrs::Action::"app.api.notes.v1.NotesService/ListNotes", resource is Vexrs::Tenant);
+@id("widget.rule")
+forbid(principal is Vexrs::User, action == Vexrs::Action::"fixture.v1.WidgetService/ListWidgets", resource is Vexrs::Tenant);
 "#,
         )]);
         let b = snap(&[(
             "a.cedar",
             r#"
-@id("notes.rule")
-permit(principal is Vexrs::User, action == Vexrs::Action::"app.api.notes.v1.NotesService/ListNotes", resource is Vexrs::Tenant);
+@id("widget.rule")
+permit(principal is Vexrs::User, action == Vexrs::Action::"fixture.v1.WidgetService/ListWidgets", resource is Vexrs::Tenant);
 "#,
         )]);
         let d = diff_snapshots(Some(&a), Some(&b));
@@ -788,15 +788,15 @@ permit(principal is Vexrs::User, action == Vexrs::Action::"app.api.notes.v1.Note
         let a = snap(&[(
             "a.cedar",
             r#"
-@id("notes.rule")
-permit(principal is Vexrs::User, action == Vexrs::Action::"app.api.notes.v1.NotesService/ListNotes", resource is Vexrs::Tenant);
+@id("widget.rule")
+permit(principal is Vexrs::User, action == Vexrs::Action::"fixture.v1.WidgetService/ListWidgets", resource is Vexrs::Tenant);
 "#,
         )]);
         let b = snap(&[(
             "a.cedar",
             r#"
-@id("notes.rule")
-forbid(principal is Vexrs::User, action == Vexrs::Action::"app.api.notes.v1.NotesService/ListNotes", resource is Vexrs::Tenant);
+@id("widget.rule")
+forbid(principal is Vexrs::User, action == Vexrs::Action::"fixture.v1.WidgetService/ListWidgets", resource is Vexrs::Tenant);
 "#,
         )]);
         let d = diff_snapshots(Some(&a), Some(&b));
@@ -811,15 +811,15 @@ forbid(principal is Vexrs::User, action == Vexrs::Action::"app.api.notes.v1.Note
         let a = snap(&[(
             "a.cedar",
             r#"
-@id("notes.rule")
-permit(principal is Vexrs::User, action == Vexrs::Action::"app.api.notes.v1.NotesService/ListNotes", resource is Vexrs::Tenant);
+@id("widget.rule")
+permit(principal is Vexrs::User, action == Vexrs::Action::"fixture.v1.WidgetService/ListWidgets", resource is Vexrs::Tenant);
 "#,
         )]);
         let b = snap(&[(
             "a.cedar",
             r#"
-@id("notes.rule")
-permit(principal is Vexrs::User, action in [Vexrs::Action::"app.api.notes.v1.NotesService/ListNotes", Vexrs::Action::"app.api.notes.v1.NotesService/ExportNotes"], resource is Vexrs::Tenant);
+@id("widget.rule")
+permit(principal is Vexrs::User, action in [Vexrs::Action::"fixture.v1.WidgetService/ListWidgets", Vexrs::Action::"fixture.v1.WidgetService/ExportWidgets"], resource is Vexrs::Tenant);
 "#,
         )]);
         let d = diff_snapshots(Some(&a), Some(&b));
@@ -832,15 +832,15 @@ permit(principal is Vexrs::User, action in [Vexrs::Action::"app.api.notes.v1.Not
         let a = snap(&[(
             "a.cedar",
             r#"
-@id("notes.rule")
-permit(principal is Vexrs::User, action in [Vexrs::Action::"app.api.notes.v1.NotesService/ListNotes", Vexrs::Action::"app.api.notes.v1.NotesService/ExportNotes"], resource is Vexrs::Tenant);
+@id("widget.rule")
+permit(principal is Vexrs::User, action in [Vexrs::Action::"fixture.v1.WidgetService/ListWidgets", Vexrs::Action::"fixture.v1.WidgetService/ExportWidgets"], resource is Vexrs::Tenant);
 "#,
         )]);
         let b = snap(&[(
             "a.cedar",
             r#"
-@id("notes.rule")
-permit(principal is Vexrs::User, action == Vexrs::Action::"app.api.notes.v1.NotesService/ListNotes", resource is Vexrs::Tenant);
+@id("widget.rule")
+permit(principal is Vexrs::User, action == Vexrs::Action::"fixture.v1.WidgetService/ListWidgets", resource is Vexrs::Tenant);
 "#,
         )]);
         let d = diff_snapshots(Some(&a), Some(&b));
@@ -854,15 +854,15 @@ permit(principal is Vexrs::User, action == Vexrs::Action::"app.api.notes.v1.Note
         let a = snap(&[(
             "a.cedar",
             r#"
-@id("notes.rule")
-permit(principal is Vexrs::User, action == Vexrs::Action::"app.api.notes.v1.NotesService/ListNotes", resource is Vexrs::Tenant) when { principal.role == "ADMIN_ROLE" };
+@id("widget.rule")
+permit(principal is Vexrs::User, action == Vexrs::Action::"fixture.v1.WidgetService/ListWidgets", resource is Vexrs::Tenant) when { principal.role == "ADMIN_ROLE" };
 "#,
         )]);
         let b = snap(&[(
             "a.cedar",
             r#"
-@id("notes.rule")
-permit(principal is Vexrs::User, action == Vexrs::Action::"app.api.notes.v1.NotesService/ListNotes", resource is Vexrs::Tenant);
+@id("widget.rule")
+permit(principal is Vexrs::User, action == Vexrs::Action::"fixture.v1.WidgetService/ListWidgets", resource is Vexrs::Tenant);
 "#,
         )]);
         let d = diff_snapshots(Some(&a), Some(&b));
@@ -875,15 +875,15 @@ permit(principal is Vexrs::User, action == Vexrs::Action::"app.api.notes.v1.Note
         let a = snap(&[(
             "a.cedar",
             r#"
-@id("notes.rule")
-permit(principal is Vexrs::User, action == Vexrs::Action::"app.api.notes.v1.NotesService/ListNotes", resource is Vexrs::Tenant);
+@id("widget.rule")
+permit(principal is Vexrs::User, action == Vexrs::Action::"fixture.v1.WidgetService/ListWidgets", resource is Vexrs::Tenant);
 "#,
         )]);
         let b = snap(&[(
             "a.cedar",
             r#"
-@id("notes.rule")
-permit(principal is Vexrs::User, action == Vexrs::Action::"app.api.notes.v1.NotesService/ListNotes", resource is Vexrs::Tenant) when { principal.role == "ADMIN_ROLE" };
+@id("widget.rule")
+permit(principal is Vexrs::User, action == Vexrs::Action::"fixture.v1.WidgetService/ListWidgets", resource is Vexrs::Tenant) when { principal.role == "ADMIN_ROLE" };
 "#,
         )]);
         let d = diff_snapshots(Some(&a), Some(&b));
@@ -897,15 +897,15 @@ permit(principal is Vexrs::User, action == Vexrs::Action::"app.api.notes.v1.Note
         let a = snap(&[(
             "a.cedar",
             r#"
-@id("notes.rule")
-permit(principal is Vexrs::User, action == Vexrs::Action::"app.api.notes.v1.NotesService/DeleteNote", resource is App::Note);
+@id("widget.rule")
+permit(principal is Vexrs::User, action == Vexrs::Action::"fixture.v1.WidgetService/DeleteWidget", resource is App::Widget);
 "#,
         )]);
         let b = snap(&[(
             "a.cedar",
             r#"
-@id("notes.rule")
-permit(principal is Vexrs::User, action == Vexrs::Action::"app.api.notes.v1.NotesService/DeleteNote", resource is App::Note) unless { resource.archived };
+@id("widget.rule")
+permit(principal is Vexrs::User, action == Vexrs::Action::"fixture.v1.WidgetService/DeleteWidget", resource is App::Widget) unless { resource.archived };
 "#,
         )]);
         let d = diff_snapshots(Some(&a), Some(&b));
@@ -919,15 +919,15 @@ permit(principal is Vexrs::User, action == Vexrs::Action::"app.api.notes.v1.Note
         let a = snap(&[(
             "a.cedar",
             r#"
-@id("notes.deny")
-forbid(principal is Vexrs::User, action == Vexrs::Action::"app.api.notes.v1.NotesService/DeleteNote", resource is App::Note);
+@id("widget.deny")
+forbid(principal is Vexrs::User, action == Vexrs::Action::"fixture.v1.WidgetService/DeleteWidget", resource is App::Widget);
 "#,
         )]);
         let b = snap(&[(
             "a.cedar",
             r#"
-@id("notes.deny")
-forbid(principal is Vexrs::User, action == Vexrs::Action::"app.api.notes.v1.NotesService/DeleteNote", resource is App::Note) when { resource.archived };
+@id("widget.deny")
+forbid(principal is Vexrs::User, action == Vexrs::Action::"fixture.v1.WidgetService/DeleteWidget", resource is App::Widget) when { resource.archived };
 "#,
         )]);
         let d = diff_snapshots(Some(&a), Some(&b));
@@ -940,15 +940,15 @@ forbid(principal is Vexrs::User, action == Vexrs::Action::"app.api.notes.v1.Note
         let a = snap(&[(
             "a.cedar",
             r#"
-@id("notes.deny")
-forbid(principal is Vexrs::User, action == Vexrs::Action::"app.api.notes.v1.NotesService/DeleteNote", resource is App::Note) when { resource.archived };
+@id("widget.deny")
+forbid(principal is Vexrs::User, action == Vexrs::Action::"fixture.v1.WidgetService/DeleteWidget", resource is App::Widget) when { resource.archived };
 "#,
         )]);
         let b = snap(&[(
             "a.cedar",
             r#"
-@id("notes.deny")
-forbid(principal is Vexrs::User, action == Vexrs::Action::"app.api.notes.v1.NotesService/DeleteNote", resource is App::Note);
+@id("widget.deny")
+forbid(principal is Vexrs::User, action == Vexrs::Action::"fixture.v1.WidgetService/DeleteWidget", resource is App::Widget);
 "#,
         )]);
         let d = diff_snapshots(Some(&a), Some(&b));
@@ -962,15 +962,15 @@ forbid(principal is Vexrs::User, action == Vexrs::Action::"app.api.notes.v1.Note
         let a = snap(&[(
             "a.cedar",
             r#"
-@id("notes.rule")
-permit(principal is Vexrs::User, action == Vexrs::Action::"app.api.notes.v1.NotesService/ListNotes", resource is Vexrs::Tenant) when { principal.role == "ADMIN_ROLE" };
+@id("widget.rule")
+permit(principal is Vexrs::User, action == Vexrs::Action::"fixture.v1.WidgetService/ListWidgets", resource is Vexrs::Tenant) when { principal.role == "ADMIN_ROLE" };
 "#,
         )]);
         let b = snap(&[(
             "a.cedar",
             r#"
-@id("notes.rule")
-permit(principal is Vexrs::User, action == Vexrs::Action::"app.api.notes.v1.NotesService/ListNotes", resource is Vexrs::Tenant) when { principal.role == "MEMBER" };
+@id("widget.rule")
+permit(principal is Vexrs::User, action == Vexrs::Action::"fixture.v1.WidgetService/ListWidgets", resource is Vexrs::Tenant) when { principal.role == "MEMBER" };
 "#,
         )]);
         let d = diff_snapshots(Some(&a), Some(&b));
@@ -984,15 +984,15 @@ permit(principal is Vexrs::User, action == Vexrs::Action::"app.api.notes.v1.Note
         let a = snap(&[(
             "a.cedar",
             r#"
-@id("notes.rule")
-permit(principal, action == Vexrs::Action::"app.api.notes.v1.NotesService/ListNotes", resource is Vexrs::Tenant);
+@id("widget.rule")
+permit(principal, action == Vexrs::Action::"fixture.v1.WidgetService/ListWidgets", resource is Vexrs::Tenant);
 "#,
         )]);
         let b = snap(&[(
             "a.cedar",
             r#"
-@id("notes.rule")
-permit(principal == Vexrs::User::"u1", action == Vexrs::Action::"app.api.notes.v1.NotesService/ListNotes", resource is Vexrs::Tenant);
+@id("widget.rule")
+permit(principal == Vexrs::User::"u1", action == Vexrs::Action::"fixture.v1.WidgetService/ListWidgets", resource is Vexrs::Tenant);
 "#,
         )]);
         let d = diff_snapshots(Some(&a), Some(&b));
@@ -1006,15 +1006,15 @@ permit(principal == Vexrs::User::"u1", action == Vexrs::Action::"app.api.notes.v
         let a = snap(&[(
             "a.cedar",
             r#"
-@id("notes.rule")
-permit(principal is Vexrs::User, action == Vexrs::Action::"app.api.notes.v1.NotesService/ListNotes", resource is Vexrs::Tenant);
+@id("widget.rule")
+permit(principal is Vexrs::User, action == Vexrs::Action::"fixture.v1.WidgetService/ListWidgets", resource is Vexrs::Tenant);
 "#,
         )]);
         let b = snap(&[(
             "a.cedar",
             r#"
-@id("notes.rule")
-permit(principal is Vexrs::User, action in [Vexrs::Action::"app.api.notes.v1.NotesService/ListNotes", Vexrs::Action::"app.api.notes.v1.NotesService/ExportNotes"], resource is Vexrs::Tenant) when { principal.role == "ADMIN_ROLE" };
+@id("widget.rule")
+permit(principal is Vexrs::User, action in [Vexrs::Action::"fixture.v1.WidgetService/ListWidgets", Vexrs::Action::"fixture.v1.WidgetService/ExportWidgets"], resource is Vexrs::Tenant) when { principal.role == "ADMIN_ROLE" };
 "#,
         )]);
         let d = diff_snapshots(Some(&a), Some(&b));
@@ -1028,16 +1028,16 @@ permit(principal is Vexrs::User, action in [Vexrs::Action::"app.api.notes.v1.Not
         let a = snap(&[(
             "a.cedar",
             r#"
-@id("notes.rule")
-permit(principal is Vexrs::User, action == Vexrs::Action::"app.api.notes.v1.NotesService/ListNotes", resource is Vexrs::Tenant);
+@id("widget.rule")
+permit(principal is Vexrs::User, action == Vexrs::Action::"fixture.v1.WidgetService/ListWidgets", resource is Vexrs::Tenant);
 "#,
         )]);
         let b = snap(&[(
             "a.cedar",
             r#"
-@id("notes.rule")
+@id("widget.rule")
 @vexrs_allow_all("emergencia")
-permit(principal is Vexrs::User, action == Vexrs::Action::"app.api.notes.v1.NotesService/ListNotes", resource is Vexrs::Tenant);
+permit(principal is Vexrs::User, action == Vexrs::Action::"fixture.v1.WidgetService/ListWidgets", resource is Vexrs::Tenant);
 "#,
         )]);
         let d = diff_snapshots(Some(&a), Some(&b));
@@ -1054,17 +1054,17 @@ permit(principal is Vexrs::User, action == Vexrs::Action::"app.api.notes.v1.Note
         let a = snap(&[(
             "a.cedar",
             r#"
-@id("notes.rule")
+@id("widget.rule")
 @vexrs_reviewed("2026-11-01")
-permit(principal is Vexrs::User, action == Vexrs::Action::"app.api.notes.v1.NotesService/ListNotes", resource is Vexrs::Tenant);
+permit(principal is Vexrs::User, action == Vexrs::Action::"fixture.v1.WidgetService/ListWidgets", resource is Vexrs::Tenant);
 "#,
         )]);
         let b = snap(&[(
             "a.cedar",
             r#"
-@id("notes.rule")
+@id("widget.rule")
 @vexrs_reviewed("2026-12-01")
-permit(principal is Vexrs::User, action == Vexrs::Action::"app.api.notes.v1.NotesService/ListNotes", resource is Vexrs::Tenant);
+permit(principal is Vexrs::User, action == Vexrs::Action::"fixture.v1.WidgetService/ListWidgets", resource is Vexrs::Tenant);
 "#,
         )]);
         let d = diff_snapshots(Some(&a), Some(&b));
@@ -1079,21 +1079,21 @@ permit(principal is Vexrs::User, action == Vexrs::Action::"app.api.notes.v1.Note
         let a = snap(&[(
             "a.cedar",
             r#"
-@id("notes.old")
-permit(principal is Vexrs::User, action == Vexrs::Action::"app.api.notes.v1.NotesService/ListNotes", resource is Vexrs::Tenant);
+@id("widget.old")
+permit(principal is Vexrs::User, action == Vexrs::Action::"fixture.v1.WidgetService/ListWidgets", resource is Vexrs::Tenant);
 "#,
         )]);
         let b = snap(&[(
             "a.cedar",
             r#"
-@id("notes.new")
-permit(principal is Vexrs::User, action == Vexrs::Action::"app.api.notes.v1.NotesService/ListNotes", resource is Vexrs::Tenant);
+@id("widget.new")
+permit(principal is Vexrs::User, action == Vexrs::Action::"fixture.v1.WidgetService/ListWidgets", resource is Vexrs::Tenant);
 "#,
         )]);
         let d = diff_snapshots(Some(&a), Some(&b));
         assert_eq!(d.policies.len(), 1);
         assert_eq!(d.policies[0].kind, PolicyChangeKind::Renamed);
-        assert_eq!(d.policies[0].id, "notes.old -> notes.new");
+        assert_eq!(d.policies[0].id, "widget.old -> widget.new");
         assert!(!d.policies[0].opening);
         assert!(!d.policies[0].review);
     }
@@ -1103,8 +1103,8 @@ permit(principal is Vexrs::User, action == Vexrs::Action::"app.api.notes.v1.Note
         let b = snap(&[(
             "a.cedar",
             r#"
-@id("notes.list")
-permit(principal is Vexrs::User, action == Vexrs::Action::"app.api.notes.v1.NotesService/ListNotes", resource is Vexrs::Tenant);
+@id("widget.list")
+permit(principal is Vexrs::User, action == Vexrs::Action::"fixture.v1.WidgetService/ListWidgets", resource is Vexrs::Tenant);
 "#,
         )]);
         let d = diff_snapshots(None, Some(&b));
@@ -1120,8 +1120,8 @@ permit(principal is Vexrs::User, action == Vexrs::Action::"app.api.notes.v1.Note
         let a = snap(&[(
             "a.cedar",
             r#"
-@id("notes.deny")
-forbid(principal is Vexrs::User, action == Vexrs::Action::"app.api.notes.v1.NotesService/ListNotes", resource is Vexrs::Tenant);
+@id("widget.deny")
+forbid(principal is Vexrs::User, action == Vexrs::Action::"fixture.v1.WidgetService/ListWidgets", resource is Vexrs::Tenant);
 "#,
         )]);
         let d = diff_snapshots(Some(&a), None);
@@ -1149,18 +1149,18 @@ forbid(principal is Vexrs::User, action == Vexrs::Action::"app.api.notes.v1.Note
             "a.cedar",
             r#"
 @id("alpha.permit_removed")
-permit(principal is Vexrs::User, action == Vexrs::Action::"app.api.notes.v1.NotesService/ListNotes", resource is Vexrs::Tenant);
+permit(principal is Vexrs::User, action == Vexrs::Action::"fixture.v1.WidgetService/ListWidgets", resource is Vexrs::Tenant);
 @id("beta.review")
-permit(principal is Vexrs::User, action == Vexrs::Action::"app.api.notes.v1.NotesService/ListNotes", resource is Vexrs::Tenant) when { principal.role == "ADMIN_ROLE" };
+permit(principal is Vexrs::User, action == Vexrs::Action::"fixture.v1.WidgetService/ListWidgets", resource is Vexrs::Tenant) when { principal.role == "ADMIN_ROLE" };
 "#,
         )]);
         let b = snap(&[(
             "a.cedar",
             r#"
 @id("beta.review")
-permit(principal is Vexrs::User, action == Vexrs::Action::"app.api.notes.v1.NotesService/ListNotes", resource is Vexrs::Tenant) when { principal.role == "MEMBER" };
+permit(principal is Vexrs::User, action == Vexrs::Action::"fixture.v1.WidgetService/ListWidgets", resource is Vexrs::Tenant) when { principal.role == "MEMBER" };
 @id("zeta.opening")
-permit(principal is Vexrs::User, action == Vexrs::Action::"app.api.notes.v1.NotesService/ExportNotes", resource is Vexrs::Tenant);
+permit(principal is Vexrs::User, action == Vexrs::Action::"fixture.v1.WidgetService/ExportWidgets", resource is Vexrs::Tenant);
 "#,
         )]);
         let d = diff_snapshots(Some(&a), Some(&b));

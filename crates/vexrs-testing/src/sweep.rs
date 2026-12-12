@@ -1868,7 +1868,7 @@ mod tests {
         let app = TestApp::with_model(demo::valid_model()).unwrap();
         let report = app.sweep(&SweepOptions::default()).await;
         let admin_delete_allowed = report.cells.iter().any(|c| {
-            c.method.ends_with("NotesService/DeleteNote")
+            c.method.ends_with("WidgetService/DeleteWidget")
                 && c.probe == Probe::Role(Role::Admin)
                 && c.expected.allowed
                 && c.got == Code::Ok
@@ -2132,16 +2132,16 @@ mod tests {
 
         let with_origin = [Note::DomainResponse {
             code: Code::PermissionDenied,
-            origin: Some("notes.only_author_can_delete"),
+            origin: Some("widget.only_owner_can_delete"),
         }];
         let culprit = classify(&allow, Code::PermissionDenied, &[], &[], &with_origin);
         assert_eq!(
             culprit,
             Culprit::Domain {
-                origin: Some("notes.only_author_can_delete")
+                origin: Some("widget.only_owner_can_delete")
             }
         );
-        assert_eq!(culprit.to_string(), "Domain (notes.only_author_can_delete)");
+        assert_eq!(culprit.to_string(), "Domain (widget.only_owner_can_delete)");
     }
 
     #[test]
@@ -2578,11 +2578,11 @@ mod tests {
 
         #[derive(Debug, thiserror::Error, VexrsError)]
         enum DomainTestError {
-            #[error("only author can delete note")]
+            #[error("only owner can delete widget")]
             #[code(PermissionDenied)]
             #[public("operação não permitida")]
-            #[origin("notes.only_author_can_delete")]
-            OnlyAuthor,
+            #[origin("widget.only_owner_can_delete")]
+            OnlyOwner,
         }
 
         #[derive(Clone)]
@@ -2598,7 +2598,7 @@ mod tests {
             }
 
             fn call(&mut self, _req: http::Request<tonic::body::Body>) -> Self::Future {
-                let status: tonic::Status = DomainTestError::OnlyAuthor.into();
+                let status: tonic::Status = DomainTestError::OnlyOwner.into();
                 std::future::ready(Ok(status.into_http()))
             }
         }
@@ -2622,7 +2622,7 @@ mod tests {
             assert_eq!(
                 cell.culprit,
                 Culprit::Domain {
-                    origin: Some("notes.only_author_can_delete"),
+                    origin: Some("widget.only_owner_can_delete"),
                 }
             );
         }
@@ -2631,7 +2631,7 @@ mod tests {
         app.security_events().assert_no_secrets(&[
             "Bearer",
             "key_test",
-            "notes.only_author_can_delete",
+            "widget.only_owner_can_delete",
         ]);
         let rendered = report.to_string();
         assert!(!rendered.contains("Bearer"));

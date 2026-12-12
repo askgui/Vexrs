@@ -60,11 +60,11 @@ async fn inprocess_adapter_passes_core_and_protocol_conformance_scenarios() {
 }
 
 #[derive(Clone, Default)]
-struct NotesRouter {
+struct WidgetRouter {
     create_calls: Arc<AtomicUsize>,
 }
 
-impl Service<Request<tonic::body::Body>> for NotesRouter {
+impl Service<Request<tonic::body::Body>> for WidgetRouter {
     type Response = Response<tonic::body::Body>;
     type Error = Infallible;
     type Future = Ready<Result<Response<tonic::body::Body>, Infallible>>;
@@ -77,7 +77,7 @@ impl Service<Request<tonic::body::Body>> for NotesRouter {
         let path = req.uri().path().to_string();
         let tonic_req = tonic::Request::from_http(req);
 
-        if path == "/app.api.notes.v1.NotesService/CreateNote" {
+        if path == "/fixture.v1.WidgetService/CreateWidget" {
             let _tenant = tonic_req.tenant().unwrap();
             let _actor = tonic_req.actor().unwrap();
             self.create_calls.fetch_add(1, Ordering::SeqCst);
@@ -196,7 +196,7 @@ async fn rust_only_guarantees_explain_role_cache_and_actor_isolated_idempotency(
     }
 
     let model: PolicyModel = demo::valid_model();
-    let router = NotesRouter::default();
+    let router = WidgetRouter::default();
     let builder = Vexrs::builder()
         .policy_model(model)
         .authenticator(BearerAuth)
@@ -206,7 +206,7 @@ async fn rust_only_guarantees_explain_role_cache_and_actor_isolated_idempotency(
     let app = TestApp::from_builder(builder, router.clone()).unwrap();
 
     // C-006 Rust-only check: gate denial agrees with offline app.explain()
-    app.call("app.api.notes.v1.NotesService/DeleteNote")
+    app.call("fixture.v1.WidgetService/DeleteWidget")
         .header("authorization", "Bearer usr_a")
         .header(headers::CONTEXT, "org_a/ten_a")
         .send()
@@ -214,7 +214,7 @@ async fn rust_only_guarantees_explain_role_cache_and_actor_isolated_idempotency(
         .assert_code(Code::PermissionDenied);
 
     let explained = app.explain(&ExplainRequest {
-        method: "NotesService/DeleteNote".into(),
+        method: "WidgetService/DeleteWidget".into(),
         actor: vexrs_policy::SimulatedActor::Bearer {
             role: MinRole::Member,
         },
@@ -225,7 +225,7 @@ async fn rust_only_guarantees_explain_role_cache_and_actor_isolated_idempotency(
     assert_eq!(explained.reason_code, Some("INSUFFICIENT_ROLE"));
 
     // Immediate revocation after invalidate_user on RoleCache
-    app.call("app.api.notes.v1.NotesService/ListNotes")
+    app.call("fixture.v1.WidgetService/ListWidgets")
         .header("authorization", "Bearer usr_a")
         .header(headers::CONTEXT, "org_a/ten_a")
         .send()
@@ -237,7 +237,7 @@ async fn rust_only_guarantees_explain_role_cache_and_actor_isolated_idempotency(
         .invalidate_user("usr_a")
         .await
         .unwrap();
-    app.call("app.api.notes.v1.NotesService/ListNotes")
+    app.call("fixture.v1.WidgetService/ListWidgets")
         .header("authorization", "Bearer usr_a")
         .header(headers::CONTEXT, "org_a/ten_a")
         .send()
@@ -245,7 +245,7 @@ async fn rust_only_guarantees_explain_role_cache_and_actor_isolated_idempotency(
         .assert_code(Code::PermissionDenied);
 
     // Different actors in the same tenant do not share idempotency cache entries.
-    app.call("app.api.notes.v1.NotesService/CreateNote")
+    app.call("fixture.v1.WidgetService/CreateWidget")
         .header("authorization", "Bearer usr_b")
         .header(headers::CONTEXT, "org_a/ten_a")
         .idempotency_key("0123456789ab")
@@ -254,7 +254,7 @@ async fn rust_only_guarantees_explain_role_cache_and_actor_isolated_idempotency(
         .assert_code(Code::Ok);
     let before_actor_calls = router.create_calls.load(Ordering::SeqCst);
     let r_other_actor = app
-        .call("app.api.notes.v1.NotesService/CreateNote")
+        .call("fixture.v1.WidgetService/CreateWidget")
         .header("authorization", "Bearer usr_admin")
         .header(headers::CONTEXT, "org_a/ten_a")
         .idempotency_key("0123456789ab")

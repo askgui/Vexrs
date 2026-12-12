@@ -53,15 +53,15 @@ async fn live_postgres_rls_enforces_cross_tenant_isolation_and_role_safety() {
         END
         $$;
 
-        DROP TABLE IF EXISTS rls_notes_test;
-        CREATE TABLE rls_notes_test (
+        DROP TABLE IF EXISTS rls_widgets_test;
+        CREATE TABLE rls_widgets_test (
             id              text PRIMARY KEY,
             organization_id text NOT NULL,
             tenant_id       text NOT NULL,
             title           text NOT NULL,
             CHECK (organization_id <> '' AND tenant_id <> '')
         );
-        GRANT SELECT, INSERT, UPDATE, DELETE ON rls_notes_test TO vexrs_app_test;
+        GRANT SELECT, INSERT, UPDATE, DELETE ON rls_widgets_test TO vexrs_app_test;
         "#,
     )
     .execute(&admin_pool)
@@ -69,7 +69,7 @@ async fn live_postgres_rls_enforces_cross_tenant_isolation_and_role_safety() {
     .expect("setup schema and role");
 
     let rls_sql = PostgresRls::default()
-        .table_policy_sql("rls_notes_test")
+        .table_policy_sql("rls_widgets_test")
         .expect("valid table policy sql");
     sqlx::raw_sql(&rls_sql)
         .execute(&admin_pool)
@@ -97,8 +97,8 @@ async fn live_postgres_rls_enforces_cross_tenant_isolation_and_role_safety() {
     // 2. Tenant A inserts a row inside its scoped transaction.
     {
         let mut tx = app_store.begin_scoped(&acme).await.unwrap();
-        sqlx::query("INSERT INTO rls_notes_test (id, organization_id, tenant_id, title) VALUES ($1, $2, $3, $4)")
-            .bind("note_acme_1")
+        sqlx::query("INSERT INTO rls_widgets_test (id, organization_id, tenant_id, title) VALUES ($1, $2, $3, $4)")
+            .bind("widget_acme_1")
             .bind(acme.organization().as_str())
             .bind(acme.tenant().as_str())
             .bind("Acme Secret")
@@ -111,20 +111,20 @@ async fn live_postgres_rls_enforces_cross_tenant_isolation_and_role_safety() {
     // 3. Tenant B runs SELECT WITHOUT a WHERE clause: RLS returns 0 rows.
     {
         let mut tx = app_store.begin_scoped(&globex).await.unwrap();
-        let rows = sqlx::query("SELECT id FROM rls_notes_test")
+        let rows = sqlx::query("SELECT id FROM rls_widgets_test")
             .fetch_all(&mut **tx.tx_mut())
             .await
             .unwrap();
         assert!(rows.is_empty(), "Tenant B must not see Tenant A rows");
 
         // 4. Tenant B attempts UPDATE/DELETE without WHERE: 0 rows affected.
-        let upd = sqlx::query("UPDATE rls_notes_test SET title = 'pwned'")
+        let upd = sqlx::query("UPDATE rls_widgets_test SET title = 'pwned'")
             .execute(&mut **tx.tx_mut())
             .await
             .unwrap();
         assert_eq!(upd.rows_affected(), 0);
 
-        let del = sqlx::query("DELETE FROM rls_notes_test")
+        let del = sqlx::query("DELETE FROM rls_widgets_test")
             .execute(&mut **tx.tx_mut())
             .await
             .unwrap();
@@ -132,7 +132,7 @@ async fn live_postgres_rls_enforces_cross_tenant_isolation_and_role_safety() {
 
         // 5. Tenant B attempts spoofed INSERT targeting Tenant A: rejected by WITH CHECK.
         let spoof = sqlx::query(
-            "INSERT INTO rls_notes_test (id, organization_id, tenant_id, title) VALUES ('note_spoof', 'acme', 'prod', 'spoof')",
+            "INSERT INTO rls_widgets_test (id, organization_id, tenant_id, title) VALUES ('widget_spoof', 'acme', 'prod', 'spoof')",
         )
         .execute(&mut **tx.tx_mut())
         .await;
@@ -143,7 +143,7 @@ async fn live_postgres_rls_enforces_cross_tenant_isolation_and_role_safety() {
     }
 
     // 6. Connection reuse after rollback: unscoped query on the same single pooled connection sees 0 rows.
-    let unscoped_rows = sqlx::query("SELECT id FROM rls_notes_test")
+    let unscoped_rows = sqlx::query("SELECT id FROM rls_widgets_test")
         .fetch_all(&app_pool)
         .await
         .unwrap();
@@ -154,17 +154,17 @@ async fn live_postgres_rls_enforces_cross_tenant_isolation_and_role_safety() {
 
     // 7. Unscoped insert with empty tenant fails CHECK constraint or RLS policy.
     let empty_insert = sqlx::query(
-        "INSERT INTO rls_notes_test (id, organization_id, tenant_id, title) VALUES ('note_empty', '', '', 'bad')",
+        "INSERT INTO rls_widgets_test (id, organization_id, tenant_id, title) VALUES ('widget_empty', '', '', 'bad')",
     )
     .execute(&app_pool)
     .await;
     assert!(empty_insert.is_err());
 
-    // 8. Tenant A still sees its intact note.
+    // 8. Tenant A still sees its intact widget.
     {
         let mut tx = app_store.begin_scoped(&acme).await.unwrap();
-        let row = sqlx::query("SELECT title FROM rls_notes_test WHERE id = $1")
-            .bind("note_acme_1")
+        let row = sqlx::query("SELECT title FROM rls_widgets_test WHERE id = $1")
+            .bind("widget_acme_1")
             .fetch_one(&mut **tx.tx_mut())
             .await
             .unwrap();
@@ -260,11 +260,11 @@ async fn prove_isolation_detects_store_leak_when_rls_disabled_or_reports_not_exe
     let app_store = PostgresRlsStore::new(app_pool);
 
     #[derive(Clone)]
-    struct PgNotesSvc {
+    struct PgWidgetsSvc {
         store: PostgresRlsStore,
     }
 
-    impl Service<Request<tonic::body::Body>> for PgNotesSvc {
+    impl Service<Request<tonic::body::Body>> for PgWidgetsSvc {
         type Response = Response<tonic::body::Body>;
         type Error = Infallible;
         type Future = BoxFuture<'static, Result<Self::Response, Self::Error>>;
@@ -294,7 +294,7 @@ async fn prove_isolation_detects_store_leak_when_rls_disabled_or_reports_not_exe
                         .body(tonic::body::Body::empty())
                         .unwrap());
                 };
-                if path.ends_with("/CreateNote") {
+                if path.ends_with("/CreateWidget") {
                     let title = String::from_utf8_lossy(&body_bytes).into_owned();
                     let mut tx = store.begin_scoped(&scope).await.unwrap();
                     sqlx::query(
@@ -314,7 +314,7 @@ async fn prove_isolation_detects_store_leak_when_rls_disabled_or_reports_not_exe
                         .body(tonic::body::Body::empty())
                         .unwrap());
                 }
-                if path.ends_with("/ListNotes") {
+                if path.ends_with("/ListWidgets") {
                     let mut tx = store.begin_scoped(&scope).await.unwrap();
                     let rows = sqlx::query("SELECT title FROM rls_leak_test")
                         .fetch_all(&mut **tx.tx_mut())
@@ -343,15 +343,15 @@ async fn prove_isolation_detects_store_leak_when_rls_disabled_or_reports_not_exe
     }
 
     struct PgSeeder;
-    impl TenantSeeder<PgNotesSvc> for PgSeeder {
+    impl TenantSeeder<PgWidgetsSvc> for PgSeeder {
         fn seed<'a>(
             &'a self,
-            app: &'a TestApp<PgNotesSvc>,
+            app: &'a TestApp<PgWidgetsSvc>,
             tenant: &'a TenantFixture,
             canary: &'a str,
         ) -> BoxFuture<'a, SeededIds> {
             Box::pin(async move {
-                app.call("app.api.notes.v1.NotesService/CreateNote")
+                app.call("fixture.v1.WidgetService/CreateWidget")
                     .with_identity(tenant.user(Role::Member))
                     .body(canary.as_bytes().to_vec())
                     .send()
@@ -385,7 +385,7 @@ async fn prove_isolation_detects_store_leak_when_rls_disabled_or_reports_not_exe
 
     let app = TestApp::with_model_and_service(
         demo::valid_model(),
-        PgNotesSvc {
+        PgWidgetsSvc {
             store: app_store.clone(),
         },
     )

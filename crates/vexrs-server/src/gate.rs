@@ -1755,7 +1755,7 @@ mod tests {
     async fn c001_protected_method_without_credential_is_unauthenticated() {
         let (vexrs, events) = build_gate(false);
         let headers = HeaderMap::new();
-        let err = authorize_request(&vexrs, "/app.api.notes.v1.NotesService/ListNotes", &headers)
+        let err = authorize_request(&vexrs, "/fixture.v1.WidgetService/ListWidgets", &headers)
             .await
             .unwrap_err();
         assert_eq!(err.code(), Code::Unauthenticated);
@@ -1773,7 +1773,7 @@ mod tests {
         headers.insert("authorization", "Bearer tok_member".parse().unwrap());
         headers.insert(headers::CONTEXT, "org_other/ten_1".parse().unwrap());
 
-        let err = authorize_request(&vexrs, "/app.api.notes.v1.NotesService/ListNotes", &headers)
+        let err = authorize_request(&vexrs, "/fixture.v1.WidgetService/ListWidgets", &headers)
             .await
             .unwrap_err();
         assert_eq!(err.code(), Code::PermissionDenied);
@@ -1792,7 +1792,7 @@ mod tests {
 
         let err = authorize_request(
             &vexrs,
-            "/app.api.notes.v1.NotesService/DeleteNote",
+            "/fixture.v1.WidgetService/DeleteWidget",
             &headers,
         )
         .await
@@ -1814,7 +1814,7 @@ mod tests {
 
         let err = authorize_request(
             &vexrs,
-            "/app.api.notes.v1.NotesService/DeleteNote",
+            "/fixture.v1.WidgetService/DeleteWidget",
             &headers,
         )
         .await
@@ -1833,7 +1833,7 @@ mod tests {
         headers.insert("authorization", "Bearer tok_member".parse().unwrap());
         headers.insert(headers::API_KEY, "k_1".parse().unwrap());
 
-        let err = authorize_request(&vexrs, "/app.api.notes.v1.NotesService/ListNotes", &headers)
+        let err = authorize_request(&vexrs, "/fixture.v1.WidgetService/ListWidgets", &headers)
             .await
             .unwrap_err();
         assert_eq!(err.code(), Code::Unauthenticated);
@@ -1862,7 +1862,7 @@ mod tests {
     async fn unknown_method_is_denied_with_policy_missing() {
         let (vexrs, events) = build_gate(false);
         let headers = HeaderMap::new();
-        let err = authorize_request(&vexrs, "/app.api.notes.v1.NotesService/Unknown", &headers)
+        let err = authorize_request(&vexrs, "/fixture.v1.WidgetService/Unknown", &headers)
             .await
             .unwrap_err();
         assert_eq!(err.code(), Code::PermissionDenied);
@@ -1893,7 +1893,7 @@ mod tests {
         let mut svc = VexrsGateLayer::new(vexrs).layer(EchoHandler);
 
         let mut req = Request::new(tonic::body::Body::empty());
-        *req.uri_mut() = "/app.api.notes.v1.NotesService/DeleteNote".parse().unwrap();
+        *req.uri_mut() = "/fixture.v1.WidgetService/DeleteWidget".parse().unwrap();
         req.headers_mut()
             .insert("authorization", "Bearer tok_admin".parse().unwrap());
         req.headers_mut()
@@ -1967,7 +1967,7 @@ mod tests {
         // 1a chamada no tenant ten_1
         let r1 = svc
             .call(make_req(
-                "/app.api.notes.v1.NotesService/CreateNote",
+                "/fixture.v1.WidgetService/CreateWidget",
                 "Bearer tok_member",
                 "org_1/ten_1",
                 Some("0123456789ab"),
@@ -1981,7 +1981,7 @@ mod tests {
         // 2a chamada idêntica no mesmo tenant: replay sem executar o handler
         let r2 = svc
             .call(make_req(
-                "/app.api.notes.v1.NotesService/CreateNote",
+                "/fixture.v1.WidgetService/CreateWidget",
                 "Bearer tok_member",
                 "org_1/ten_1",
                 Some("0123456789ab"),
@@ -1999,7 +1999,7 @@ mod tests {
         // 3a chamada com mesma chave mas outro tenant: executa normalmente
         let r3 = svc
             .call(make_req(
-                "/app.api.notes.v1.NotesService/CreateNote",
+                "/fixture.v1.WidgetService/CreateWidget",
                 "Bearer tok_member",
                 "org_1/ten_2",
                 Some("0123456789ab"),
@@ -2016,7 +2016,7 @@ mod tests {
     async fn c007_inflight_duplicate_returns_aborted_with_retry_after() {
         let (vexrs, events) = build_gate(false);
         let key = IdempotencyKey::from_state(
-            "app.api.notes.v1.NotesService/CreateNote",
+            "fixture.v1.WidgetService/CreateWidget",
             "0123456789ab",
             Some(&AuthorizedState::Tenant {
                 tenant: TenantId::from_proto("ten_1").unwrap(),
@@ -2035,7 +2035,7 @@ mod tests {
         });
         let resp = svc
             .call(make_req(
-                "/app.api.notes.v1.NotesService/CreateNote",
+                "/fixture.v1.WidgetService/CreateWidget",
                 "Bearer tok_member",
                 "org_1/ten_1",
                 Some("0123456789ab"),
@@ -2059,7 +2059,7 @@ mod tests {
         });
         let resp = svc
             .call(make_req(
-                "/app.api.notes.v1.NotesService/CreateNote",
+                "/fixture.v1.WidgetService/CreateWidget",
                 "Bearer tok_member",
                 "org_1/ten_1",
                 Some("short"),
@@ -2215,13 +2215,13 @@ mod tests {
             .as_mut()
             .unwrap()
             .default_engine_stage = EngineStage::Off;
-        // NotesService/CreateNote: idempotent = true, api_key = Allowed, min_role = Member, engine = GATE
+        // WidgetService/CreateWidget: idempotent = true, api_key = Allowed, min_role = Member, engine = GATE
         model.services[0].methods[1].policy.as_mut().unwrap().engine =
             Some(vexrs_policy::EnginePolicy {
                 stage: EngineStage::Gate,
                 resource_type: String::new(),
             });
-        // NotesService/DeleteNote: api_key = Denied, min_role = AdminRole, engine = GATE
+        // WidgetService/DeleteWidget: api_key = Denied, min_role = AdminRole, engine = GATE
         model.services[0].methods[2].policy.as_mut().unwrap().engine =
             Some(vexrs_policy::EnginePolicy {
                 stage: EngineStage::Gate,
@@ -2281,7 +2281,7 @@ mod tests {
             mode,
             engine_calls,
         } = build_gate_with_engine(
-            MockEngineMode::Allow(vec!["notes.create.plan-ok".to_string()]),
+            MockEngineMode::Allow(vec!["widget.create.plan-ok".to_string()]),
             EngineEnforcement::Enforce,
             true,
         );
@@ -2291,7 +2291,7 @@ mod tests {
         });
 
         let mut req = Request::new(tonic::body::Body::empty());
-        *req.uri_mut() = "/app.api.notes.v1.NotesService/CreateNote".parse().unwrap();
+        *req.uri_mut() = "/fixture.v1.WidgetService/CreateWidget".parse().unwrap();
         req.headers_mut()
             .insert("authorization", "Bearer tok_member".parse().unwrap());
         req.headers_mut()
@@ -2311,13 +2311,13 @@ mod tests {
         assert_eq!(gate_ev.engine_policy_hash.as_deref(), Some("deadbeef1234"));
         assert_eq!(
             gate_ev.engine_determining_policies,
-            vec!["notes.create.plan-ok".to_string()]
+            vec!["widget.create.plan-ok".to_string()]
         );
 
-        // 2) C-012: gate estático nega (member em DeleteNote) -> motor NÃO é consultado.
+        // 2) C-012: gate estático nega (member em DeleteWidget) -> motor NÃO é consultado.
         let before_engine = engine_calls.load(std::sync::atomic::Ordering::SeqCst);
         let mut req_static_deny = Request::new(tonic::body::Body::empty());
-        *req_static_deny.uri_mut() = "/app.api.notes.v1.NotesService/DeleteNote".parse().unwrap();
+        *req_static_deny.uri_mut() = "/fixture.v1.WidgetService/DeleteWidget".parse().unwrap();
         req_static_deny
             .headers_mut()
             .insert("authorization", "Bearer tok_member".parse().unwrap());
@@ -2335,7 +2335,7 @@ mod tests {
         *mode.lock().unwrap() = MockEngineMode::Deny(vec!["secret.policy.id".to_string()]);
         events.lock().unwrap().clear();
         let mut req_deny = Request::new(tonic::body::Body::empty());
-        *req_deny.uri_mut() = "/app.api.notes.v1.NotesService/CreateNote".parse().unwrap();
+        *req_deny.uri_mut() = "/fixture.v1.WidgetService/CreateWidget".parse().unwrap();
         req_deny
             .headers_mut()
             .insert("authorization", "Bearer tok_member".parse().unwrap());
@@ -2363,7 +2363,7 @@ mod tests {
             MockEngineMode::Error("SECRET_INTERNAL_CEDAR_DIAGNOSTIC".to_string());
         events.lock().unwrap().clear();
         let mut req_err = Request::new(tonic::body::Body::empty());
-        *req_err.uri_mut() = "/app.api.notes.v1.NotesService/CreateNote".parse().unwrap();
+        *req_err.uri_mut() = "/fixture.v1.WidgetService/CreateWidget".parse().unwrap();
         req_err
             .headers_mut()
             .insert("authorization", "Bearer tok_member".parse().unwrap());
@@ -2392,7 +2392,7 @@ mod tests {
             engine_calls,
             ..
         } = build_gate_with_engine(
-            MockEngineMode::Allow(vec!["notes.create.allow".to_string()]),
+            MockEngineMode::Allow(vec!["widget.create.allow".to_string()]),
             EngineEnforcement::Enforce,
             false,
         );
@@ -2403,7 +2403,7 @@ mod tests {
 
         let make_idem_req = || {
             let mut req = Request::new(tonic::body::Body::empty());
-            *req.uri_mut() = "/app.api.notes.v1.NotesService/CreateNote".parse().unwrap();
+            *req.uri_mut() = "/fixture.v1.WidgetService/CreateWidget".parse().unwrap();
             req.headers_mut()
                 .insert("authorization", "Bearer tok_member".parse().unwrap());
             req.headers_mut()
@@ -2418,7 +2418,7 @@ mod tests {
         assert_eq!(handler_calls.load(std::sync::atomic::Ordering::SeqCst), 1);
 
         // Política passa a negar -> replay precisa ser reavaliado no 7b e negado.
-        *mode.lock().unwrap() = MockEngineMode::Deny(vec!["notes.create.revoked".to_string()]);
+        *mode.lock().unwrap() = MockEngineMode::Deny(vec!["widget.create.revoked".to_string()]);
         let replay = svc.call(make_idem_req()).await.unwrap();
         assert_eq!(replay.headers().get("grpc-status").unwrap(), "7"); // PermissionDenied
         assert_eq!(handler_calls.load(std::sync::atomic::Ordering::SeqCst), 1);
@@ -2433,7 +2433,7 @@ mod tests {
             engine_calls,
             ..
         } = build_gate_with_engine(
-            MockEngineMode::Deny(vec!["notes.create.would-deny".to_string()]),
+            MockEngineMode::Deny(vec!["widget.create.would-deny".to_string()]),
             EngineEnforcement::Shadow,
             false,
         );
@@ -2443,7 +2443,7 @@ mod tests {
         });
 
         let mut req = Request::new(tonic::body::Body::empty());
-        *req.uri_mut() = "/app.api.notes.v1.NotesService/CreateNote".parse().unwrap();
+        *req.uri_mut() = "/fixture.v1.WidgetService/CreateWidget".parse().unwrap();
         req.headers_mut()
             .insert("authorization", "Bearer tok_member".parse().unwrap());
         req.headers_mut()
@@ -2459,7 +2459,7 @@ mod tests {
         assert_eq!(ev.reason_code, Some(ReasonCode::EngineDenied));
         assert_eq!(
             ev.engine_determining_policies,
-            vec!["notes.create.would-deny".to_string()]
+            vec!["widget.create.would-deny".to_string()]
         );
     }
 
@@ -2503,7 +2503,7 @@ mod tests {
         let timed_out = tokio::time::timeout(
             std::time::Duration::from_millis(20),
             svc.call(make_req(
-                "/app.api.notes.v1.NotesService/CreateNote",
+                "/fixture.v1.WidgetService/CreateWidget",
                 "Bearer tok_member",
                 "org_1/ten_1",
                 Some("cancel-key-0001"),
@@ -2515,7 +2515,7 @@ mod tests {
 
         let retry = svc
             .call(make_req(
-                "/app.api.notes.v1.NotesService/CreateNote",
+                "/fixture.v1.WidgetService/CreateWidget",
                 "Bearer tok_member",
                 "org_1/ten_1",
                 Some("cancel-key-0001"),
@@ -2790,7 +2790,7 @@ mod tests {
 
         let idem_resp = svc_closed
             .call(make_req(
-                "/app.api.notes.v1.NotesService/CreateNote",
+                "/fixture.v1.WidgetService/CreateWidget",
                 "Bearer tok_member",
                 "org_1/ten_1",
                 Some("idem-fail-closed-1"),
@@ -2835,7 +2835,7 @@ mod tests {
 
         let idem_resp2 = svc_open
             .call(make_req(
-                "/app.api.notes.v1.NotesService/CreateNote",
+                "/fixture.v1.WidgetService/CreateWidget",
                 "Bearer tok_member",
                 "org_1/ten_1",
                 Some("idem-fail-open-1"),
@@ -2876,7 +2876,7 @@ mod tests {
         // CountingHandler devolve "call-1" (6 bytes > teto de 4 bytes): não deve cachear nem prender InFlight.
         let r1 = svc
             .call(make_req(
-                "/app.api.notes.v1.NotesService/CreateNote",
+                "/fixture.v1.WidgetService/CreateWidget",
                 "Bearer tok_member",
                 "org_1/ten_1",
                 Some("oversize-key-01"),
@@ -2893,7 +2893,7 @@ mod tests {
         // 2ª chamada com a mesma chave executa novamente (sem Hit nem Aborted/InFlight).
         let r2 = svc
             .call(make_req(
-                "/app.api.notes.v1.NotesService/CreateNote",
+                "/fixture.v1.WidgetService/CreateWidget",
                 "Bearer tok_member",
                 "org_1/ten_1",
                 Some("oversize-key-01"),

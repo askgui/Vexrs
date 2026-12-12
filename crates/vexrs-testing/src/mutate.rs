@@ -438,15 +438,15 @@ mod tests {
 
         let model = PolicyModel {
             services: vec![ServiceInfo {
-                package: "app.api.notes.v1".to_string(),
-                name: "NotesService".to_string(),
+                package: "fixture.v1".to_string(),
+                name: "WidgetService".to_string(),
                 policy: Some(ServicePolicy {
                     surface: Surface::Api,
                     default_scope: Scope::Tenant,
                     ..ServicePolicy::default()
                 }),
                 methods: vec![MethodInfo {
-                    name: "ListNotes".to_string(),
+                    name: "ListWidgets".to_string(),
                     policy: Some(MethodPolicy {
                         auth: Auth::Required,
                         min_role: MinRole::Member,
@@ -480,10 +480,10 @@ mod tests {
         }
         assert!(mutants
             .iter()
-            .any(|(d, _)| d.kind == "min_role" && d.target.ends_with("DeleteNote")));
+            .any(|(d, _)| d.kind == "min_role" && d.target.ends_with("DeleteWidget")));
         assert!(mutants
             .iter()
-            .any(|(d, _)| d.kind == "api_key" && d.target.ends_with("DeleteNote")));
+            .any(|(d, _)| d.kind == "api_key" && d.target.ends_with("DeleteWidget")));
         assert!(mutants.iter().any(|(d, _)| d.kind == "surface"));
         assert!(mutants.iter().any(|(d, _)| d.kind == "scope"));
     }
@@ -502,15 +502,15 @@ mod tests {
         assert_eq!(empty_report.killed, 0);
         assert_eq!(empty_report.survivors.len(), empty_report.total_mutants);
 
-        // Suíte que verifica apenas DeleteNote com Member -> mata o mutante `min_role` de DeleteNote,
-        // mas deixa `api_key` de DeleteNote sobreviver.
+        // Suíte que verifica apenas DeleteWidget com Member -> mata o mutante `min_role` de DeleteWidget,
+        // mas deixa `api_key` de DeleteWidget sobreviver.
         let partial_report = base
             .mutation_score(
                 |m| TestApp::with_model(m).unwrap(),
                 |app| {
                     Box::pin(async move {
                         let resp = app
-                            .call("app.api.notes.v1.NotesService/DeleteNote")
+                            .call("fixture.v1.WidgetService/DeleteWidget")
                             .as_role(Role::Member, "acme", "prod")
                             .send()
                             .await;
@@ -523,10 +523,10 @@ mod tests {
         assert!(!partial_report
             .survivors
             .iter()
-            .any(|d| d.kind == "min_role" && d.target.ends_with("DeleteNote")));
+            .any(|d| d.kind == "min_role" && d.target.ends_with("DeleteWidget")));
         assert!(partial_report
             .survivors
             .iter()
-            .any(|d| d.kind == "api_key" && d.target.ends_with("DeleteNote")));
+            .any(|d| d.kind == "api_key" && d.target.ends_with("DeleteWidget")));
     }
 }

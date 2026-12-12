@@ -24,3 +24,4 @@ vexrs-policy.workspace = true
 
 [dev-dependencies]
 prost-types = "0.14"
+vexrs-test-fixtures.workspace = true

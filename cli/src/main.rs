@@ -2206,7 +2206,7 @@ mod tests {
     #[test]
     fn explain_cli_parses_spec_example() {
         let args: Vec<String> = vec![
-            "NotesService/DeleteNote".into(),
+            "WidgetService/DeleteWidget".into(),
             "--demo-ok".into(),
             "--as".into(),
             "MEMBER".into(),
@@ -2284,7 +2284,7 @@ mod tests {
         let app_readme = std::fs::read_to_string(app.root.join("README.md")).unwrap();
         assert!(app_readme.contains(vexrs_core::TAGLINE));
         assert!(app_readme.contains("cd billing-app"));
-        assert!(!app_readme.contains("notes"));
+        assert!(app_readme.contains("vexrs new service"));
         assert!(app
             .root
             .join(".agents/skills/vexrs-setup/SKILL.md")
@@ -2460,7 +2460,7 @@ mod tests {
         let res = explain(
             &model,
             &ExplainRequest {
-                method: "NotesService/DeleteNote".into(),
+                method: "WidgetService/DeleteWidget".into(),
                 actor: SimulatedActor::Bearer {
                     role: MinRole::Member,
                 },
@@ -2478,7 +2478,7 @@ mod tests {
         let tmp = temp_workspace("cedar_cli");
         let app = scaffold::scaffold_new_app("cedar-app", &tmp, false).unwrap();
         let svc = scaffold::scaffold_new_service(
-            "notes",
+            "widgets",
             vexrs_policy::Surface::Api,
             &app.root,
             "app",
@@ -2487,17 +2487,17 @@ mod tests {
         .unwrap();
 
         let proto_fixed = r#"syntax = "proto3";
-package app.api.notes.v1;
+package fixture.v1;
 import "vexrs/policy/v1/policy.proto";
 
-service NotesService {
+service WidgetService {
   option (vexrs.policy.v1.service) = {
     surface: API
     default_scope: TENANT
     default_engine_stage: ENGINE_GATE
   };
 
-  rpc ListNotes(ListNotesRequest) returns (ListNotesResponse) {
+  rpc ListWidgets(ListWidgetsRequest) returns (ListWidgetsResponse) {
     option (vexrs.policy.v1.method) = {
       auth: REQUIRED
       scope: TENANT
@@ -2507,7 +2507,7 @@ service NotesService {
     };
   }
 
-  rpc CreateNote(CreateNoteRequest) returns (CreateNoteResponse) {
+  rpc CreateWidget(CreateWidgetRequest) returns (CreateWidgetResponse) {
     option (vexrs.policy.v1.method) = {
       auth: REQUIRED
       scope: TENANT
@@ -2517,10 +2517,10 @@ service NotesService {
   }
 }
 
-message ListNotesRequest {}
-message ListNotesResponse {}
-message CreateNoteRequest {}
-message CreateNoteResponse {}
+message ListWidgetsRequest {}
+message ListWidgetsResponse {}
+message CreateWidgetRequest {}
+message CreateWidgetResponse {}
 "#;
         std::fs::write(&svc.proto_file, proto_fixed).unwrap();
 
@@ -2551,21 +2551,21 @@ message CreateNoteResponse {}
         scaffold::run_gen_cedar_schema(&[proto_dir.as_path()], &schema_out, true, &schema_opts)
             .unwrap();
 
-        // Políticas cobrindo apenas ListNotes -> CreateNote fica descoberto.
+        // Políticas cobrindo apenas ListWidgets -> CreateWidget fica descoberto.
         let policies_dir = app.root.join("policies");
-        let _ = std::fs::remove_file(policies_dir.join("notes.cedar"));
+        let _ = std::fs::remove_file(policies_dir.join("widgets.cedar"));
         let partial_policy = r#"
-@id("notes.list")
+@id("widget.list")
 @vexrs_reviewed("2026-12-01")
 permit (
   principal is Vexrs::User,
-  action == Vexrs::Action::"app.api.notes.v1.NotesService/ListNotes",
+  action == Vexrs::Action::"fixture.v1.WidgetService/ListWidgets",
   resource
 ) when {
   principal.role == "ADMIN_ROLE"
 };
 "#;
-        std::fs::write(policies_dir.join("notes.cedar"), partial_policy).unwrap();
+        std::fs::write(policies_dir.join("widgets.cedar"), partial_policy).unwrap();
 
         let check_partial_args: Vec<String> = vec![
             "--proto".into(),
@@ -2579,23 +2579,23 @@ permit (
         ];
         assert_eq!(cmd_check(&check_partial_args), ExitCode::from(1));
 
-        // Cobre também CreateNote -> check --engine cedar passa!
+        // Cobre também CreateWidget -> check --engine cedar passa!
         let full_policy = format!(
             "{partial_policy}\n\
-             @id(\"notes.create\")\n\
+             @id(\"widget.create\")\n\
              @vexrs_reviewed(\"2026-12-01\")\n\
              permit (\n\
                principal is Vexrs::User,\n\
-               action == Vexrs::Action::\"app.api.notes.v1.NotesService/CreateNote\",\n\
+               action == Vexrs::Action::\"fixture.v1.WidgetService/CreateWidget\",\n\
                resource\n\
              );\n"
         );
-        std::fs::write(policies_dir.join("notes.cedar"), full_policy).unwrap();
+        std::fs::write(policies_dir.join("widgets.cedar"), full_policy).unwrap();
         assert_eq!(cmd_check(&check_partial_args), ExitCode::SUCCESS);
 
-        // explain --engine cedar: MEMBER é negado por Cedar em ListNotes (ENGINE_DENIED); ADMIN_ROLE passa.
+        // explain --engine cedar: MEMBER é negado por Cedar em ListWidgets (ENGINE_DENIED); ADMIN_ROLE passa.
         let member_explain: Vec<String> = vec![
-            "NotesService/ListNotes".into(),
+            "WidgetService/ListWidgets".into(),
             "--proto".into(),
             proto_dir.display().to_string(),
             "--as".into(),
@@ -2615,7 +2615,7 @@ permit (
         assert!(format_explain(&res_member).contains("[FAIL] Motor (GATE)"));
 
         let admin_explain: Vec<String> = vec![
-            "NotesService/ListNotes".into(),
+            "WidgetService/ListWidgets".into(),
             "--proto".into(),
             proto_dir.display().to_string(),
             "--as".into(),
@@ -2644,7 +2644,7 @@ permit (
             scaffold::scaffold_new_app("diff-target", &tmp.join("target"), false).unwrap();
 
         let base_svc = scaffold::scaffold_new_service(
-            "notes",
+            "widgets",
             vexrs_policy::Surface::Api,
             &base_app.root,
             "app",
@@ -2652,7 +2652,7 @@ permit (
         )
         .unwrap();
         let target_svc = scaffold::scaffold_new_service(
-            "notes",
+            "widgets",
             vexrs_policy::Surface::Api,
             &target_app.root,
             "app",
@@ -2661,17 +2661,17 @@ permit (
         .unwrap();
 
         let base_proto = r#"syntax = "proto3";
-package app.api.notes.v1;
+package fixture.v1;
 import "vexrs/policy/v1/policy.proto";
 
-service NotesService {
+service WidgetService {
   option (vexrs.policy.v1.service) = {
     surface: API
     default_scope: TENANT
     default_engine_stage: ENGINE_GATE
   };
 
-  rpc DeleteNote(DeleteNoteRequest) returns (DeleteNoteResponse) {
+  rpc DeleteWidget(DeleteWidgetRequest) returns (DeleteWidgetResponse) {
     option (vexrs.policy.v1.method) = {
       auth: REQUIRED
       scope: TENANT
@@ -2682,21 +2682,21 @@ service NotesService {
   }
 }
 
-message DeleteNoteRequest { string note_id = 1; }
-message DeleteNoteResponse {}
+message DeleteWidgetRequest { string widget_id = 1; }
+message DeleteWidgetResponse {}
 "#;
         let target_proto = r#"syntax = "proto3";
-package app.api.notes.v1;
+package fixture.v1;
 import "vexrs/policy/v1/policy.proto";
 
-service NotesService {
+service WidgetService {
   option (vexrs.policy.v1.service) = {
     surface: API
     default_scope: TENANT
     default_engine_stage: ENGINE_OFF
   };
 
-  rpc DeleteNote(DeleteNoteRequest) returns (DeleteNoteResponse) {
+  rpc DeleteWidget(DeleteWidgetRequest) returns (DeleteWidgetResponse) {
     option (vexrs.policy.v1.method) = {
       auth: REQUIRED
       scope: TENANT
@@ -2707,8 +2707,8 @@ service NotesService {
   }
 }
 
-message DeleteNoteRequest { string note_id = 1; }
-message DeleteNoteResponse {}
+message DeleteWidgetRequest { string widget_id = 1; }
+message DeleteWidgetResponse {}
 "#;
         std::fs::write(&base_svc.proto_file, base_proto).unwrap();
         std::fs::write(&target_svc.proto_file, target_proto).unwrap();
@@ -2781,7 +2781,7 @@ message DeleteNoteResponse {}
         let tmp = temp_workspace("diff_no_openings");
         let app = scaffold::scaffold_new_app("diff-same", &tmp.join("app"), false).unwrap();
         let svc = scaffold::scaffold_new_service(
-            "notes",
+            "widgets",
             vexrs_policy::Surface::Api,
             &app.root,
             "app",
@@ -2894,7 +2894,7 @@ message DeleteNoteResponse {}
         let target_app =
             scaffold::scaffold_new_app("md-target", &tmp.join("target"), false).unwrap();
         let base_svc = scaffold::scaffold_new_service(
-            "notes",
+            "widgets",
             vexrs_policy::Surface::Api,
             &base_app.root,
             "app",
@@ -2902,7 +2902,7 @@ message DeleteNoteResponse {}
         )
         .unwrap();
         let target_svc = scaffold::scaffold_new_service(
-            "notes",
+            "widgets",
             vexrs_policy::Surface::Api,
             &target_app.root,
             "app",
@@ -2949,7 +2949,7 @@ message DeleteNoteResponse {}
     fn write_resource_stage_proto(dir: &Path, resource_type: &str) -> PathBuf {
         let app = scaffold::scaffold_new_app("rev", dir, false).unwrap();
         let svc = scaffold::scaffold_new_service(
-            "notes",
+            "widgets",
             vexrs_policy::Surface::Api,
             &app.root,
             "app",
@@ -2958,16 +2958,16 @@ message DeleteNoteResponse {}
         .unwrap();
         let proto = format!(
             r#"syntax = "proto3";
-package app.api.notes.v1;
+package fixture.v1;
 import "vexrs/policy/v1/policy.proto";
 
-service NotesService {{
+service WidgetService {{
   option (vexrs.policy.v1.service) = {{
     surface: API
     default_scope: TENANT
   }};
 
-  rpc UpdateNote(UpdateNoteRequest) returns (UpdateNoteResponse) {{
+  rpc UpdateWidget(UpdateWidgetRequest) returns (UpdateWidgetResponse) {{
     option (vexrs.policy.v1.method) = {{
       auth: REQUIRED
       scope: TENANT
@@ -2978,8 +2978,8 @@ service NotesService {{
   }}
 }}
 
-message UpdateNoteRequest {{}}
-message UpdateNoteResponse {{}}
+message UpdateWidgetRequest {{}}
+message UpdateWidgetResponse {{}}
 "#,
             resource_type
         );
@@ -2990,7 +2990,7 @@ message UpdateNoteResponse {{}}
     #[test]
     fn fail_on_review_fails_on_review_only_change() {
         let tmp = temp_workspace("diff_fail_on_review");
-        let base_proto = write_resource_stage_proto(&tmp.join("base"), "App::Note");
+        let base_proto = write_resource_stage_proto(&tmp.join("base"), "App::Widget");
         let target_proto = write_resource_stage_proto(&tmp.join("target"), "App::Document");
         let args: Vec<String> = vec![
             "--base".into(),
@@ -3007,7 +3007,7 @@ message UpdateNoteResponse {{}}
     #[test]
     fn fail_on_opening_ignores_review_only_change() {
         let tmp = temp_workspace("diff_fail_on_opening_ignores_review");
-        let base_proto = write_resource_stage_proto(&tmp.join("base"), "App::Note");
+        let base_proto = write_resource_stage_proto(&tmp.join("base"), "App::Widget");
         let target_proto = write_resource_stage_proto(&tmp.join("target"), "App::Document");
         let args: Vec<String> = vec![
             "--base".into(),
@@ -3024,7 +3024,7 @@ message UpdateNoteResponse {{}}
     #[test]
     fn diff_cli_protoc_flag_missing_file_exit_2() {
         let tmp = temp_workspace("diff_protoc_missing");
-        let base_proto = write_resource_stage_proto(&tmp.join("base"), "App::Note");
+        let base_proto = write_resource_stage_proto(&tmp.join("base"), "App::Widget");
         let base_bin = tmp.join("base.bin");
         scaffold::run_gen(&[base_proto.as_path()], &base_bin, true).unwrap();
         let args: Vec<String> = vec![
@@ -3042,7 +3042,7 @@ message UpdateNoteResponse {{}}
     #[test]
     fn diff_cli_bin_inputs_do_not_need_protoc() {
         let tmp = temp_workspace("diff_bin_no_protoc");
-        let base_proto = write_resource_stage_proto(&tmp.join("base"), "App::Note");
+        let base_proto = write_resource_stage_proto(&tmp.join("base"), "App::Widget");
         let base_bin = tmp.join("base.bin");
         scaffold::run_gen(&[base_proto.as_path()], &base_bin, true).unwrap();
         // Comportamento adotado: `--protoc` inválido sempre falha, mesmo com `.bin`;
@@ -3111,8 +3111,8 @@ message UpdateNoteResponse {{}}
             .is_ok_and(|o| o.status.success())
     }
 
-    fn write_notes_git_proto(root: &Path, min_role: &str, surface: &str) {
-        let pkg_dir = root.join("proto/app/api/notes/v1");
+    fn write_widget_git_proto(root: &Path, min_role: &str, surface: &str) {
+        let pkg_dir = root.join("proto/fixture/v1");
         std::fs::create_dir_all(&pkg_dir).unwrap();
         std::fs::create_dir_all(root.join("proto/vexrs/policy/v1")).unwrap();
         let policy_proto_src = Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -3126,16 +3126,16 @@ message UpdateNoteResponse {{}}
         .unwrap();
         let content = format!(
             r#"syntax = "proto3";
-package app.api.notes.v1;
+package fixture.v1;
 import "vexrs/policy/v1/policy.proto";
 
-service NotesService {{
+service WidgetService {{
   option (vexrs.policy.v1.service) = {{
     surface: {}
     default_scope: TENANT
   }};
 
-  rpc DeleteNote(DeleteNoteRequest) returns (DeleteNoteResponse) {{
+  rpc DeleteWidget(DeleteWidgetRequest) returns (DeleteWidgetResponse) {{
     option (vexrs.policy.v1.method) = {{
       auth: REQUIRED
       scope: TENANT
@@ -3145,12 +3145,12 @@ service NotesService {{
   }}
 }}
 
-message DeleteNoteRequest {{ string note_id = 1; }}
-message DeleteNoteResponse {{}}
+message DeleteWidgetRequest {{ string widget_id = 1; }}
+message DeleteWidgetResponse {{}}
 "#,
             surface, min_role
         );
-        std::fs::write(pkg_dir.join("notes.proto"), content).unwrap();
+        std::fs::write(pkg_dir.join("widget.proto"), content).unwrap();
     }
 
     #[test]
@@ -3161,12 +3161,12 @@ message DeleteNoteResponse {{}}
         }
         let tmp = temp_workspace("diff_base_ref");
         run_git_test(&tmp, &["init"]);
-        write_notes_git_proto(&tmp, "ADMIN_ROLE", "API");
+        write_widget_git_proto(&tmp, "ADMIN_ROLE", "API");
         run_git_test(&tmp, &["add", "."]);
         run_git_test(&tmp, &["commit", "-m", "main"]);
 
         run_git_test(&tmp, &["checkout", "-b", "feature"]);
-        write_notes_git_proto(&tmp, "MEMBER", "API");
+        write_widget_git_proto(&tmp, "MEMBER", "API");
         let subdir = tmp.join("sub/nested");
         std::fs::create_dir_all(&subdir).unwrap();
 
@@ -3188,7 +3188,7 @@ message DeleteNoteResponse {{}}
         }
         let tmp = temp_workspace("diff_merge_base");
         run_git_test(&tmp, &["init"]);
-        write_notes_git_proto(&tmp, "MEMBER", "API");
+        write_widget_git_proto(&tmp, "MEMBER", "API");
         run_git_test(&tmp, &["add", "."]);
         run_git_test(&tmp, &["commit", "-m", "base"]);
 
@@ -3199,7 +3199,7 @@ message DeleteNoteResponse {{}}
 
         run_git_test(&tmp, &["checkout", "main"]);
         // A main restringe ADMIN_ROLE -> mais restrito que MEMBER.
-        write_notes_git_proto(&tmp, "ADMIN_ROLE", "API");
+        write_widget_git_proto(&tmp, "ADMIN_ROLE", "API");
         run_git_test(&tmp, &["add", "."]);
         run_git_test(&tmp, &["commit", "-m", "tighten-main"]);
 
@@ -3224,12 +3224,12 @@ message DeleteNoteResponse {{}}
         }
         let tmp = temp_workspace("diff_head_vs_base_ref");
         run_git_test(&tmp, &["init"]);
-        write_notes_git_proto(&tmp, "ADMIN_ROLE", "API");
+        write_widget_git_proto(&tmp, "ADMIN_ROLE", "API");
         run_git_test(&tmp, &["add", "."]);
         run_git_test(&tmp, &["commit", "-m", "c1"]);
         let c1 = run_git_test(&tmp, &["rev-parse", "HEAD"]);
 
-        write_notes_git_proto(&tmp, "MEMBER", "API");
+        write_widget_git_proto(&tmp, "MEMBER", "API");
         run_git_test(&tmp, &["add", "."]);
         run_git_test(&tmp, &["commit", "-m", "c2"]);
         let c2 = run_git_test(&tmp, &["rev-parse", "HEAD"]);
@@ -3290,7 +3290,7 @@ message DeleteNoteResponse {{}}
         let base_dir = tmp.join("base");
         let target_dir = tmp.join("target");
         for (dir, cedar_txt) in [(&base_dir, base_cedar), (&target_dir, target_cedar)] {
-            let pkg_dir = dir.join("proto/app/api/notes/v1");
+            let pkg_dir = dir.join("proto/fixture/v1");
             std::fs::create_dir_all(&pkg_dir).unwrap();
             std::fs::create_dir_all(dir.join("proto/vexrs/policy/v1")).unwrap();
             let policy_proto_src = Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -3304,16 +3304,16 @@ message DeleteNoteResponse {{}}
             .unwrap();
             let proto_txt = format!(
                 r#"syntax = "proto3";
-package app.api.notes.v1;
+package fixture.v1;
 import "vexrs/policy/v1/policy.proto";
 
-service NotesService {{
+service WidgetService {{
   option (vexrs.policy.v1.service) = {{
     surface: API
     default_scope: TENANT
   }};
 
-  rpc ListNotes(ListNotesRequest) returns (ListNotesResponse) {{
+  rpc ListWidgets(ListWidgetsRequest) returns (ListWidgetsResponse) {{
     option (vexrs.policy.v1.method) = {{
       auth: REQUIRED
       scope: TENANT
@@ -3324,12 +3324,12 @@ service NotesService {{
   }}
 }}
 
-message ListNotesRequest {{}}
-message ListNotesResponse {{}}
+message ListWidgetsRequest {{}}
+message ListWidgetsResponse {{}}
 "#,
                 stage
             );
-            std::fs::write(pkg_dir.join("notes.proto"), proto_txt).unwrap();
+            std::fs::write(pkg_dir.join("widget.proto"), proto_txt).unwrap();
             let pol_dir = dir.join("policies");
             std::fs::create_dir_all(&pol_dir).unwrap();
             let proto_dir = dir.join("proto");
@@ -3341,7 +3341,7 @@ message ListNotesResponse {{}}
                 &CedarSchemaOptions::default(),
             )
             .unwrap();
-            std::fs::write(pol_dir.join("notes.cedar"), cedar_txt).unwrap();
+            std::fs::write(pol_dir.join("widget.cedar"), cedar_txt).unwrap();
         }
         (base_dir, target_dir)
     }
@@ -3350,11 +3350,11 @@ message ListNotesResponse {{}}
     fn diff_cli_engine_cedar_detects_permit_added_exit_1() {
         let tmp = temp_workspace("diff_cedar_permit_added");
         let base_c = r#"
-@id("notes.base")
-permit(principal is Vexrs::User, action == Vexrs::Action::"app.api.notes.v1.NotesService/ListNotes", resource is Vexrs::Tenant);
+@id("widget.base")
+permit(principal is Vexrs::User, action == Vexrs::Action::"fixture.v1.WidgetService/ListWidgets", resource is Vexrs::Tenant);
 "#;
         let target_c = format!(
-            "{}\n@id(\"notes.extra\")\npermit(principal is Vexrs::User, action == Vexrs::Action::\"app.api.notes.v1.NotesService/ListNotes\", resource is Vexrs::Tenant);\n",
+            "{}\n@id(\"widget.extra\")\npermit(principal is Vexrs::User, action == Vexrs::Action::\"fixture.v1.WidgetService/ListWidgets\", resource is Vexrs::Tenant);\n",
             base_c
         );
         let (base_dir, target_dir) = setup_cedar_dir_pair(&tmp, "ENGINE_GATE", base_c, &target_c);
@@ -3379,7 +3379,7 @@ permit(principal is Vexrs::User, action == Vexrs::Action::"app.api.notes.v1.Note
         let tmp = temp_workspace("diff_cedar_warn");
         let pol = tmp.join("policies/sub");
         std::fs::create_dir_all(&pol).unwrap();
-        std::fs::write(pol.join("notes.cedar"), "// cedar\n").unwrap();
+        std::fs::write(pol.join("widget.cedar"), "// cedar\n").unwrap();
         assert!(diff::dir_has_cedar_policies(&tmp.join("policies")));
         let _ = std::fs::remove_dir_all(&tmp);
     }
@@ -3410,8 +3410,8 @@ permit(principal is Vexrs::User, action == Vexrs::Action::"app.api.notes.v1.Note
     fn diff_cli_invalid_cedar_snapshot_exit_2() {
         let tmp = temp_workspace("diff_cedar_invalid");
         let ok_c = r#"
-@id("notes.base")
-permit(principal is Vexrs::User, action == Vexrs::Action::"app.api.notes.v1.NotesService/ListNotes", resource is Vexrs::Tenant);
+@id("widget.base")
+permit(principal is Vexrs::User, action == Vexrs::Action::"fixture.v1.WidgetService/ListWidgets", resource is Vexrs::Tenant);
 "#;
         let bad_c = "permit( invalid cedar syntax ;;;";
         let (base_dir, target_dir) = setup_cedar_dir_pair(&tmp, "ENGINE_GATE", ok_c, bad_c);
@@ -3435,19 +3435,19 @@ permit(principal is Vexrs::User, action == Vexrs::Action::"app.api.notes.v1.Note
     fn diff_cli_engine_stage_to_off_with_forbid_flags_cedar_forbids_inactive() {
         let tmp = temp_workspace("diff_cedar_forbids_inactive");
         let base_c = r#"
-@id("notes.allow")
-permit(principal is Vexrs::User, action == Vexrs::Action::"app.api.notes.v1.NotesService/ListNotes", resource is Vexrs::Tenant);
-@id("notes.deny")
-forbid(principal is Vexrs::User, action == Vexrs::Action::"app.api.notes.v1.NotesService/ListNotes", resource is Vexrs::Tenant);
+@id("widget.allow")
+permit(principal is Vexrs::User, action == Vexrs::Action::"fixture.v1.WidgetService/ListWidgets", resource is Vexrs::Tenant);
+@id("widget.deny")
+forbid(principal is Vexrs::User, action == Vexrs::Action::"fixture.v1.WidgetService/ListWidgets", resource is Vexrs::Tenant);
 "#;
         let (base_dir, target_dir) = setup_cedar_dir_pair(&tmp, "ENGINE_GATE", base_c, base_c);
         // Troca target para ENGINE_OFF
         let target_proto =
-            std::fs::read_to_string(target_dir.join("proto/app/api/notes/v1/notes.proto"))
+            std::fs::read_to_string(target_dir.join("proto/fixture/v1/widget.proto"))
                 .unwrap()
                 .replace("ENGINE_GATE", "ENGINE_OFF");
         std::fs::write(
-            target_dir.join("proto/app/api/notes/v1/notes.proto"),
+            target_dir.join("proto/fixture/v1/widget.proto"),
             target_proto,
         )
         .unwrap();
@@ -3484,8 +3484,8 @@ forbid(principal is Vexrs::User, action == Vexrs::Action::"app.api.notes.v1.Note
     fn diff_json_has_cedar_key_only_with_engine() {
         let tmp = temp_workspace("diff_cedar_json_key");
         let base_c = r#"
-@id("notes.base")
-permit(principal is Vexrs::User, action == Vexrs::Action::"app.api.notes.v1.NotesService/ListNotes", resource is Vexrs::Tenant);
+@id("widget.base")
+permit(principal is Vexrs::User, action == Vexrs::Action::"fixture.v1.WidgetService/ListWidgets", resource is Vexrs::Tenant);
 "#;
         let (base_dir, target_dir) = setup_cedar_dir_pair(&tmp, "ENGINE_GATE", base_c, base_c);
         let m_base = diff::load_model_from_source(&base_dir.join("proto"), None).unwrap();
@@ -3514,11 +3514,11 @@ permit(principal is Vexrs::User, action == Vexrs::Action::"app.api.notes.v1.Note
     fn diff_markdown_has_cedar_section_only_with_engine() {
         let tmp = temp_workspace("diff_cedar_md_sec");
         let base_c = r#"
-@id("notes.base")
-permit(principal is Vexrs::User, action == Vexrs::Action::"app.api.notes.v1.NotesService/ListNotes", resource is Vexrs::Tenant);
+@id("widget.base")
+permit(principal is Vexrs::User, action == Vexrs::Action::"fixture.v1.WidgetService/ListWidgets", resource is Vexrs::Tenant);
 "#;
         let target_c = format!(
-            "{}\n@id(\"notes.extra\")\npermit(principal is Vexrs::User, action == Vexrs::Action::\"app.api.notes.v1.NotesService/ListNotes\", resource is Vexrs::Tenant);\n",
+            "{}\n@id(\"widget.extra\")\npermit(principal is Vexrs::User, action == Vexrs::Action::\"fixture.v1.WidgetService/ListWidgets\", resource is Vexrs::Tenant);\n",
             base_c
         );
         let (base_dir, target_dir) = setup_cedar_dir_pair(&tmp, "ENGINE_GATE", base_c, &target_c);
@@ -3560,8 +3560,8 @@ permit(principal is Vexrs::User, action == Vexrs::Action::"app.api.notes.v1.Note
         let tmp = temp_workspace("diff_cedar_base_ref");
         run_git_test(&tmp, &["init"]);
         let base_c = r#"
-@id("notes.base")
-permit(principal is Vexrs::User, action == Vexrs::Action::"app.api.notes.v1.NotesService/ListNotes", resource is Vexrs::Tenant);
+@id("widget.base")
+permit(principal is Vexrs::User, action == Vexrs::Action::"fixture.v1.WidgetService/ListWidgets", resource is Vexrs::Tenant);
 "#;
         let (base_dir, _) = setup_cedar_dir_pair(&tmp.join("_seed"), "ENGINE_GATE", base_c, base_c);
         // Copia proto/ e policies/ para a raiz do repo git
@@ -3572,11 +3572,11 @@ permit(principal is Vexrs::User, action == Vexrs::Action::"app.api.notes.v1.Note
             &CedarSchemaOptions::default(),
         )
         .unwrap();
-        std::fs::create_dir_all(tmp.join("proto/app/api/notes/v1")).unwrap();
+        std::fs::create_dir_all(tmp.join("proto/fixture/v1")).unwrap();
         std::fs::create_dir_all(tmp.join("proto/vexrs/policy/v1")).unwrap();
         std::fs::copy(
-            base_dir.join("proto/app/api/notes/v1/notes.proto"),
-            tmp.join("proto/app/api/notes/v1/notes.proto"),
+            base_dir.join("proto/fixture/v1/widget.proto"),
+            tmp.join("proto/fixture/v1/widget.proto"),
         )
         .unwrap();
         std::fs::copy(
@@ -3584,7 +3584,7 @@ permit(principal is Vexrs::User, action == Vexrs::Action::"app.api.notes.v1.Note
             tmp.join("proto/vexrs/policy/v1/policy.proto"),
         )
         .unwrap();
-        std::fs::write(tmp.join("policies/notes.cedar"), base_c).unwrap();
+        std::fs::write(tmp.join("policies/widget.cedar"), base_c).unwrap();
         let _ = std::fs::remove_dir_all(tmp.join("_seed"));
 
         run_git_test(&tmp, &["add", "."]);
@@ -3593,10 +3593,10 @@ permit(principal is Vexrs::User, action == Vexrs::Action::"app.api.notes.v1.Note
         // Na feature branch, sem alterar .proto, adiciona novo permit na árvore de trabalho
         run_git_test(&tmp, &["checkout", "-b", "feat"]);
         let new_c = format!(
-            "{}\n@id(\"notes.extra\")\npermit(principal is Vexrs::User, action == Vexrs::Action::\"app.api.notes.v1.NotesService/ListNotes\", resource is Vexrs::Tenant);\n",
+            "{}\n@id(\"widget.extra\")\npermit(principal is Vexrs::User, action == Vexrs::Action::\"fixture.v1.WidgetService/ListWidgets\", resource is Vexrs::Tenant);\n",
             base_c
         );
-        std::fs::write(tmp.join("policies/notes.cedar"), new_c).unwrap();
+        std::fs::write(tmp.join("policies/widget.cedar"), new_c).unwrap();
 
         let args: Vec<String> = vec![
             "--base-ref".into(),
@@ -3613,14 +3613,14 @@ permit(principal is Vexrs::User, action == Vexrs::Action::"app.api.notes.v1.Note
     #[test]
     fn diff_cli_waiver_flag_and_lang_en() {
         let tmp = temp_workspace("diff_waiver_lang");
-        let base_proto = write_resource_stage_proto(&tmp.join("base"), "App::Note");
+        let base_proto = write_resource_stage_proto(&tmp.join("base"), "App::Widget");
         let target_proto = write_resource_stage_proto(&tmp.join("target"), "App::Document");
         let waiver_file = tmp.join("waivers.toml");
         std::fs::write(
             &waiver_file,
             r#"
 [[waiver]]
-method = "app.api.notes.v1.NotesService/UpdateNote"
+method = "fixture.v1.WidgetService/UpdateWidget"
 field = "engine"
 reason = "Aceito"
 owner = "@sec"

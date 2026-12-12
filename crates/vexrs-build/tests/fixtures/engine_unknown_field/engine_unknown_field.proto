@@ -32,7 +32,7 @@ service EngineFixtureService {
       auth: REQUIRED
       min_role: MEMBER
       api_key: DENIED
-      engine: { stage: ENGINE_RESOURCE resource_type: "App::Note" }
+      engine: { stage: ENGINE_RESOURCE resource_type: "App::Widget" }
     };
   }
 

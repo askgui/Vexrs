@@ -71,7 +71,7 @@ fn matrix_map_field_decodes_without_false_positive() {
 fn matrix_optional_proto3_field_is_read() {
     let model = check_fixture("optional").expect("optional proto3 deve passar");
     assert_eq!(model.services[0].methods[0].request_fields.len(), 1);
-    assert_eq!(model.services[0].methods[0].request_fields[0].name, "note");
+    assert_eq!(model.services[0].methods[0].request_fields[0].name, "label");
 }
 
 #[test]
@@ -277,8 +277,8 @@ fn matrix_unknown_enum_numeric_value_becomes_unspecified_and_fails_closed() {
 fn hostile_all_prefixes_and_single_byte_mutations_never_panic() {
     let root = repo_root();
     let proto = root.join("proto");
-    let notes_proto = root.join("examples/notes/proto");
-    let valid_bytes = compile_descriptor_bytes(&[proto.as_path(), notes_proto.as_path()]).unwrap();
+    let fixture_proto = vexrs_test_fixtures::proto_dir();
+    let valid_bytes = compile_descriptor_bytes(&[proto.as_path(), fixture_proto]).unwrap();
 
     // Todo prefixo valid_bytes[..n] devolve Ok ou Err, nunca pânico.
     for len in 0..=valid_bytes.len() {
@@ -376,7 +376,7 @@ fn matrix_engine_unknown_field_reflects_stages_and_rejects_legacy_decoder() {
     );
     assert_eq!(
         update_resource.engine.as_ref().unwrap().resource_type,
-        "App::Note"
+        "App::Widget"
     );
 
     let both_stages = svc.methods[3].policy.as_ref().unwrap();

@@ -249,8 +249,8 @@ mod tests {
     fn sample_model() -> PolicyModel {
         PolicyModel {
             services: vec![ServiceInfo {
-                package: "app.api.notes.v1".to_string(),
-                name: "NotesService".to_string(),
+                package: "fixture.v1".to_string(),
+                name: "WidgetService".to_string(),
                 policy: Some(ServicePolicy {
                     surface: Surface::Api,
                     default_scope: Scope::Tenant,
@@ -258,7 +258,7 @@ mod tests {
                 }),
                 methods: vec![
                     MethodInfo {
-                        name: "ExportNotes".to_string(),
+                        name: "ExportWidgets".to_string(),
                         policy: Some(MethodPolicy {
                             auth: Auth::Required,
                             min_role: MinRole::AdminRole,
@@ -273,14 +273,14 @@ mod tests {
                         ..MethodInfo::default()
                     },
                     MethodInfo {
-                        name: "UpdateNote".to_string(),
+                        name: "UpdateWidget".to_string(),
                         policy: Some(MethodPolicy {
                             auth: Auth::Required,
                             min_role: MinRole::Member,
                             api_key: ApiKeyAccess::Allowed,
                             engine: Some(EnginePolicy {
                                 stage: EngineStage::Resource,
-                                resource_type: "App::Note".to_string(),
+                                resource_type: "App::Widget".to_string(),
                             }),
                             ..MethodPolicy::default()
                         }),
@@ -307,7 +307,7 @@ mod tests {
         let app_frag_src = r#"
             namespace App {
               entity TenantProfile { plan: String };
-              entity Note { owner: Vexrs::User, archived: Bool };
+              entity Widget { owner: Vexrs::User, archived: Bool };
             }
         "#;
 
@@ -317,7 +317,7 @@ mod tests {
         assert_eq!(w2.count(), 0);
         let schema = Schema::from_schema_fragments([f1, f2]).unwrap();
 
-        let export_act = crate::uid::action_uid("app.api.notes.v1.NotesService/ExportNotes");
+        let export_act = crate::uid::action_uid("fixture.v1.WidgetService/ExportWidgets");
         let export_principals: Vec<String> = schema
             .principals_for_action(&export_act)
             .unwrap()
@@ -325,7 +325,7 @@ mod tests {
             .collect();
         assert_eq!(export_principals, vec!["Vexrs::User"]);
 
-        let update_act = crate::uid::action_uid("app.api.notes.v1.NotesService/UpdateNote");
+        let update_act = crate::uid::action_uid("fixture.v1.WidgetService/UpdateWidget");
         let update_principals: Vec<String> = schema
             .principals_for_action(&update_act)
             .unwrap()
