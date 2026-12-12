@@ -243,10 +243,7 @@ fn main() {
     rt.block_on(async {
         let mut gate = VexrsGateLayer::new(vexrs_cached.clone()).layer(NoopOkService);
         let r_list = gate
-            .call(make_request(
-                "/fixture.v1.WidgetService/ListWidgets",
-                None,
-            ))
+            .call(make_request("/fixture.v1.WidgetService/ListWidgets", None))
             .await
             .unwrap();
         assert_eq!(r_list.status(), StatusCode::OK);
@@ -310,10 +307,7 @@ fn main() {
         let mut gate = VexrsGateLayer::new(vexrs_cached.clone()).layer(NoopOkService);
         rt.block_on(async {
             let resp = gate
-                .call(make_request(
-                    "/fixture.v1.WidgetService/ListWidgets",
-                    None,
-                ))
+                .call(make_request("/fixture.v1.WidgetService/ListWidgets", None))
                 .await;
             let _ = black_box(resp);
         });

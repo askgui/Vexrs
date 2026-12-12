@@ -294,9 +294,7 @@ fn build_app_with_cedar(
 
 fn export_request(auth_header: &str) -> Request<tonic::body::Body> {
     let mut req = Request::new(tonic::body::Body::empty());
-    *req.uri_mut() = "/fixture.v1.WidgetService/ExportWidgets"
-        .parse()
-        .unwrap();
+    *req.uri_mut() = "/fixture.v1.WidgetService/ExportWidgets".parse().unwrap();
     req.headers_mut()
         .insert("authorization", auth_header.parse().unwrap());
     req.headers_mut()

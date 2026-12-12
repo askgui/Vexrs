@@ -856,7 +856,14 @@ mod tests {
         assert!(validate(&model(svc_default_off), &engine_opts()).is_empty());
 
         // RESOURCE com resource_type vazio ou inválido -> I14
-        for bad in ["", "App::", "::Widget", "App::123", "App::if", "App::Widget-1"] {
+        for bad in [
+            "",
+            "App::",
+            "::Widget",
+            "App::123",
+            "App::if",
+            "App::Widget-1",
+        ] {
             let svc_bad = service_with(
                 Surface::Api,
                 vec![method(

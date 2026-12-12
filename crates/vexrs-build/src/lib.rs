@@ -967,7 +967,10 @@ mod tests {
         ])
         .unwrap_err();
         let BuildCheckError::Violations(vs) = err else {
-            panic!("esperado Violations para invalid_proto_dir, obtido: {:?}", err);
+            panic!(
+                "esperado Violations para invalid_proto_dir, obtido: {:?}",
+                err
+            );
         };
         assert!(vs.iter().any(|v| v.invariant == Invariant::I1));
         assert!(vs.iter().any(|v| v.invariant == Invariant::I13));
@@ -1004,8 +1007,7 @@ mod tests {
             std::env::temp_dir().join(format!("vexrs_roundtrip_{}.bin", std::process::id()));
 
         let model_build =
-            write_descriptor_and_check(&[vexrs_proto.as_path(), fixture_proto], &out_file)
-                .unwrap();
+            write_descriptor_and_check(&[vexrs_proto.as_path(), fixture_proto], &out_file).unwrap();
         let embedded_bytes = fs::read(&out_file).unwrap();
         let _ = fs::remove_file(&out_file);
 

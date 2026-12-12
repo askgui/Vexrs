@@ -1790,13 +1790,9 @@ mod tests {
         headers.insert(headers::API_KEY, "secret_key_value".parse().unwrap());
         headers.insert(headers::CONTEXT, "org_1/ten_1".parse().unwrap());
 
-        let err = authorize_request(
-            &vexrs,
-            "/fixture.v1.WidgetService/DeleteWidget",
-            &headers,
-        )
-        .await
-        .unwrap_err();
+        let err = authorize_request(&vexrs, "/fixture.v1.WidgetService/DeleteWidget", &headers)
+            .await
+            .unwrap_err();
         assert_eq!(err.code(), Code::PermissionDenied);
 
         let ev = events.lock().unwrap();
@@ -1812,13 +1808,9 @@ mod tests {
         headers.insert("authorization", "Bearer tok_member".parse().unwrap());
         headers.insert(headers::CONTEXT, "org_1/ten_1".parse().unwrap());
 
-        let err = authorize_request(
-            &vexrs,
-            "/fixture.v1.WidgetService/DeleteWidget",
-            &headers,
-        )
-        .await
-        .unwrap_err();
+        let err = authorize_request(&vexrs, "/fixture.v1.WidgetService/DeleteWidget", &headers)
+            .await
+            .unwrap_err();
         assert_eq!(err.code(), Code::PermissionDenied);
 
         let ev = events.lock().unwrap();
