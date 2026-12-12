@@ -1,6 +1,6 @@
 [package]
 name = "vexrs-cli"
-description = "Command-line tool for Vexrs, Verified EXposure Rules for Services: check, report, explain, diff, doctor, new, and gen"
+description = "Command-line tool for Vexrs, Verified EXposure Rules for Services: check, report, explain, diff, loadtest, doctor, new, and gen"
 documentation = "https://docs.rs/vexrs-cli"
 readme = "README.md"
 version.workspace = true
@@ -26,6 +26,7 @@ path = "src/main.rs"
 vexrs-build.workspace = true
 vexrs-cedar.workspace = true
 vexrs-core.workspace = true
+vexrs-loadtest.workspace = true
 vexrs-policy.workspace = true
 vexrs-server.workspace = true
 

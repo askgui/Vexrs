@@ -67,3 +67,4 @@ To propose a new decision, copy [`TEMPLATE.md`](TEMPLATE.md) to `NNN-short-title
 | [034](034-diff-ref-git-protoc-e-cedar.md) | `vexrs diff`: git refs, `protoc` in CI, semantic Cedar diff | Proposed |
 | [035](035-semantica-completa-waiver-e-governanca-diff.md) | Full `vexrs diff` semantics, versioned waivers, validation & i18n | Proposed |
 | [036](036-suite-de-conformidade-independente.md) | Language-independent, versioned executable conformance suite | Accepted |
+| [037](037-teste-de-carga-orientado-a-politica.md) | Policy-aware load testing (`vexrs loadtest`): personas, gate-aware outcomes, security violations under load | Proposed |

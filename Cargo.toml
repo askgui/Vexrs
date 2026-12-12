@@ -14,6 +14,7 @@ members = [
     "crates/vexrs-store-postgres",
     "crates/vexrs-store-redis",
     "crates/vexrs-cedar",
+    "crates/vexrs-loadtest",
     "cli",
     "examples/notes/server",
     "tests/fixtures",
@@ -45,7 +46,8 @@ vexrs-outbox        = { version = "0.1.0", path = "crates/vexrs-outbox" }
 vexrs-store         = { version = "0.1.0", path = "crates/vexrs-store" }
 vexrs-store-postgres = { version = "0.1.0", path = "crates/vexrs-store-postgres" }
 vexrs-store-redis    = { version = "0.1.0", path = "crates/vexrs-store-redis" }
-vexrs-cedar          = { version = "0.1.0", path = "crates/vexrs-cedar" }
+vexrs-cedar        = { version = "0.1.0", path = "crates/vexrs-cedar" }
+vexrs-loadtest     = { version = "0.1.0", path = "crates/vexrs-loadtest" }
 vexrs-test-fixtures  = { path = "tests/fixtures" }
 
 [workspace.lints.rust]

@@ -108,7 +108,7 @@ jobs:
       - uses: Swatinem/rust-cache@v2
       - name: Check crate package file lists
         run: |
-          for p in vexrs-core vexrs-policy vexrs-errors-derive vexrs-errors vexrs-build vexrs-server vexrs-testing vexrs-outbox vexrs-store vexrs-store-postgres vexrs-store-redis vexrs-cedar vexrs-cli; do
+          for p in vexrs-core vexrs-policy vexrs-errors-derive vexrs-errors vexrs-build vexrs-server vexrs-testing vexrs-outbox vexrs-store vexrs-store-postgres vexrs-store-redis vexrs-cedar vexrs-loadtest vexrs-cli; do
             cargo package --list -p "$p" --locked
           done
       - name: Package leaf crates offline

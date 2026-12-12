@@ -22,6 +22,7 @@ CRATES=(
   vexrs-store-postgres
   vexrs-store-redis
   vexrs-cedar
+  vexrs-loadtest
   vexrs-cli
   vexrs
 )

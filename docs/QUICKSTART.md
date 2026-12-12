@@ -83,5 +83,6 @@ Com o `notes-server` rodando (autenticador demo `Bearer demo:<usuario>:<papel>`)
 
 - Regras normativas: [`CONVENTIONS.md`](../CONVENTIONS.md)
 - Gate de PR e políticas no CI (`vexrs diff`): [`docs/ci-diff.md`](ci-diff.md)
+- Teste de carga orientado à política (`vexrs loadtest`): [`docs/load-testing.md`](load-testing.md)
 - Arquitetura completa: [`docs/architecture/README.md`](architecture/README.md)
 - Plano pré-`v1.0`: [`docs/roadmap.md`](roadmap.md)
