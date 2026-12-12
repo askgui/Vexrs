@@ -9,7 +9,7 @@ let server = Vexrs::builder()
     .authenticator(JwtBearer::new(config.jwt_secret))
     .authenticator(ApiKeyAuthenticator::new(verifier))
     .context_resolver(resolver)
-    .service(notes::service(store.clone()))
+    .service(widgets::service(store.clone()))
     .build()?; // validates invariants I1–I13
 
 server.serve("0.0.0.0:8080".parse()?).await
@@ -28,17 +28,17 @@ The framework defines `Authenticator` (credential parsing/validation) and `Conte
 Handlers extract verified state exclusively through `RequestExt` on `tonic::Request<T>`:
 
 - `authorized_state()`, `actor()`, `actor_user()`, `tenant()`, `tenant_scope()`, `organization()`, `role()`, `resource()`, `require_role(min)`.
-- Nominal IDs (`vexrs_core::typed_id!(TenantId, OrganizationId, UserId, NoteId)`) prevent raw string mix-ups across layers.
+- Nominal IDs (`vexrs_core::typed_id!(TenantId, OrganizationId, UserId, WidgetId)`) prevent raw string mix-ups across layers.
 
 ## 4. Non-Leaking Typed Errors (`VexrsError`)
 
 ```rust
 #[derive(Debug, thiserror::Error, VexrsError)]
-pub enum NoteError {
-    #[error("note {0} not found for tenant {1}")]
+pub enum WidgetError {
+    #[error("widget {0} not found for tenant {1}")]
     #[code(NotFound)]
-    #[public("note not found")]
-    NotFound(NoteId, TenantId),
+    #[public("widget not found")]
+    NotFound(WidgetId, TenantId),
 
     #[error("storage error")]
     #[code(Internal)]

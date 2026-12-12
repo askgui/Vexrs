@@ -47,7 +47,7 @@ service EngineService {
     };
   }
 
-  rpc UpdateNote(UpdateNoteRequest) returns (UpdateNoteResponse) {
+  rpc UpdateWidget(UpdateWidgetRequest) returns (UpdateWidgetResponse) {
     option (vexrs.policy.v1.method) = {
       auth: REQUIRED
       min_role: MEMBER
@@ -55,7 +55,7 @@ service EngineService {
       idempotent: true
       engine: {
         stage: ENGINE_RESOURCE
-        resource_type: "App::Note"
+        resource_type: "App::Widget"
       }
     };
   }
@@ -73,11 +73,11 @@ message ForbidWinsRequest {}
 
 message ForbidWinsResponse {}
 
-message UpdateNoteRequest {
-  string note_id = 1;
+message UpdateWidgetRequest {
+  string widget_id = 1;
   bool reserved_attr = 2;
 }
 
-message UpdateNoteResponse {
+message UpdateWidgetResponse {
   uint64 execution_count = 1;
 }

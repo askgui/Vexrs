@@ -1,6 +1,6 @@
 # Especificação de diagnóstico causal (`vexrs-testing`)
 
-> **Status:** implementada ([ADR 032](../adr/032-diagnostico-causal-em-testes.md)). Todas as fases da especificação (fases 1 a 7, etapas 1 a 8) estão implementadas em `vexrs-testing`, `vexrs-server` (feature `diagnostics`), `vexrs-errors-derive`, `vexrs-cli` e `examples/notes`. As APIs podem passar por ajustes pontuais até a `0.1.0`.
+> **Status:** implementada ([ADR 032](../adr/032-diagnostico-causal-em-testes.md)). Todas as fases da especificação (fases 1 a 7, etapas 1 a 8) estão implementadas em `vexrs-testing`, `vexrs-server` (feature `diagnostics`), `vexrs-errors-derive` e `vexrs-cli`. As APIs podem passar por ajustes pontuais até a `0.1.0`.
 
 Veja também [ADR 022](../adr/022-eventos-decisao-seguranca.md) (eventos de decisão), [ADR 023](../adr/023-diagnostico-offline-explain.md) (`explain` offline), [ADR 020](../adr/020-isolamento-persistencia.md) (isolamento de persistência) e [`rls.md`](rls.md).
 
@@ -242,7 +242,7 @@ pub fn first_divergent_stage(expected: &ExplainResult, stages: &[StageRecord]) -
 Quando `SweepOptions::counterfactuals` está configurado (`Some(CounterfactualBudget)`), para cada célula com `Finding` o harness varia uma dimensão por vez a partir do estado da sonda original e registra em `SweepCell::counterfactuals` se o código público inverte (`flipped`). Se nenhuma dimensão de segurança (`Credential`, `Role`, `Membership`, `Context`) altera o efeito, o relatório adiciona `Note::SecurityNotApplied` ("nenhuma dimensão de segurança altera o resultado; verificar registro no builder").
 
 ```text
-FALHA  app.api.notes.v1.NotesService/DeleteNote  como Member@acme/prod
+FALHA  fixture.v1.WidgetService/DeleteWidget  como Member@acme/prod
   esperado: PermissionDenied (INSUFFICIENT_ROLE, min_role=ADMIN_ROLE)
   obtido:   OK
   oráculos: intenção=DENY  execução=sem evento  efeito=OK
@@ -338,12 +338,12 @@ O diagnóstico identifica `Domain`, e `vexrs-errors-derive` aceita o atributo op
 
 ```rust
 #[derive(Debug, thiserror::Error, VexrsError)]
-pub enum NotesError {
-    #[error("ator não é o autor da nota {note_id}")]
+pub enum WidgetError {
+    #[error("ator não é o dono do widget {widget_id}")]
     #[code(PermissionDenied)]
     #[public("operação não permitida")]
-    #[origin("notes.only_author_can_delete")]
-    NotAuthor { note_id: NoteId },
+    #[origin("widget.only_owner_can_delete")]
+    NotOwner { widget_id: WidgetId },
 }
 ```
 
@@ -362,4 +362,4 @@ A origem é exposta apenas via `VexrsError::internal_origin(&self) -> Option<&'s
 | D-007 | Build sem `diagnostics` não expõe `Stage` | `gate_builds_and_runs_without_diagnostics_feature` (`vexrs-server`) e `--no-default-features` no CI |
 | D-008 | Método sem gate gera conclusão "nenhuma dimensão altera o resultado" | `counterfactuals_detect_security_not_applied_when_no_dimension_flips` (`vexrs-testing`) |
 | D-009 | Causa composta é isolada por `ddmin` em conjunto 1-mínimo | `ddmin_isolates_compound_cause_for_org_api_key_engine` (`vexrs-testing`) |
-| D-010 | Relatórios passam em `assert_no_secrets` | `domain_origin_propagates_to_sweep_culprit_and_passes_d010` (`vexrs-testing`) e `notes_domain_origin_flows_only_internally_and_never_leaks_to_client` (`notes-server`) |
+| D-010 | Relatórios passam em `assert_no_secrets` | `domain_origin_propagates_to_sweep_culprit_and_passes_d010` (`vexrs-testing`) |

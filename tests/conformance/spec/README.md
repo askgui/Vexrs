@@ -65,11 +65,11 @@ Cada cenário referencia um `profile` em `tests/conformance/fixtures/profiles/<p
 - `missing-ip` — `WithRate` sem endereço de origem confiável (simula ausência de peer IP).
 - `engine-gate-free` — `CedarEngine` ativo com `tenant_profile.plan = "free"` e política `ForbidWins`.
 - `engine-gate-paid` — `CedarEngine` ativo com `tenant_profile.plan = "paid"`.
-- `engine-resource` — `CedarEngine` ativo para estágio `RESOURCE` com `UpdateNote` chamando `authz().check()`.
+- `engine-resource` — `CedarEngine` ativo para estágio `RESOURCE` com `UpdateWidget` chamando `authz().check()`.
 - `engine-eval-error` — política Cedar que dispara erro aritmético em runtime.
 - `engine-provider-failure` — `EntityProvider` retornando erro.
-- `engine-reserved-attr` — handler `UpdateNote` enviando atributo reservado `"tenant"`.
-- `engine-forgot-check` — handler `UpdateNote` concluindo `Ok` sem chamar `authz().check()`.
+- `engine-reserved-attr` — handler `UpdateWidget` enviando atributo reservado `"tenant"`.
+- `engine-forgot-check` — handler `UpdateWidget` concluindo `Ok` sem chamar `authz().check()`.
 - `engine-shadow` — `CedarEngine` com `Enforcement::Shadow` e `plan = "free"`.
 - `engine-misconfigured` — método declarando `ENGINE_GATE` sem motor registrado (boot falha com `I15`).
 - `store-fail-closed` — store de idempotência/rate-limit simulando falha com `StoreFailurePolicy::FailClosed`.

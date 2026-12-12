@@ -17,7 +17,7 @@ Declare engine participation next to the RPC in `.proto` using `vexrs.policy.v1.
 
 Enabled automatically when `.engine(...)` is registered on `Vexrs::builder()` or `--engine cedar` is passed to the CLI:
 
-- **I14**: explicit non-`UNSPECIFIED` `EngineStage`; `RESOURCE` stages require a valid Cedar `resource_type` (for example `App::Note`).
+- **I14**: explicit non-`UNSPECIFIED` `EngineStage`; `RESOURCE` stages require a valid Cedar `resource_type` (for example `App::Widget`).
 - **I15**: active engine stages require a registered `AuthorizationEngine`, valid policies without unresolved `forbid`/`permit` gaps on covered actions, and valid shadow-mode bounds.
 - **I16**: `auth: ANONYMOUS` methods cannot enable active engine stages.
 - **I17**: declared `resource_type` names and application schema extensions must match cleanly without reserved Vexrs attribute names (`tenant`, `organization`, `vexrs_*`).
@@ -37,8 +37,8 @@ Enabled automatically when `.engine(...)` is registered on `Vexrs::builder()` or
    ```
 4. Simulate requests offline through both static gate and Cedar engine:
    ```bash
-   vexrs explain NotesService/ListNotes --as MEMBER --engine cedar
-   vexrs explain NotesService/UpdateNote --as MEMBER --engine cedar --resource-type App::Note --resource-attr archived=false
+   vexrs explain WidgetService/ListWidgets --as MEMBER --engine cedar
+   vexrs explain WidgetService/UpdateWidget --as MEMBER --engine cedar --resource-type App::Widget --resource-attr archived=false
    ```
 5. Compare `.proto` and `.cedar` changes on pull requests with `vexrs diff --engine cedar` (see [`docs/ci-diff.md`](../ci-diff.md)):
    ```bash

@@ -7,17 +7,17 @@ import { idempotencyInterceptor } from "./idempotency.js";
 import { redactingLogger } from "./logging.js";
 import { retryInterceptor } from "./retry.js";
 
-function fakeReq(methodName = "ListNotes", idempotencyLevel?: number) {
+function fakeReq(methodName = "ListWidgets", idempotencyLevel?: number) {
   return {
     stream: false as const,
-    url: `http://localhost/app.api.notes.v1.NotesService/${methodName}`,
+    url: `http://localhost/fixture.v1.WidgetService/${methodName}`,
     init: {},
     header: new Headers(),
     contextValues: {} as never,
-    service: { typeName: "app.api.notes.v1.NotesService" } as never,
+    service: { typeName: "fixture.v1.WidgetService" } as never,
     method: {
       name: methodName,
-      service: { typeName: "app.api.notes.v1.NotesService" },
+      service: { typeName: "fixture.v1.WidgetService" },
       proto: idempotencyLevel !== undefined ? { options: { idempotencyLevel } } : undefined,
     } as never,
     message: {} as never,
@@ -245,7 +245,7 @@ describe("retryInterceptor", () => {
           );
         }
         throw new ConnectError("negado", Code.PermissionDenied);
-      })(fakeReq("ListNotes") as never),
+      })(fakeReq("ListWidgets") as never),
     ).rejects.toThrow();
 
     expect(calls).toBe(2);

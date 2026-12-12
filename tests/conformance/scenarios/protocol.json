@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "suite_version": "1.0.0",
+  "suite_version": "1.0.1",
   "protocol_version": "1",
   "area": "protocol",
   "scenarios": [

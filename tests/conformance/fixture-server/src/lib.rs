@@ -59,8 +59,8 @@ use proto::app_api_conf_v1::{
     AdminOnlyRequest, AdminOnlyResponse, ApiKeyDeniedActionRequest, ApiKeyDeniedActionResponse,
     CreateIdemRequest, CreateIdemResponse, EchoRequest, EchoResponse, FailInternalRequest,
     FailInternalResponse, ForbidWinsRequest, ForbidWinsResponse, GatePaidRequest, GatePaidResponse,
-    GetNoteRequest, GetNoteResponse, RuntimeEvalErrorRequest, RuntimeEvalErrorResponse,
-    UpdateNoteRequest, UpdateNoteResponse, WithRateRequest, WithRateResponse,
+    GetWidgetRequest, GetWidgetResponse, RuntimeEvalErrorRequest, RuntimeEvalErrorResponse,
+    UpdateWidgetRequest, UpdateWidgetResponse, WithRateRequest, WithRateResponse,
 };
 use proto::app_internal_conf_v1::internal_service_server::{
     InternalService, InternalServiceServer,
@@ -442,9 +442,9 @@ impl RateLimiter for FailingRateLimiter {
 
 #[derive(Debug, thiserror::Error, VexrsError)]
 enum ConfDomainError {
-    #[error("note {id} belongs to ten_a; SELECT * FROM notes WHERE canary_secret = 'x'")]
+    #[error("widget {id} belongs to ten_a; SELECT * FROM widgets WHERE canary_secret = 'x'")]
     #[code(NotFound)]
-    #[public("note not found")]
+    #[public("widget not found")]
     NotFound { id: String },
 
     #[error("SECRET_SQL_LEAK table=users token=topsecret")]
@@ -479,14 +479,14 @@ impl EntityProvider for PlanProvider {
 }
 
 #[derive(Clone)]
-struct SampleNote {
+struct SampleWidget {
     id: String,
     owner_user: String,
     reserved_attr: bool,
 }
 
-impl CedarResource for SampleNote {
-    const TYPE: &'static str = "App::Note";
+impl CedarResource for SampleWidget {
+    const TYPE: &'static str = "App::Widget";
 
     fn id(&self) -> String {
         self.id.clone()
@@ -505,18 +505,18 @@ impl CedarResource for SampleNote {
 #[derive(Clone)]
 pub struct FixtureRouterState {
     pub execution_count: Arc<AtomicU64>,
-    pub notes_owner: Arc<HashMap<String, String>>,
+    pub widgets_owner: Arc<HashMap<String, String>>,
     pub resource_mode: String,
     pub break_mode: BreakMode,
 }
 
 impl FixtureRouterState {
     pub fn new(resource_mode: String, break_mode: BreakMode) -> Self {
-        let mut notes = HashMap::new();
-        notes.insert("note_a_1".to_string(), "ten_a".to_string());
+        let mut widgets = HashMap::new();
+        widgets.insert("widget_a_1".to_string(), "ten_a".to_string());
         Self {
             execution_count: Arc::new(AtomicU64::new(0)),
-            notes_owner: Arc::new(notes),
+            widgets_owner: Arc::new(widgets),
             resource_mode,
             break_mode,
         }
@@ -557,16 +557,16 @@ impl ConfService for ConfServiceImpl {
         }))
     }
 
-    async fn get_note(
+    async fn get_widget(
         &self,
-        request: TonicRequest<GetNoteRequest>,
-    ) -> Result<TonicResponse<GetNoteResponse>, Status> {
+        request: TonicRequest<GetWidgetRequest>,
+    ) -> Result<TonicResponse<GetWidgetResponse>, Status> {
         let tenant = request.tenant()?;
-        let id = request.get_ref().note_id.clone();
-        match self.state.notes_owner.get(&id) {
-            Some(owner) if owner == tenant.as_str() => Ok(TonicResponse::new(GetNoteResponse {
-                note_id: id,
-                title: "Tenant A Note".to_string(),
+        let id = request.get_ref().widget_id.clone();
+        match self.state.widgets_owner.get(&id) {
+            Some(owner) if owner == tenant.as_str() => Ok(TonicResponse::new(GetWidgetResponse {
+                widget_id: id,
+                title: "Tenant A Widget".to_string(),
             })),
             _ => Err(ConfDomainError::NotFound { id }.into()),
         }
@@ -642,34 +642,34 @@ impl EngineService for EngineServiceImpl {
         Ok(TonicResponse::new(ForbidWinsResponse {}))
     }
 
-    async fn update_note(
+    async fn update_widget(
         &self,
-        request: TonicRequest<UpdateNoteRequest>,
-    ) -> Result<TonicResponse<UpdateNoteResponse>, Status> {
+        request: TonicRequest<UpdateWidgetRequest>,
+    ) -> Result<TonicResponse<UpdateWidgetResponse>, Status> {
         let mode = self.state.resource_mode.as_str();
         if mode == "forgot_check" {
             let count = self.state.execution_count.fetch_add(1, Ordering::SeqCst) + 1;
-            return Ok(TonicResponse::new(UpdateNoteResponse {
+            return Ok(TonicResponse::new(UpdateWidgetResponse {
                 execution_count: count,
             }));
         }
         let handle = request.authz()?;
         let body = request.get_ref();
-        let note = SampleNote {
-            id: if body.note_id.is_empty() {
-                "note-1".to_string()
+        let widget = SampleWidget {
+            id: if body.widget_id.is_empty() {
+                "widget-1".to_string()
             } else {
-                body.note_id.clone()
+                body.widget_id.clone()
             },
             owner_user: "usr_member".to_string(),
             reserved_attr: body.reserved_attr || mode == "reserved_attr",
         };
         handle
-            .check(&note)
+            .check(&widget)
             .await
             .map_err(|e| -> Status { e.into() })?;
         let count = self.state.execution_count.fetch_add(1, Ordering::SeqCst) + 1;
-        Ok(TonicResponse::new(UpdateNoteResponse {
+        Ok(TonicResponse::new(UpdateWidgetResponse {
             execution_count: count,
         }))
     }
@@ -855,7 +855,7 @@ where
                 );
                 resp.headers_mut().insert(
                     HeaderName::from_static("grpc-message"),
-                    HeaderValue::from_static("SELECT * FROM notes canary_secret SECRET_SQL_LEAK"),
+                    HeaderValue::from_static("SELECT * FROM widgets canary_secret SECRET_SQL_LEAK"),
                 );
             }
             Ok(resp)

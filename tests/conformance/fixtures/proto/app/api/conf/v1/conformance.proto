@@ -20,7 +20,7 @@ service ConfService {
     };
   }
 
-  rpc GetNote(GetNoteRequest) returns (GetNoteResponse) {
+  rpc GetWidget(GetWidgetRequest) returns (GetWidgetResponse) {
     option (vexrs.policy.v1.method) = {
       auth: REQUIRED
       min_role: MEMBER
@@ -90,12 +90,12 @@ message EchoResponse {
   string effective_org = 3;
 }
 
-message GetNoteRequest {
-  string note_id = 1;
+message GetWidgetRequest {
+  string widget_id = 1;
 }
 
-message GetNoteResponse {
-  string note_id = 1;
+message GetWidgetResponse {
+  string widget_id = 1;
   string title = 2;
 }
 

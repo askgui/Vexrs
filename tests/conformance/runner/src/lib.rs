@@ -32,7 +32,7 @@ pub mod proto {
 use proto::app_api_conf_v1::{
     AdminOnlyRequest, ApiKeyDeniedActionRequest, CreateIdemRequest, CreateIdemResponse,
     EchoRequest, EchoResponse, FailInternalRequest, ForbidWinsRequest, GatePaidRequest,
-    GetNoteRequest, RuntimeEvalErrorRequest, UpdateNoteRequest, UpdateNoteResponse,
+    GetWidgetRequest, RuntimeEvalErrorRequest, UpdateWidgetRequest, UpdateWidgetResponse,
     WithRateRequest,
 };
 use proto::app_internal_conf_v1::SyncRequest;
@@ -76,7 +76,7 @@ fn default_subject() -> String {
 #[derive(Debug, Clone, Default, Deserialize)]
 pub struct GivenConfig {
     #[serde(default)]
-    pub seed_tenant_a_note: bool,
+    pub seed_tenant_a_widget: bool,
     #[serde(default)]
     pub engine_stage: Option<String>,
     #[serde(default)]
@@ -416,8 +416,8 @@ fn encode_request_payload(
             spoof_tenant: get_str("spoof_tenant"),
         }
         .encode_to_vec(),
-        "app.api.conf.v1.ConfService/GetNote" => GetNoteRequest {
-            note_id: get_str("note_id"),
+        "app.api.conf.v1.ConfService/GetWidget" => GetWidgetRequest {
+            widget_id: get_str("widget_id"),
         }
         .encode_to_vec(),
         "app.api.conf.v1.ConfService/ApiKeyDeniedAction" => {
@@ -435,8 +435,8 @@ fn encode_request_payload(
             RuntimeEvalErrorRequest {}.encode_to_vec()
         }
         "app.api.conf.v1.EngineService/ForbidWins" => ForbidWinsRequest {}.encode_to_vec(),
-        "app.api.conf.v1.EngineService/UpdateNote" => UpdateNoteRequest {
-            note_id: get_str("note_id"),
+        "app.api.conf.v1.EngineService/UpdateWidget" => UpdateWidgetRequest {
+            widget_id: get_str("widget_id"),
             reserved_attr: get_bool("reserved_attr"),
         }
         .encode_to_vec(),
@@ -1271,7 +1271,7 @@ fn decode_execution_count(method: &str, bytes: &[u8]) -> Result<u64, String> {
         let msg: CreateIdemResponse = decode_grpc_frame(bytes)?;
         Ok(msg.execution_count)
     } else {
-        let msg: UpdateNoteResponse = decode_grpc_frame(bytes)?;
+        let msg: UpdateWidgetResponse = decode_grpc_frame(bytes)?;
         Ok(msg.execution_count)
     }
 }

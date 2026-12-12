@@ -58,10 +58,10 @@ message FieldPolicy {
 ## 3. Usage Example and Target Fields
 
 ```protobuf
-service NotesService {
+service WidgetService {
   option (vexrs.policy.v1.service) = { surface: API default_scope: TENANT };
 
-  rpc ListNotes(ListNotesRequest) returns (ListNotesResponse) {
+  rpc ListWidgets(ListWidgetsRequest) returns (ListWidgetsResponse) {
     option (vexrs.policy.v1.method) = {
       auth: REQUIRED min_role: MEMBER api_key: ALLOWED read_only: true
     };
