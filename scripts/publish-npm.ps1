@@ -79,6 +79,55 @@ $TmpNpmrc = $null
 $PrevUserCfgUpper = $env:NPM_CONFIG_USERCONFIG
 $PrevUserCfgLower = $env:npm_config_userconfig
 
+function Invoke-PackagePublish {
+    param(
+        [Parameter(Mandatory)] [string]$Dir,
+        [Parameter(Mandatory)] [ref]$ExitCode,
+        [switch]$DryRunMode,
+        [string]$OtpCode = ""
+    )
+
+    $packDir = Join-Path ([System.IO.Path]::GetTempPath()) ("vexrs-pack-" + [System.Guid]::NewGuid().ToString("N"))
+    New-Item -ItemType Directory -Path $packDir | Out-Null
+    try {
+        & pnpm --dir $Dir build
+        if ($LASTEXITCODE -ne 0) {
+            $ExitCode.Value = $LASTEXITCODE
+            return
+        }
+
+        & pnpm --dir $Dir pack --pack-destination $packDir
+        if ($LASTEXITCODE -ne 0) {
+            $ExitCode.Value = $LASTEXITCODE
+            return
+        }
+
+        $tgz = Get-ChildItem -Path $packDir -Filter "*.tgz" | Select-Object -First 1
+        if (-not $tgz) {
+            [Console]::Error.WriteLine("ERRO: nenhum arquivo .tgz gerado para $Dir.")
+            $ExitCode.Value = 1
+            return
+        }
+
+        $npmArgs = @("publish", $tgz.FullName, "--access", "public")
+        if ($DryRunMode) {
+            $npmArgs += "--dry-run"
+        }
+        if (-not [string]::IsNullOrWhiteSpace($OtpCode)) {
+            $npmArgs += @("--otp", $OtpCode)
+        }
+
+        # Executa direto no console (sem capturar/redirecionar stdout/stderr) para preservar
+        # o TTY exigido pelo fluxo WebAuthn/Windows Hello e prompts interativos de 2FA do npm.
+        & npm @npmArgs
+        $ExitCode.Value = $LASTEXITCODE
+    } finally {
+        if (Test-Path $packDir) {
+            Remove-Item -Recurse -Force $packDir -ErrorAction SilentlyContinue
+        }
+    }
+}
+
 try {
     if ($Mode -eq "execute") {
         $token = $env:NPM_TOKEN
@@ -128,13 +177,13 @@ try {
         Write-Host "==> Processando $($p.Name)@$($p.Version) ($($p.Dir))..."
 
         if ($Mode -eq "dry-run") {
-            $sim = Invoke-QuietExit { pnpm publish $p.Dir --dry-run --access public --no-git-checks }
-            Write-Host $sim.Output
-            if ($sim.ExitCode -ne 0) {
+            $simCode = 1
+            Invoke-PackagePublish -Dir $p.Dir -ExitCode ([ref]$simCode) -DryRunMode
+            if ($simCode -ne 0) {
                 Show-Summary
-                exit $sim.ExitCode
+                exit $simCode
             }
-            $Published.Add("$($p.Name) (simulado)")
+            $Published.Add("$($p.Name) (dry-run)")
             $null = $Pending.Remove($p.Name)
             continue
         }
@@ -147,35 +196,24 @@ try {
             continue
         }
 
-        $pubRes = Invoke-QuietExit {
-            if ([string]::IsNullOrWhiteSpace($Otp)) {
-                pnpm publish $p.Dir --access public --no-git-checks
-            } else {
-                pnpm publish $p.Dir --access public --no-git-checks --otp $Otp
-            }
-        }
-        if ($pubRes.ExitCode -ne 0 -and ($pubRes.Output -match "EOTP|Two-factor authentication|one-time password")) {
-            $promptOtp = (Read-Host "2FA exigido pelo npm. Digite o código OTP do autenticador (ou Enter para cancelar)").Trim()
-            if (-not [string]::IsNullOrWhiteSpace($promptOtp)) {
-                $pubRes = Invoke-QuietExit {
-                    pnpm publish $p.Dir --access public --no-git-checks --otp $promptOtp
-                }
-            }
-        }
-        if ($pubRes.ExitCode -eq 0) {
-            Write-Host $pubRes.Output
+        $pubCode = 1
+        Invoke-PackagePublish -Dir $p.Dir -ExitCode ([ref]$pubCode) -OtpCode $Otp
+        if ($pubCode -eq 0) {
             $Published.Add($p.Name)
             $null = $Pending.Remove($p.Name)
-        } elseif ($pubRes.Output -match "EPUBLISHCONFLICT|cannot publish over the previously published versions|already exists") {
-            Write-Host "    [skip] $($p.Name)@$($p.Version) já publicado no npm."
-            $Skipped.Add($p.Name)
-            $null = $Pending.Remove($p.Name)
         } else {
-            [Console]::Error.WriteLine($pubRes.Output)
-            [Console]::Error.WriteLine("ERRO: falha ao publicar $($p.Name)@$($p.Version).")
-            [Console]::Error.WriteLine("Retome com: .\scripts\publish-npm.ps1 -From $($p.Name)")
-            Show-Summary
-            exit $pubRes.ExitCode
+            # Confere se a versão chegou a entrar no registry (ex.: retentativa/concorrência)
+            $postView = Invoke-QuietExit { npm view "$($p.Name)@$($p.Version)" version }
+            if ($postView.ExitCode -eq 0 -and $postView.Output.Trim() -eq $p.Version) {
+                Write-Host "    [skip] $($p.Name)@$($p.Version) já publicado no npm."
+                $Skipped.Add($p.Name)
+                $null = $Pending.Remove($p.Name)
+            } else {
+                [Console]::Error.WriteLine("ERRO: falha ao publicar $($p.Name)@$($p.Version).")
+                [Console]::Error.WriteLine("Retome com: .\scripts\publish-npm.ps1 -From $($p.Name)")
+                Show-Summary
+                exit $pubCode
+            }
         }
     }
 
