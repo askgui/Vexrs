@@ -39,6 +39,10 @@ const EMBEDDED_SKILLS: &[(&str, &str)] = &[
         "vexrs-ci-diff/SKILL.md",
         include_str!("../skills/vexrs-ci-diff/SKILL.md"),
     ),
+    (
+        "vexrs-load-test/SKILL.md",
+        include_str!("../skills/vexrs-load-test/SKILL.md"),
+    ),
 ];
 
 const PROTO_MODULES_MARKER: &str = "// vexrs:proto-modules";

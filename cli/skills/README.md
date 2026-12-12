@@ -13,3 +13,4 @@ Pacote de instruções autocontidas para agentes de IA, organizado por fluxo de 
 - [`vexrs-cedar-policies`](vexrs-cedar-policies/SKILL.md): uso opt-in de `vexrs-cedar`, `vexrs gen --cedar-schema`, `.cedar` e `ENGINE_GATE`/`ENGINE_RESOURCE`.
 - [`vexrs-persistence-outbox`](vexrs-persistence-outbox/SKILL.md): `TenantScope`, `vexrs-store-postgres` (RLS), `vexrs-store-redis` e `vexrs-outbox` / `JobContext`.
 - [`vexrs-ci-diff`](vexrs-ci-diff/SKILL.md): `vexrs diff` e `.vexrs/waivers.toml` como gate de segurança em PRs.
+- [`vexrs-load-test`](vexrs-load-test/SKILL.md): `vexrs loadtest` (`init`, `plan`, `run`): personas, jornadas, rate limit da política, isolamento entre tenants e idempotência sob concorrência.

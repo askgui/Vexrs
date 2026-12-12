@@ -12,6 +12,11 @@ Todas as mudanças relevantes deste repositório pré-`v1.0` são documentadas a
   - Contrato `.proto` de fixture (`tests/conformance/fixtures/proto/`), catálogo `principals.json`, políticas Cedar e 17 perfis em `fixtures/profiles/`.
   - Servidor de fixture (`vexrs-conformance-fixture`, `publish = false`) com suporte a `--break <gate-off|skip-membership|cache-denied|leak-detail>` e runner *black-box* (`vexrs-conformance-runner`, `publish = false`) emitindo `conformance-report.json`.
   - Adaptador em processo `vexrs-testing::conformance` (feature `conformance`) consumindo os mesmos cenários JSON, substituindo asserções manuais em `security_suite.rs` e `vexrs-cedar/tests/conformance.rs` (e trocando `sweep_policy()` por `sweep(&SweepOptions::default())`), além de testes de consistência cruzada e controles negativos (`conformance_e2e`) e job `conformance` no CI.
+- **Teste de carga orientado à política (`vexrs-loadtest` e `vexrs loadtest`, [ADR 037](docs/adr/037-teste-de-carga-orientado-a-politica.md)):**
+  - Novo crate `vexrs-loadtest` e subcomando `vexrs loadtest <init|plan|run>` sobre gRPC (HTTP/2 h2c) e gRPC-Web (HTTP/1.1), com modos `smoke`, `hold` e `staircase`.
+  - Análise prévia contra o `PolicyModel` (`plan`) validando regras de papel, superfície, `allow_writes`, ausência de identidade no corpo e previsão de saturação de rate limit (`BY_IP`, `BY_ACTOR`, `BY_TENANT`).
+  - Classificação separando `Shed` (`ResourceExhausted`) e `Contention` (`Aborted`) de falhas de capacidade, tolerância zero para violações sob carga (`DeniedAccessSucceeded`, `ExistenceLeak`, `ReplayMiss`), guarda de alvo remoto e invalidação automática quando o gerador excede `max_client_lag_ms`.
+  - Skill [`vexrs-load-test`](skills/vexrs-load-test/SKILL.md) embarcada na CLI e guia [`docs/load-testing.md`](docs/load-testing.md).
 
 ## [0.1.0] - 2026-12-08
 

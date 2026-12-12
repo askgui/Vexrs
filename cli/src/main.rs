@@ -1,4 +1,4 @@
-//! CLI do Vexrs (`check`, `report`, `explain`, `diff`, `doctor`, `new`, `gen`).
+//! CLI do Vexrs (`check`, `report`, `explain`, `diff`, `loadtest`, `doctor`, `new`, `gen`).
 //!
 //! Lê contratos `.proto` reais via `vexrs-build` (ou modelos `--demo` / `--demo-ok`).
 
@@ -38,6 +38,7 @@ USO:
     vexrs report  [--proto <DIR>...] [--demo | --demo-ok] [--format <text|markdown|json>] [--strict-package]
     vexrs explain <Método> [--proto <DIR>...] [--demo | --demo-ok] [--as <ATOR>] [--scope <ESCOPO>] [--outsider] [--engine <cedar>] [--policies <DIR>] [--schema <DIR>] [--resource-type <TIPO>] [--resource-attr <k=v>]...
     vexrs diff    (--base <descriptor|proto-dir> --target <descriptor|proto-dir> | --base-ref <REF> [--head-ref <REF>] [--no-merge-base] [--proto-path <DIR>]... [--policies-path <DIR>]) [--engine cedar] [--base-policies <DIR>] [--target-policies <DIR>] [--base-schema <DIR>] [--target-schema <DIR>] [--waivers <ARQ>] [--lang <pt|en>] [--format <text|markdown|json>] [--json] [--fail-on <opening|review|none>] [--protoc <CAMINHO>]
+    vexrs loadtest <init|plan|run> [opções]   (teste de carga orientado à política; `vexrs loadtest help`)
     vexrs doctor  [--strict]
     vexrs help
     vexrs --version
@@ -2177,6 +2178,7 @@ fn main() -> ExitCode {
         Some("report") => cmd_report(&args[1..]),
         Some("explain") => cmd_explain(&args[1..]),
         Some("diff") => cmd_diff(&args[1..]),
+        Some("loadtest") => ExitCode::from(vexrs_loadtest::cli::run(&args[1..])),
         Some("doctor") => cmd_doctor(&args[1..]),
         Some("--version") | Some("-V") => {
             println!("{}", banner());
@@ -2300,6 +2302,10 @@ mod tests {
         assert!(app
             .root
             .join(".agents/skills/vexrs-ci-diff/SKILL.md")
+            .exists());
+        assert!(app
+            .root
+            .join(".agents/skills/vexrs-load-test/SKILL.md")
             .exists());
 
         let build_rs = std::fs::read_to_string(app.root.join("server/build.rs")).unwrap();
@@ -2435,7 +2441,7 @@ mod tests {
 
         // `vexrs skills init` popula `.agents/skills/` e `update` atualiza.
         let init_files = scaffold::scaffold_skills(&app.root, false, false).unwrap();
-        assert_eq!(init_files.len(), 8);
+        assert_eq!(init_files.len(), 9);
         assert!(app
             .root
             .join(".agents/skills/vexrs-setup/SKILL.md")
