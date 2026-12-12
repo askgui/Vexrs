@@ -16,7 +16,7 @@
     "@connectrpc/connect-query": "^2.0.0",
     "@connectrpc/connect-web": "^2.0.0",
     "@radix-ui/react-slot": "^1.1.1",
-    "@tanstack/react-query": "^5.60.0",
+    "@tanstack/react-query": "^5.108.7",
     "@tanstack/react-router": "^1.95.0",
     "@vexrs/client": "workspace:*",
     "@vexrs/react": "workspace:*",
