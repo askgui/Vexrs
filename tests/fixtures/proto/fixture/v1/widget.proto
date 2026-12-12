@@ -1,0 +1,146 @@
+// Neutral test fixture covering all Vexrs policy option combinations.
+syntax = "proto3";
+
+package fixture.v1;
+
+import "vexrs/policy/v1/policy.proto";
+
+service WidgetService {
+  option (vexrs.policy.v1.service) = {
+    surface: API
+    default_scope: TENANT
+  };
+
+  rpc ListWidgets(ListWidgetsRequest) returns (ListWidgetsResponse) {
+    option (vexrs.policy.v1.method) = {
+      auth: REQUIRED
+      min_role: MEMBER
+      api_key: ALLOWED
+      read_only: true
+    };
+  }
+
+  rpc CreateWidget(CreateWidgetRequest) returns (CreateWidgetResponse) {
+    option (vexrs.policy.v1.method) = {
+      auth: REQUIRED
+      min_role: MEMBER
+      api_key: ALLOWED
+      idempotent: true
+    };
+  }
+
+  rpc DeleteWidget(DeleteWidgetRequest) returns (DeleteWidgetResponse) {
+    option (vexrs.policy.v1.method) = {
+      auth: REQUIRED
+      min_role: ADMIN_ROLE
+      api_key: DENIED
+      engine: {
+        stage: ENGINE_RESOURCE
+        resource_type: "App::Widget"
+      }
+    };
+  }
+
+  rpc GetWidgetPrefs(GetWidgetPrefsRequest) returns (GetWidgetPrefsResponse) {
+    option (vexrs.policy.v1.method) = {
+      auth: REQUIRED
+      scope: USER
+      min_role: MEMBER
+      api_key: DENIED
+      read_only: true
+    };
+  }
+
+  rpc InspectWidget(InspectWidgetRequest) returns (InspectWidgetResponse) {
+    option (vexrs.policy.v1.method) = {
+      auth: REQUIRED
+      scope: RESOURCE
+      min_role: MEMBER
+      api_key: DENIED
+      read_only: true
+    };
+  }
+
+  rpc CheckHealth(CheckHealthRequest) returns (CheckHealthResponse) {
+    option (vexrs.policy.v1.method) = {
+      auth: ANONYMOUS
+      scope: NONE
+      read_only: true
+      rate: {
+        requests: 10
+        per_seconds: 60
+        key: BY_IP
+      }
+    };
+  }
+
+  rpc WatchWidgets(WatchWidgetsRequest) returns (stream WatchWidgetsEvent) {
+    option (vexrs.policy.v1.method) = {
+      auth: REQUIRED
+      min_role: MEMBER
+      api_key: ALLOWED
+      read_only: true
+    };
+  }
+}
+
+message Widget {
+  string id = 1;
+  string title = 2;
+  string body = 3;
+}
+
+message WidgetInput {
+  string title = 1;
+  string body = 2;
+}
+
+message ListWidgetsRequest {
+  uint32 page_size = 1;
+  string page_token = 2;
+}
+
+message ListWidgetsResponse {
+  repeated Widget widgets = 1;
+  string next_page_token = 2;
+}
+
+message CreateWidgetRequest {
+  WidgetInput data = 1;
+}
+
+message CreateWidgetResponse {
+  Widget widget = 1;
+}
+
+message DeleteWidgetRequest {
+  string widget_id = 1;
+}
+
+message DeleteWidgetResponse {}
+
+message GetWidgetPrefsRequest {}
+
+message GetWidgetPrefsResponse {
+  string theme = 1;
+}
+
+message InspectWidgetRequest {
+  string widget_id = 1;
+}
+
+message InspectWidgetResponse {
+  string status = 1;
+}
+
+message CheckHealthRequest {}
+
+message CheckHealthResponse {
+  bool ok = 1;
+}
+
+message WatchWidgetsRequest {}
+
+message WatchWidgetsEvent {
+  string widget_id = 1;
+}

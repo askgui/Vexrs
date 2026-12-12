@@ -34,10 +34,10 @@ forbid (
   resource
 );
 
-@id("conf.update_note")
+@id("conf.update_widget")
 @vexrs_reviewed("2026-12-09")
 permit (
   principal is Vexrs::User,
-  action == Vexrs::Action::"app.api.conf.v1.EngineService/UpdateNote",
-  resource is App::Note
+  action == Vexrs::Action::"app.api.conf.v1.EngineService/UpdateWidget",
+  resource is App::Widget
 );

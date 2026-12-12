@@ -226,7 +226,7 @@ async fn stage_recorder_captures_gate_stages_with_diagnostics_feature() {
     );
     let mut svc = VexrsGateLayer::new(vexrs).layer(OkSvc);
     let mut req = http::Request::new(tonic::body::Body::empty());
-    *req.uri_mut() = "/app.api.notes.v1.NotesService/ListNotes".parse().unwrap();
+    *req.uri_mut() = "/fixture.v1.WidgetService/ListWidgets".parse().unwrap();
     let _ = svc.call(req).await.unwrap();
 
     let records = buf.lock().unwrap();

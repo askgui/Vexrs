@@ -484,7 +484,7 @@ mod tests {
         NewOutboxEvent::new(
             OutboxScope::from(&state),
             state.actor(),
-            "notes.created",
+            "widget.created",
             key,
             payload,
         )
@@ -496,7 +496,7 @@ mod tests {
         let db = Arc::new(Mutex::new(Vec::<String>::new()));
 
         // Falha no domínio não pode gravar evento na outbox.
-        let ev_fail = sample_event("idem_01", r#"{"note_id":"n1"}"#).unwrap();
+        let ev_fail = sample_event("idem_01", r#"{"widget_id":"w1"}"#).unwrap();
         let res: Result<(), &'static str> =
             outbox.commit_with(|| Err("erro de validação"), vec![ev_fail]);
         assert!(res.is_err());
@@ -504,22 +504,22 @@ mod tests {
 
         // Sucesso grava domínio e outbox juntos.
         let db_ok = db.clone();
-        let ev_ok = sample_event("idem_02", r#"{"note_id":"n2"}"#).unwrap();
+        let ev_ok = sample_event("idem_02", r#"{"widget_id":"w2"}"#).unwrap();
         outbox
             .commit_with(
                 move || -> Result<(), &'static str> {
-                    db_ok.lock().unwrap().push("n2".to_string());
+                    db_ok.lock().unwrap().push("w2".to_string());
                     Ok(())
                 },
                 vec![ev_ok],
             )
             .unwrap();
 
-        assert_eq!(db.lock().unwrap().as_slice(), &["n2"]);
+        assert_eq!(db.lock().unwrap().as_slice(), &["w2"]);
         let events = outbox.all_events();
         assert_eq!(events.len(), 1);
         assert_eq!(events[0].status, OutboxStatus::Pending);
-        assert_eq!(events[0].topic, "notes.created");
+        assert_eq!(events[0].topic, "widget.created");
     }
 
     #[test]
@@ -534,7 +534,7 @@ mod tests {
         assert!(matches!(err, OutboxError::CredentialNotAllowed(_)));
 
         // Mensagem de domínio legítima sem credencial passa.
-        assert!(sample_event("idem_good", r#"{"note_id":"n1","title":"Aviso"}"#).is_ok());
+        assert!(sample_event("idem_good", r#"{"widget_id":"w1","title":"Aviso"}"#).is_ok());
     }
 
     #[tokio::test]
@@ -574,7 +574,7 @@ mod tests {
     #[tokio::test]
     async fn worker_handles_retry_backoff_success_and_dead_letter() {
         let store = Arc::new(InMemoryOutboxStore::new());
-        let ev = sample_event("idem_retry", r#"{"note_id":"n9"}"#)
+        let ev = sample_event("idem_retry", r#"{"widget_id":"w9"}"#)
             .unwrap()
             .with_max_attempts(3)
             .unwrap();
@@ -603,7 +603,7 @@ mod tests {
 
         // Evento que estoura max_attempts vai para DeadLetter.
         let store2 = Arc::new(InMemoryOutboxStore::new());
-        let ev2 = sample_event("idem_dlq", r#"{"note_id":"n10"}"#)
+        let ev2 = sample_event("idem_dlq", r#"{"widget_id":"w10"}"#)
             .unwrap()
             .with_max_attempts(2)
             .unwrap();
@@ -624,7 +624,7 @@ mod tests {
     #[tokio::test]
     async fn outbox_store_recovers_from_poisoned_mutex() {
         let store = InMemoryOutboxStore::new();
-        let ev = sample_event("idem_poison", r#"{"note_id":"n11"}"#).unwrap();
+        let ev = sample_event("idem_poison", r#"{"widget_id":"w11"}"#).unwrap();
         let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
             let _ = store.commit_with::<(), (), _>(|| panic!("boom"), vec![ev.clone()]);
         }));

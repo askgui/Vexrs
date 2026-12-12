@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "suite_version": "1.0.0",
+  "suite_version": "1.0.1",
   "protocol_version": "1",
   "area": "core",
   "scenarios": [
@@ -103,15 +103,15 @@
       "requires": ["core"],
       "profile": "default",
       "given": {
-        "seed_tenant_a_note": true
+        "seed_tenant_a_widget": true
       },
       "when": {
         "action": "call",
-        "method": "app.api.conf.v1.ConfService/GetNote",
+        "method": "app.api.conf.v1.ConfService/GetWidget",
         "credentials": ["bearer_b"],
         "context": "org_b/ten_b",
         "body": {
-          "note_id": "note_a_1"
+          "widget_id": "widget_a_1"
         }
       },
       "then": {

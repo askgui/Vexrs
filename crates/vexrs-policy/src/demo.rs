@@ -14,10 +14,10 @@ fn authenticated(min_role: MinRole, api_key: ApiKeyAccess) -> MethodPolicy {
     }
 }
 
-fn notes_service(methods: Vec<MethodInfo>) -> ServiceInfo {
+fn widget_service(methods: Vec<MethodInfo>) -> ServiceInfo {
     ServiceInfo {
-        package: "app.api.notes.v1".to_string(),
-        name: "NotesService".to_string(),
+        package: "fixture.v1".to_string(),
+        name: "WidgetService".to_string(),
         policy: Some(ServicePolicy {
             surface: Surface::Api,
             default_scope: Scope::Tenant,
@@ -27,7 +27,7 @@ fn notes_service(methods: Vec<MethodInfo>) -> ServiceInfo {
     }
 }
 
-fn valid_notes_methods() -> Vec<MethodInfo> {
+fn valid_widget_methods() -> Vec<MethodInfo> {
     let mut list = authenticated(MinRole::Member, ApiKeyAccess::Allowed);
     list.read_only = true;
 
@@ -38,12 +38,12 @@ fn valid_notes_methods() -> Vec<MethodInfo> {
 
     vec![
         MethodInfo {
-            name: "ListNotes".to_string(),
+            name: "ListWidgets".to_string(),
             policy: Some(list),
             ..MethodInfo::default()
         },
         MethodInfo {
-            name: "CreateNote".to_string(),
+            name: "CreateWidget".to_string(),
             policy: Some(create),
             request_fields: vec![FieldInfo {
                 name: "data".to_string(),
@@ -52,10 +52,10 @@ fn valid_notes_methods() -> Vec<MethodInfo> {
             ..MethodInfo::default()
         },
         MethodInfo {
-            name: "DeleteNote".to_string(),
+            name: "DeleteWidget".to_string(),
             policy: Some(delete),
             request_fields: vec![FieldInfo {
-                name: "note_id".to_string(),
+                name: "widget_id".to_string(),
                 ..FieldInfo::default()
             }],
             ..MethodInfo::default()
@@ -93,21 +93,21 @@ fn status_service() -> ServiceInfo {
 /// Modelo que passa em todas as invariantes.
 pub fn valid_model() -> PolicyModel {
     PolicyModel {
-        services: vec![notes_service(valid_notes_methods()), status_service()],
+        services: vec![widget_service(valid_widget_methods()), status_service()],
         ..PolicyModel::default()
     }
 }
 
-/// Modelo com violações de propósito: I1 (ArchiveNote), I8 e I7 (RestoreNote).
+/// Modelo com violações de propósito: I1 (ArchiveWidget), I8 e I7 (RestoreWidget).
 pub fn broken_model() -> PolicyModel {
-    let mut methods = valid_notes_methods();
+    let mut methods = valid_widget_methods();
     methods.push(MethodInfo {
-        name: "ArchiveNote".to_string(),
+        name: "ArchiveWidget".to_string(),
         policy: None,
         ..MethodInfo::default()
     });
     methods.push(MethodInfo {
-        name: "RestoreNote".to_string(),
+        name: "RestoreWidget".to_string(),
         policy: Some(MethodPolicy {
             auth: Auth::Required,
             api_key: ApiKeyAccess::Denied,
@@ -120,7 +120,7 @@ pub fn broken_model() -> PolicyModel {
         ..MethodInfo::default()
     });
     PolicyModel {
-        services: vec![notes_service(methods), status_service()],
+        services: vec![widget_service(methods), status_service()],
         ..PolicyModel::default()
     }
 }

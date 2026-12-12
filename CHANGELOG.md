@@ -5,6 +5,7 @@ Todas as mudanças relevantes deste repositório pré-`v1.0` são documentadas a
 ## [Unreleased]
 
 ### Adicionado
+- Módulo [`buf.build/vexrs/vexrs`](https://buf.build/vexrs/vexrs) registrado no Buf Schema Registry (BSR).
 - **Suíte de conformidade executável, versionada e independente de linguagem ([ADR 036](docs/adr/036-suite-de-conformidade-independente.md)):**
   - Especificação normativa em `tests/conformance/spec/` (`README.md`, `schema.json`, `report-schema.json`, registro congelado `reason-codes.json`, validador `validate.mjs` e inventário `assertion-inventory.md`) e [`docs/spec/security-events.md`](docs/spec/security-events.md) para eventos NDJSON via `SecurityEventSink`.
   - Cenários canônicos em JSON (`tests/conformance/scenarios/{core,engine,protocol}.json`, `C-001`..`C-032`) cobrindo tiers `W`, `E` e `B`, capabilities (`core`, `events`, `engine`, `engine:cedar`, `engine:shadow`, `cors`, `grpc-web`, `store-failure-injection`) e lacunas de [`docs/spec/wire-protocol.md`](docs/spec/wire-protocol.md) (`x-vexrs-version`, `first_wins`, `idempotency-key` inválida, duplicata in-flight, `Internal` sem vazamento, `StoreFailurePolicy`, `CLIENT_IP_UNAVAILABLE`, pré-voo CORS e transporte gRPC-Web).

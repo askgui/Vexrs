@@ -25,7 +25,7 @@ See [`docs/spec/wire-protocol.md`](../spec/wire-protocol.md) for the full normat
 
 ### Out of Scope & Limits of Guarantees
 
-- **Application responsibilities:** JWT/API key issuance and rotation, row-level ownership within a tenant (e.g. "only note author"), input sanitization, encryption at rest, TLS/WAF.
+- **Application responsibilities:** JWT/API key issuance and rotation, row-level ownership within a tenant (e.g. "only resource owner"), input sanitization, encryption at rest, TLS/WAF.
 - **What cannot be proven at compile time:** Whether database row `X` belongs to tenant `Y`. Vexrs guarantees the gate delivers a verified `TenantScope`, while isolation is verified at runtime via scoped queries/RLS and automated isolation tests.
 - **Known pre-`v1.0` limitations:** Default in-memory stores (`IdempotencyStore`, `RateLimiter`, `RoleCache`) are single-process only; see [`docs/known-limitations.md`](../known-limitations.md).
 

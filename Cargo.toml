@@ -16,6 +16,7 @@ members = [
     "crates/vexrs-cedar",
     "cli",
     "examples/notes/server",
+    "tests/fixtures",
     "tests/conformance/fixture-server",
     "tests/conformance/runner",
 ]
@@ -45,6 +46,7 @@ vexrs-store         = { version = "0.1.0", path = "crates/vexrs-store" }
 vexrs-store-postgres = { version = "0.1.0", path = "crates/vexrs-store-postgres" }
 vexrs-store-redis    = { version = "0.1.0", path = "crates/vexrs-store-redis" }
 vexrs-cedar          = { version = "0.1.0", path = "crates/vexrs-cedar" }
+vexrs-test-fixtures  = { path = "tests/fixtures" }
 
 [workspace.lints.rust]
 unsafe_code = "forbid"

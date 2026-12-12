@@ -55,15 +55,15 @@ pub struct EchoResponseMsg {
 }
 
 #[derive(Clone, PartialEq, prost::Message)]
-pub struct GetNoteRequestMsg {
+pub struct GetWidgetRequestMsg {
     #[prost(string, tag = "1")]
-    pub note_id: String,
+    pub widget_id: String,
 }
 
 #[derive(Clone, PartialEq, prost::Message)]
-pub struct GetNoteResponseMsg {
+pub struct GetWidgetResponseMsg {
     #[prost(string, tag = "1")]
-    pub note_id: String,
+    pub widget_id: String,
     #[prost(string, tag = "2")]
     pub title: String,
 }
@@ -81,15 +81,15 @@ pub struct CreateIdemResponseMsg {
 }
 
 #[derive(Clone, PartialEq, prost::Message)]
-pub struct UpdateNoteRequestMsg {
+pub struct UpdateWidgetRequestMsg {
     #[prost(string, tag = "1")]
-    pub note_id: String,
+    pub widget_id: String,
     #[prost(bool, tag = "2")]
     pub reserved_attr: bool,
 }
 
 #[derive(Clone, PartialEq, prost::Message)]
-pub struct UpdateNoteResponseMsg {
+pub struct UpdateWidgetResponseMsg {
     #[prost(uint64, tag = "1")]
     pub execution_count: u64,
 }
@@ -129,7 +129,7 @@ fn default_subject() -> String {
 #[derive(Debug, Clone, Default, Deserialize)]
 pub struct GivenConfig {
     #[serde(default)]
-    pub seed_tenant_a_note: bool,
+    pub seed_tenant_a_widget: bool,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -412,7 +412,7 @@ pub fn conformance_policy_model(profile: &ProfileSpec) -> PolicyModel {
                 ..MethodInfo::default()
             },
             MethodInfo {
-                name: "GetNote".to_string(),
+                name: "GetWidget".to_string(),
                 policy: Some(MethodPolicy {
                     auth: Auth::Required,
                     min_role: MinRole::Member,
@@ -558,7 +558,7 @@ pub fn conformance_policy_model(profile: &ProfileSpec) -> PolicyModel {
                     ..MethodInfo::default()
                 },
                 MethodInfo {
-                    name: "UpdateNote".to_string(),
+                    name: "UpdateWidget".to_string(),
                     policy: Some(MethodPolicy {
                         auth: Auth::Required,
                         min_role: MinRole::Member,
@@ -566,7 +566,7 @@ pub fn conformance_policy_model(profile: &ProfileSpec) -> PolicyModel {
                         idempotent: true,
                         engine: Some(EnginePolicy {
                             stage: EngineStage::Resource,
-                            resource_type: "App::Note".to_string(),
+                            resource_type: "App::Widget".to_string(),
                         }),
                         ..MethodPolicy::default()
                     }),
@@ -770,7 +770,7 @@ impl fmt::Display for ConfDomainError {
         match self {
             ConfDomainError::NotFound { id } => write!(
                 f,
-                "note {id} belongs to ten_a; SELECT * FROM notes WHERE canary_secret = 'x'"
+                "widget {id} belongs to ten_a; SELECT * FROM widgets WHERE canary_secret = 'x'"
             ),
             ConfDomainError::InternalSecretLeak => {
                 write!(f, "SECRET_SQL_LEAK table=users token=topsecret")
@@ -791,7 +791,7 @@ impl VexrsError for ConfDomainError {
 
     fn public_message(&self) -> Option<&'static str> {
         match self {
-            ConfDomainError::NotFound { .. } => Some("note not found"),
+            ConfDomainError::NotFound { .. } => Some("widget not found"),
             ConfDomainError::InternalSecretLeak => None,
         }
     }
@@ -861,20 +861,20 @@ impl Service<Request<tonic::body::Body>> for InProcessConfRouter {
                         effective_org: org,
                     })
                 }
-                "/app.api.conf.v1.ConfService/GetNote" => {
+                "/app.api.conf.v1.ConfService/GetWidget" => {
                     let tenant = match tonic_req.tenant() {
                         Ok(t) => t,
                         Err(st) => return Ok(st.into_http::<tonic::body::Body>()),
                     };
-                    let req_msg = GetNoteRequestMsg::decode(payload_bytes).unwrap_or_default();
-                    if req_msg.note_id == "note_a_1" && tenant.as_str() == "ten_a" {
-                        ok_grpc_msg(&GetNoteResponseMsg {
-                            note_id: req_msg.note_id,
-                            title: "Tenant A Note".to_string(),
+                    let req_msg = GetWidgetRequestMsg::decode(payload_bytes).unwrap_or_default();
+                    if req_msg.widget_id == "widget_a_1" && tenant.as_str() == "ten_a" {
+                        ok_grpc_msg(&GetWidgetResponseMsg {
+                            widget_id: req_msg.widget_id,
+                            title: "Tenant A Widget".to_string(),
                         })
                     } else {
                         let st = vexrs_errors::to_tonic_status(&ConfDomainError::NotFound {
-                            id: req_msg.note_id,
+                            id: req_msg.widget_id,
                         });
                         st.into_http::<tonic::body::Body>()
                     }
@@ -893,10 +893,10 @@ impl Service<Request<tonic::body::Body>> for InProcessConfRouter {
                     let st = vexrs_errors::to_tonic_status(&ConfDomainError::InternalSecretLeak);
                     st.into_http::<tonic::body::Body>()
                 }
-                "/app.api.conf.v1.EngineService/UpdateNote" => {
+                "/app.api.conf.v1.EngineService/UpdateWidget" => {
                     if resource_mode == "forgot_check" {
                         let count = execution_count.fetch_add(1, Ordering::SeqCst) + 1;
-                        return Ok(ok_grpc_msg(&UpdateNoteResponseMsg {
+                        return Ok(ok_grpc_msg(&UpdateWidgetResponseMsg {
                             execution_count: count,
                         }));
                     }
@@ -904,20 +904,20 @@ impl Service<Request<tonic::body::Body>> for InProcessConfRouter {
                         Ok(h) => h,
                         Err(st) => return Ok(st.into_http::<tonic::body::Body>()),
                     };
-                    let req_msg = UpdateNoteRequestMsg::decode(payload_bytes).unwrap_or_default();
-                    let note_id = if req_msg.note_id.is_empty() {
-                        "note-1".to_string()
+                    let req_msg = UpdateWidgetRequestMsg::decode(payload_bytes).unwrap_or_default();
+                    let widget_id = if req_msg.widget_id.is_empty() {
+                        "widget-1".to_string()
                     } else {
-                        req_msg.note_id
+                        req_msg.widget_id
                     };
                     let reserved = req_msg.reserved_attr || resource_mode == "reserved_attr";
                     if let Some(ref checker) = resource_checker {
-                        if let Err(st) = checker(&handle, &note_id, reserved).await {
+                        if let Err(st) = checker(&handle, &widget_id, reserved).await {
                             return Ok(st.into_http::<tonic::body::Body>());
                         }
                     }
                     let count = execution_count.fetch_add(1, Ordering::SeqCst) + 1;
-                    ok_grpc_msg(&UpdateNoteResponseMsg {
+                    ok_grpc_msg(&UpdateWidgetResponseMsg {
                         execution_count: count,
                     })
                 }
@@ -1007,16 +1007,16 @@ fn encode_request_payload(
             spoof_tenant: get_str("spoof_tenant"),
         }
         .encode_to_vec(),
-        "app.api.conf.v1.ConfService/GetNote" => GetNoteRequestMsg {
-            note_id: get_str("note_id"),
+        "app.api.conf.v1.ConfService/GetWidget" => GetWidgetRequestMsg {
+            widget_id: get_str("widget_id"),
         }
         .encode_to_vec(),
         "app.api.conf.v1.ConfService/CreateIdem" => CreateIdemRequestMsg {
             payload: get_str("payload"),
         }
         .encode_to_vec(),
-        "app.api.conf.v1.EngineService/UpdateNote" => UpdateNoteRequestMsg {
-            note_id: get_str("note_id"),
+        "app.api.conf.v1.EngineService/UpdateWidget" => UpdateWidgetRequestMsg {
+            widget_id: get_str("widget_id"),
             reserved_attr: get_bool("reserved_attr"),
         }
         .encode_to_vec(),
@@ -1522,7 +1522,7 @@ fn decode_exec_count(method: &str, bytes: &[u8]) -> Result<u64, String> {
         let msg: CreateIdemResponseMsg = decode_grpc_frame(bytes)?;
         Ok(msg.execution_count)
     } else {
-        let msg: UpdateNoteResponseMsg = decode_grpc_frame(bytes)?;
+        let msg: UpdateWidgetResponseMsg = decode_grpc_frame(bytes)?;
         Ok(msg.execution_count)
     }
 }

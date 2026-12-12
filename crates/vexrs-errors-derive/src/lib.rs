@@ -64,7 +64,7 @@ fn parse_origin_attr(attr: &Attribute) -> syn::Result<LitStr> {
     if !valid {
         return Err(Error::new_spanned(
             &lit,
-            "#[origin(\"...\")] deve ser não vazio e conter apenas [a-z0-9_.]+ (ex.: \"notes.only_author_can_delete\")",
+            "#[origin(\"...\")] deve ser não vazio e conter apenas [a-z0-9_.]+ (ex.: \"widget.only_owner_can_delete\")",
         ));
     }
     Ok(lit)

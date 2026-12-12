@@ -30,14 +30,14 @@ fn conformance_root() -> PathBuf {
 }
 
 #[derive(Clone)]
-struct SampleNote {
+struct SampleWidget {
     id: String,
     owner_user: String,
     reserved_attr: bool,
 }
 
-impl CedarResource for SampleNote {
-    const TYPE: &'static str = "App::Note";
+impl CedarResource for SampleWidget {
+    const TYPE: &'static str = "App::Widget";
 
     fn id(&self) -> String {
         self.id.clone()
@@ -141,16 +141,16 @@ async fn conformance_suite_passes_with_cedar_adapter_and_sweep() {
     .map(str::to_string)
     .collect();
     opts.engine_factory = Some(Arc::new(build_cedar_engine_for_profile));
-    opts.resource_checker = Some(Arc::new(|handle, note_id, reserved_attr| {
+    opts.resource_checker = Some(Arc::new(|handle, widget_id, reserved_attr| {
         let handle = handle.clone();
-        let note = SampleNote {
-            id: note_id.to_string(),
+        let widget = SampleWidget {
+            id: widget_id.to_string(),
             owner_user: "usr_member".to_string(),
             reserved_attr,
         };
         Box::pin(async move {
             handle
-                .check(&note)
+                .check(&widget)
                 .await
                 .map(|_| ())
                 .map_err(|e| -> tonic::Status { e.into() })

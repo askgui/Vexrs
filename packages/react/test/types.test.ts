@@ -11,8 +11,8 @@ type GenMsg<Shape> = Omit<BaseInput, "field" | "typeName"> & {
   readonly $codegenv2: { a: Shape; b: { jsonType?: unknown; validType?: unknown } };
 };
 
-type ListNotesReqShape = {
-  readonly $typeName: "app.api.notes.v1.ListNotesRequest";
+type ListWidgetsReqShape = {
+  readonly $typeName: "fixture.v1.ListWidgetsRequest";
   pageSize: number;
 };
 
@@ -20,8 +20,8 @@ type GetStatusReqShape = {
   readonly $typeName: "app.api.status.v1.GetStatusRequest";
 };
 
-type ListNotesRespShape = {
-  readonly $typeName: "app.api.notes.v1.ListNotesResponse";
+type ListWidgetsRespShape = {
+  readonly $typeName: "fixture.v1.ListWidgetsResponse";
   total: number;
 };
 
@@ -31,29 +31,29 @@ type GenOut<Shape> = Omit<BaseOutput, "field" | "typeName"> & {
   readonly $codegenv2: { a: Shape; b: { jsonType?: unknown; validType?: unknown } };
 };
 
-declare const listNotesSchema: SchemaParam & {
-  input: GenMsg<ListNotesReqShape>;
-  output: GenOut<ListNotesRespShape>;
+declare const listWidgetsSchema: SchemaParam & {
+  input: GenMsg<ListWidgetsReqShape>;
+  output: GenOut<ListWidgetsRespShape>;
 };
 declare const getStatusSchema: SchemaParam & {
   input: GenMsg<GetStatusReqShape>;
-  output: GenOut<ListNotesRespShape>;
+  output: GenOut<ListWidgetsRespShape>;
 };
 declare const transport: VexrsTransport;
 
 export function TestCases() {
   // 1. Com campos: passar input compila
-  useQuery(listNotesSchema, { pageSize: 20 });
+  useQuery(listWidgetsSchema, { pageSize: 20 });
 
   // 2. Com campos: omitir input DEVE falhar na compilação
   // @ts-expect-error input obrigatório quando a requisição tem campos
-  useQuery(listNotesSchema);
+  useQuery(listWidgetsSchema);
 
   // 3. Sem campos: omitir input compila
   useQuery(getStatusSchema);
 
   // 4. Mutation e Provider aceitam os tipos esperados
-  const m = useMutation(listNotesSchema);
+  const m = useMutation(listWidgetsSchema);
   void m;
   return VexrsProvider({ transport, children: null });
 }

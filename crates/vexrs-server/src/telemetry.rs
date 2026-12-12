@@ -218,7 +218,7 @@ mod tests {
         }
 
         fn call(&mut self, req: Request<tonic::body::Body>) -> Self::Future {
-            let code = if req.uri().path().contains("DeleteNote") {
+            let code = if req.uri().path().contains("DeleteWidget") {
                 "7"
             } else {
                 "0"
@@ -245,24 +245,24 @@ mod tests {
         assert_eq!(metrics.total_count(), 0);
 
         let list_req = Request::builder()
-            .uri("/app.api.notes.v1.NotesService/ListNotes")
+            .uri("/fixture.v1.WidgetService/ListWidgets")
             .body(tonic::body::Body::empty())
             .unwrap();
         let _ = svc.call(list_req).await.unwrap();
 
         let del_req = Request::builder()
-            .uri("/app.api.notes.v1.NotesService/DeleteNote")
+            .uri("/fixture.v1.WidgetService/DeleteWidget")
             .body(tonic::body::Body::empty())
             .unwrap();
         let _ = svc.call(del_req).await.unwrap();
 
         assert_eq!(metrics.total_count(), 2);
         assert_eq!(
-            metrics.count("/app.api.notes.v1.NotesService/ListNotes", "0"),
+            metrics.count("/fixture.v1.WidgetService/ListWidgets", "0"),
             1
         );
         assert_eq!(
-            metrics.count("/app.api.notes.v1.NotesService/DeleteNote", "7"),
+            metrics.count("/fixture.v1.WidgetService/DeleteWidget", "7"),
             1
         );
     }

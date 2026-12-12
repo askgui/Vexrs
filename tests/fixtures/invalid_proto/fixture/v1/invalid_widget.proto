@@ -1,0 +1,29 @@
+// Intentionally invalid fixture for negative invariant tests (I1, I13).
+syntax = "proto3";
+
+package fixture.v1;
+
+import "vexrs/policy/v1/policy.proto";
+
+service BrokenWidgetService {
+  option (vexrs.policy.v1.service) = {
+    surface: API
+    default_scope: TENANT
+  };
+
+  rpc Unannotated(UnannotatedRequest) returns (UnannotatedResponse);
+
+  rpc BadStream(BadStreamRequest) returns (stream BadStreamEvent) {
+    option (vexrs.policy.v1.method) = {
+      auth: REQUIRED
+      min_role: MEMBER
+      api_key: ALLOWED
+      idempotent: true
+    };
+  }
+}
+
+message UnannotatedRequest {}
+message UnannotatedResponse {}
+message BadStreamRequest {}
+message BadStreamEvent {}

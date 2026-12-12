@@ -942,15 +942,15 @@ mod tests {
     async fn verify_produces_tenant_scope_and_service_actor() {
         let t0 = UNIX_EPOCH + Duration::from_secs(1_000_000);
         let keyring = JobKeyRing::new("k1", b"super-secret-hmac-key-01-32bytes").unwrap();
-        let ctx = JobContext::from_state(&sample_state(), "corr_01", "notes.webhook", t0).unwrap();
+        let ctx = JobContext::from_state(&sample_state(), "corr_01", "widget.webhook", t0).unwrap();
         let signed = ctx.sign(&keyring).unwrap();
         let encoded = signed.encode();
 
         // Envelope assinado não dispara o detector de credenciais proibidas da outbox.
         assert!(ensure_no_credentials(&encoded).is_ok());
 
-        let verified = JobVerifier::new(&keyring, "notes-worker")
-            .with_expected_purpose("notes.webhook")
+        let verified = JobVerifier::new(&keyring, "widget-worker")
+            .with_expected_purpose("widget.webhook")
             .verify_encoded(&encoded, t0 + Duration::from_secs(60))
             .await
             .unwrap();
@@ -958,7 +958,7 @@ mod tests {
         assert_eq!(
             verified.worker_actor(),
             &Actor::Service {
-                name: "notes-worker".to_string()
+                name: "widget-worker".to_string()
             }
         );
         assert_eq!(
@@ -974,14 +974,14 @@ mod tests {
     async fn rejects_tampered_and_expired_jobs() {
         let t0 = UNIX_EPOCH + Duration::from_secs(1_000_000);
         let keyring = JobKeyRing::new("k1", b"super-secret-hmac-key-01-32bytes").unwrap();
-        let ctx = JobContext::from_state(&sample_state(), "corr_02", "notes.webhook", t0).unwrap();
+        let ctx = JobContext::from_state(&sample_state(), "corr_02", "widget.webhook", t0).unwrap();
         let mut tampered = ctx.sign(&keyring).unwrap();
         tampered.context.scope = OutboxScope::Tenant {
             organization: OrganizationId::from_proto("globex").unwrap(),
             tenant: TenantId::from_proto("prod").unwrap(),
         };
 
-        let verifier = JobVerifier::new(&keyring, "notes-worker");
+        let verifier = JobVerifier::new(&keyring, "widget-worker");
         assert!(matches!(
             verifier
                 .verify_signed(&tampered, t0 + Duration::from_secs(5))
@@ -1008,7 +1008,7 @@ mod tests {
     async fn enforces_purpose_key_rotation_revocation_and_delegation() {
         let t0 = UNIX_EPOCH + Duration::from_secs(2_000_000);
         let mut keyring = JobKeyRing::new("k1", b"super-secret-hmac-key-01-32bytes").unwrap();
-        let ctx = JobContext::from_state(&sample_state(), "corr_03", "notes.index", t0).unwrap();
+        let ctx = JobContext::from_state(&sample_state(), "corr_03", "widget.index", t0).unwrap();
         let signed = ctx.sign(&keyring).unwrap();
 
         // Rotaciona para k2 mantendo k1 válida; verifica ainda aceita k1.
@@ -1016,8 +1016,8 @@ mod tests {
             .rotate("k2", b"rotated-hmac-secret-key-02-32byt")
             .unwrap();
         let rev = ToggleRevocation(AtomicBool::new(false));
-        let verifier = JobVerifier::new(&keyring, "notes-worker")
-            .with_expected_purpose("notes.index")
+        let verifier = JobVerifier::new(&keyring, "widget-worker")
+            .with_expected_purpose("widget.index")
             .with_revocation_checker(&rev);
 
         let verified = verifier
@@ -1027,13 +1027,13 @@ mod tests {
 
         // Delegação negada por padrão (depth límite = 0).
         assert!(matches!(
-            verified.delegate("notes.subjob", "corr_sub", t0 + Duration::from_secs(20)),
+            verified.delegate("widget.subjob", "corr_sub", t0 + Duration::from_secs(20)),
             Err(JobError::DelegationDenied { .. })
         ));
 
         // Purpose incompatível rejeitado.
         assert!(matches!(
-            JobVerifier::new(&keyring, "notes-worker")
+            JobVerifier::new(&keyring, "widget-worker")
                 .with_expected_purpose("billing.charge")
                 .verify_signed(&signed, t0 + Duration::from_secs(10))
                 .await,
@@ -1051,7 +1051,7 @@ mod tests {
 
         // Após aposentar k1 do keyring, token k1 falha com UnknownKey.
         assert!(keyring.retire_key("k1"));
-        let rotated_verifier = JobVerifier::new(&keyring, "notes-worker");
+        let rotated_verifier = JobVerifier::new(&keyring, "widget-worker");
         assert!(matches!(
             rotated_verifier
                 .verify_signed(&signed, t0 + Duration::from_secs(10))
@@ -1065,17 +1065,17 @@ mod tests {
         let t0 = UNIX_EPOCH + Duration::from_secs(3_000_000);
         let keyring = JobKeyRing::new("k1", b"super-secret-hmac-key-01-32bytes").unwrap();
         let ctx =
-            JobContext::from_state(&sample_state(), "corr_root", "notes.pipeline", t0).unwrap();
+            JobContext::from_state(&sample_state(), "corr_root", "widget.pipeline", t0).unwrap();
         let signed_root = ctx.sign(&keyring).unwrap();
 
-        let verifier = JobVerifier::new(&keyring, "notes-worker").with_max_delegation_depth(1);
+        let verifier = JobVerifier::new(&keyring, "widget-worker").with_max_delegation_depth(1);
         let root_verified = verifier
             .verify_signed(&signed_root, t0 + Duration::from_secs(30))
             .await
             .unwrap();
 
         let child = root_verified
-            .delegate("notes.child", "corr_child", t0 + Duration::from_secs(35))
+            .delegate("widget.child", "corr_child", t0 + Duration::from_secs(35))
             .unwrap();
         assert_eq!(child.depth(), 1);
         assert_eq!(child.expires_at_secs(), ctx.expires_at_secs());
@@ -1089,7 +1089,7 @@ mod tests {
 
         // 2ª delegação excede max_delegation_depth = 1.
         assert!(matches!(
-            child_verified.delegate("notes.grandchild", "corr_gc", t0 + Duration::from_secs(45)),
+            child_verified.delegate("widget.grandchild", "corr_gc", t0 + Duration::from_secs(45)),
             Err(JobError::DelegationDenied {
                 depth: 1,
                 max_depth: 1
@@ -1220,7 +1220,7 @@ mod tests {
     async fn property_bit_flip_in_any_field_or_signature_yields_invalid_signature() {
         let t0 = UNIX_EPOCH + Duration::from_secs(1_700_000);
         let keyring = JobKeyRing::new("k1", b"super-secret-hmac-key-01-32bytes").unwrap();
-        let verifier = JobVerifier::new(&keyring, "notes-worker");
+        let verifier = JobVerifier::new(&keyring, "widget-worker");
 
         // Gerador determinístico simples (xorshift64) para variar entradas sem dependência externa.
         let mut rng = 0x9e37_79b9_7f4a_7c15u64;
@@ -1233,7 +1233,7 @@ mod tests {
 
         for round in 0..32 {
             let corr = format!("corr_{:016x}", next_u64());
-            let purpose = format!("notes.op_{}", round % 5);
+            let purpose = format!("widget.op_{}", round % 5);
             let ctx = JobContext::from_state(&sample_state(), corr, purpose, t0).unwrap();
             let signed = ctx.sign(&keyring).unwrap();
 
@@ -1360,7 +1360,7 @@ mod tests {
     async fn key_rotation_accepts_non_retired_old_key_and_rejects_retired_key() {
         let t0 = UNIX_EPOCH + Duration::from_secs(2_500_000);
         let mut ring = JobKeyRing::new("k1", b"first-hmac-secret-key-at-least-32b").unwrap();
-        let ctx = JobContext::from_state(&sample_state(), "corr_rot", "notes.sync", t0).unwrap();
+        let ctx = JobContext::from_state(&sample_state(), "corr_rot", "widget.sync", t0).unwrap();
         let signed_k1 = ctx.sign(&ring).unwrap();
 
         ring.rotate("k2", b"second-hmac-secret-key-at-least-32b")
@@ -1436,7 +1436,7 @@ mod tests {
             OutboxScope::from(&sample_state()),
             sample_state().actor(),
             "corr_ttl_ok",
-            "notes.sync",
+            "widget.sync",
             t0,
             DEFAULT_JOB_TTL,
         )
@@ -1450,7 +1450,7 @@ mod tests {
             OutboxScope::from(&sample_state()),
             sample_state().actor(),
             "corr_ttl_bad",
-            "notes.sync",
+            "widget.sync",
             t0,
             DEFAULT_JOB_TTL + Duration::from_secs(1),
         )
@@ -1502,7 +1502,7 @@ mod tests {
                 id: "key_revoked".to_string(),
             },
             "corr_key",
-            "notes.export",
+            "widget.export",
             t0,
             Duration::from_secs(60),
         )
@@ -1522,7 +1522,7 @@ mod tests {
                 resource: "doc_revoked".to_string(),
             },
             "corr_res",
-            "notes.export",
+            "widget.export",
             t0,
             Duration::from_secs(60),
         )
@@ -1542,7 +1542,7 @@ mod tests {
                 id: "key_active".to_string(),
             },
             "corr_key_ok",
-            "notes.export",
+            "widget.export",
             t0,
             Duration::from_secs(60),
         )
@@ -1559,8 +1559,8 @@ mod tests {
     async fn replay_guard_rejects_second_verification_and_v1_envelope_is_rejected() {
         let t0 = UNIX_EPOCH + Duration::from_secs(7_000_000);
         let ring = JobKeyRing::new("k1", [0x44u8; 32]).unwrap();
-        let ctx1 = JobContext::from_state(&sample_state(), "corr_r1", "notes.sync", t0).unwrap();
-        let ctx2 = JobContext::from_state(&sample_state(), "corr_r1", "notes.sync", t0).unwrap();
+        let ctx1 = JobContext::from_state(&sample_state(), "corr_r1", "widget.sync", t0).unwrap();
+        let ctx2 = JobContext::from_state(&sample_state(), "corr_r1", "widget.sync", t0).unwrap();
         assert_ne!(ctx1.job_id(), ctx2.job_id());
         assert_eq!(ctx1.job_id().len(), 32);
 
@@ -1618,7 +1618,7 @@ mod tests {
 
         let t0 = UNIX_EPOCH + Duration::from_secs(7_000_000);
         let ring = JobKeyRing::new("k1", [0x44u8; 32]).unwrap();
-        let encoded = JobContext::from_state(&sample_state(), "corr_f1", "notes.sync", t0)
+        let encoded = JobContext::from_state(&sample_state(), "corr_f1", "widget.sync", t0)
             .unwrap()
             .sign(&ring)
             .unwrap()

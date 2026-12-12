@@ -14,7 +14,7 @@
 | **Verified** | Invariants I1–I13 (`vexrs-policy`), build/boot refusal (`vexrs-build`, `Vexrs::builder().build()`), policy sweeps and isolation tests (`vexrs-testing`). Checked automatically at build, boot, and test time — not a formal proof |
 | **EXposure** | What each RPC exposes and to whom: `auth`, `min_role`, `scope`, `api_key`, `rate`, `idempotent` |
 | **Rules** | `ServicePolicy`, `MethodPolicy`, and `FieldPolicy` declared in `.proto` |
-| **Services** | gRPC services (`NotesService`, etc.) |
+| **Services** | gRPC services (`WidgetService`, etc.) |
 
 ## Documentation Map
 
@@ -56,7 +56,7 @@ Vexrs owns the client transport/hooks, the gate pipeline, and the `RequestExt` b
 
 ## Request Lifecycle
 
-Example: a JWT-authenticated user calls `NotesService/DeleteNote`.
+Example: a JWT-authenticated user calls `WidgetService/DeleteWidget`.
 
 | # | Stage | What happens | Failure |
 |---|---|---|---|

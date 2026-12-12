@@ -31,18 +31,18 @@ namespace App {
     suspended: Bool,
     score?: Long,
   };
-  entity Note {
+  entity Widget {
     owner: Vexrs::User,
     archived: Bool,
   };
 }
 "#;
 
-fn notes_model() -> PolicyModel {
+fn widget_model() -> PolicyModel {
     PolicyModel {
         services: vec![ServiceInfo {
-            package: "app.api.notes.v1".to_string(),
-            name: "NotesService".to_string(),
+            package: "fixture.v1".to_string(),
+            name: "WidgetService".to_string(),
             policy: Some(ServicePolicy {
                 surface: Surface::Api,
                 default_scope: Scope::Tenant,
@@ -50,7 +50,7 @@ fn notes_model() -> PolicyModel {
             }),
             methods: vec![
                 MethodInfo {
-                    name: "ListNotes".to_string(),
+                    name: "ListWidgets".to_string(),
                     policy: Some(MethodPolicy {
                         auth: Auth::Required,
                         min_role: MinRole::Member,
@@ -61,7 +61,7 @@ fn notes_model() -> PolicyModel {
                     ..MethodInfo::default()
                 },
                 MethodInfo {
-                    name: "ExportNotes".to_string(),
+                    name: "ExportWidgets".to_string(),
                     policy: Some(MethodPolicy {
                         auth: Auth::Required,
                         min_role: MinRole::AdminRole,
@@ -294,9 +294,7 @@ fn build_app_with_cedar(
 
 fn export_request(auth_header: &str) -> Request<tonic::body::Body> {
     let mut req = Request::new(tonic::body::Body::empty());
-    *req.uri_mut() = "/app.api.notes.v1.NotesService/ExportNotes"
-        .parse()
-        .unwrap();
+    *req.uri_mut() = "/fixture.v1.WidgetService/ExportWidgets".parse().unwrap();
     req.headers_mut()
         .insert("authorization", auth_header.parse().unwrap());
     req.headers_mut()
@@ -310,19 +308,19 @@ async fn c013_evaluation_error_in_forbid_policy_causes_denial_even_if_permit_mat
     // ou overflow em runtime: `1000000000000 * 1000000000000` -> integer overflow em avaliação Cedar!).
     // Pela semântica padrão do Cedar, o forbid com erro é ignorado e a decisão seria Allow;
     // o vexrs-cedar DEVE converter qualquer erro em diagnostics para ENGINE_ERROR (falha fechada).
-    let model = notes_model();
+    let model = widget_model();
     let policy = r#"
-        @id("notes.export.allow-admin")
+        @id("widget.export.allow-admin")
         permit (
           principal is Vexrs::User,
-          action == Vexrs::Action::"app.api.notes.v1.NotesService/ExportNotes",
+          action == Vexrs::Action::"fixture.v1.WidgetService/ExportWidgets",
           resource is Vexrs::Tenant
         ) when { principal.role_rank >= 2 };
 
-        @id("notes.export.forbid-overflow")
+        @id("widget.export.forbid-overflow")
         forbid (
           principal is Vexrs::User,
-          action == Vexrs::Action::"app.api.notes.v1.NotesService/ExportNotes",
+          action == Vexrs::Action::"fixture.v1.WidgetService/ExportWidgets",
           resource is Vexrs::Tenant
         ) when {
           resource has profile &&
@@ -336,7 +334,7 @@ async fn c013_evaluation_error_in_forbid_policy_causes_denial_even_if_permit_mat
 
     let (vexrs, events) = build_app_with_cedar(
         model,
-        &[("notes.cedar", policy)],
+        &[("widget.cedar", policy)],
         Some(provider),
         EngineLimits::default(),
         Duration::ZERO,
@@ -361,12 +359,12 @@ async fn c013_evaluation_error_in_forbid_policy_causes_denial_even_if_permit_mat
 
 #[tokio::test]
 async fn end_to_end_gate_allows_pro_plan_denies_free_and_respects_timeout_c020() {
-    let model = notes_model();
+    let model = widget_model();
     let policy = r#"
-        @id("notes.export.admin-on-pro-plan")
+        @id("widget.export.admin-on-pro-plan")
         permit (
           principal is Vexrs::User,
-          action == Vexrs::Action::"app.api.notes.v1.NotesService/ExportNotes",
+          action == Vexrs::Action::"fixture.v1.WidgetService/ExportWidgets",
           resource is Vexrs::Tenant
         ) when {
           principal.role_rank >= 2 &&
@@ -379,7 +377,7 @@ async fn end_to_end_gate_allows_pro_plan_denies_free_and_respects_timeout_c020()
     let provider = Arc::new(PlanProvider::new("pro"));
     let (vexrs, events) = build_app_with_cedar(
         model,
-        &[("notes.cedar", policy)],
+        &[("widget.cedar", policy)],
         Some(provider.clone()),
         EngineLimits {
             decide_timeout: Duration::from_millis(25),
@@ -403,7 +401,7 @@ async fn end_to_end_gate_allows_pro_plan_denies_free_and_respects_timeout_c020()
     assert!(gate_allow.engine_policy_hash.is_some());
     assert_eq!(
         gate_allow.engine_determining_policies,
-        vec!["notes.export.admin-on-pro-plan".to_string()]
+        vec!["widget.export.admin-on-pro-plan".to_string()]
     );
 
     // 2) Free plan -> PermissionDenied (ENGINE_DENIED) com mensagem literal fixa
@@ -415,7 +413,7 @@ async fn end_to_end_gate_allows_pro_plan_denies_free_and_respects_timeout_c020()
         .get("grpc-message")
         .and_then(|v| v.to_str().ok())
         .unwrap_or("");
-    assert!(!msg.contains("notes.export"));
+    assert!(!msg.contains("widget.export"));
     assert_eq!(
         events.lock().unwrap().last().unwrap().reason_code,
         Some(ReasonCode::EngineDenied)
@@ -434,7 +432,7 @@ async fn end_to_end_gate_allows_pro_plan_denies_free_and_respects_timeout_c020()
 
 #[test]
 fn loader_enforces_annotations_no_templates_strict_validation_and_i15() {
-    let model = notes_model();
+    let model = widget_model();
     let gen_schema = generated_schema(&model);
     let schema = SchemaSource::embedded([
         ("vexrs.cedarschema", gen_schema.as_str()),
@@ -446,7 +444,7 @@ fn loader_enforces_annotations_no_templates_strict_validation_and_i15() {
         .schema(schema.clone())
         .policies(PolicySource::embedded([(
             "p.cedar",
-            r#"permit(principal is Vexrs::User, action == Vexrs::Action::"app.api.notes.v1.NotesService/ExportNotes", resource is Vexrs::Tenant);"#,
+            r#"permit(principal is Vexrs::User, action == Vexrs::Action::"fixture.v1.WidgetService/ExportWidgets", resource is Vexrs::Tenant);"#,
         )]))
         .build();
     assert!(matches!(
@@ -460,11 +458,11 @@ fn loader_enforces_annotations_no_templates_strict_validation_and_i15() {
         .policies(PolicySource::embedded([
             (
                 "a.cedar",
-                r#"@id("dup.id") permit(principal is Vexrs::User, action == Vexrs::Action::"app.api.notes.v1.NotesService/ExportNotes", resource is Vexrs::Tenant);"#,
+                r#"@id("dup.id") permit(principal is Vexrs::User, action == Vexrs::Action::"fixture.v1.WidgetService/ExportWidgets", resource is Vexrs::Tenant);"#,
             ),
             (
                 "b.cedar",
-                r#"@id("dup.id") permit(principal is Vexrs::User, action == Vexrs::Action::"app.api.notes.v1.NotesService/ExportNotes", resource is Vexrs::Tenant);"#,
+                r#"@id("dup.id") permit(principal is Vexrs::User, action == Vexrs::Action::"fixture.v1.WidgetService/ExportWidgets", resource is Vexrs::Tenant);"#,
             ),
         ]))
         .build();
@@ -478,7 +476,7 @@ fn loader_enforces_annotations_no_templates_strict_validation_and_i15() {
         .schema(schema.clone())
         .policies(PolicySource::embedded([(
             "t.cedar",
-            r#"@id("notes.todo") @vexrs_todo("preencher") permit(principal is Vexrs::User, action == Vexrs::Action::"app.api.notes.v1.NotesService/ExportNotes", resource is Vexrs::Tenant);"#,
+            r#"@id("widget.todo") @vexrs_todo("preencher") permit(principal is Vexrs::User, action == Vexrs::Action::"fixture.v1.WidgetService/ExportWidgets", resource is Vexrs::Tenant);"#,
         )]))
         .build();
     assert!(matches!(
@@ -491,7 +489,7 @@ fn loader_enforces_annotations_no_templates_strict_validation_and_i15() {
         .schema(schema.clone())
         .policies(PolicySource::embedded([(
             "tpl.cedar",
-            r#"@id("notes.tpl") permit(principal == ?principal, action == Vexrs::Action::"app.api.notes.v1.NotesService/ExportNotes", resource is Vexrs::Tenant);"#,
+            r#"@id("widget.tpl") permit(principal == ?principal, action == Vexrs::Action::"fixture.v1.WidgetService/ExportWidgets", resource is Vexrs::Tenant);"#,
         )]))
         .build();
     assert!(matches!(
@@ -504,7 +502,7 @@ fn loader_enforces_annotations_no_templates_strict_validation_and_i15() {
         .schema(schema.clone())
         .policies(PolicySource::embedded([(
             "bad_type.cedar",
-            r#"@id("notes.bad-type") permit(principal is Vexrs::User, action == Vexrs::Action::"app.api.notes.v1.NotesService/ExportNotes", resource is Vexrs::Tenant) when { principal.role_rank == "admin" };"#,
+            r#"@id("widget.bad-type") permit(principal is Vexrs::User, action == Vexrs::Action::"fixture.v1.WidgetService/ExportWidgets", resource is Vexrs::Tenant) when { principal.role_rank == "admin" };"#,
         )]))
         .build();
     assert!(matches!(
@@ -512,12 +510,12 @@ fn loader_enforces_annotations_no_templates_strict_validation_and_i15() {
         CedarBuildError::ValidationFailed(_)
     ));
 
-    // Validação estrita com --deny-warnings: ExportNotes tem api_key: DENIED, logo ApiKey gera ImpossiblePolicy e falha!
+    // Validação estrita com --deny-warnings: ExportWidgets tem api_key: DENIED, logo ApiKey gera ImpossiblePolicy e falha!
     let bad_principal = CedarEngine::builder()
         .schema(schema.clone())
         .policies(PolicySource::embedded([(
             "bad.cedar",
-            r#"@id("notes.bad-principal") permit(principal is Vexrs::ApiKey, action == Vexrs::Action::"app.api.notes.v1.NotesService/ExportNotes", resource is Vexrs::Tenant);"#,
+            r#"@id("widget.bad-principal") permit(principal is Vexrs::ApiKey, action == Vexrs::Action::"fixture.v1.WidgetService/ExportWidgets", resource is Vexrs::Tenant);"#,
         )]))
         .deny_warnings(true)
         .build();
@@ -526,12 +524,12 @@ fn loader_enforces_annotations_no_templates_strict_validation_and_i15() {
         CedarBuildError::ValidationFailed(_)
     ));
 
-    // C-014 / I15: política válida, mas não cobre ExportNotes -> Vexrs::builder().build() recusa boot!
+    // C-014 / I15: política válida, mas não cobre ExportWidgets -> Vexrs::builder().build() recusa boot!
     let unrelated_permit = CedarEngine::builder()
         .schema(schema.clone())
         .policies(PolicySource::embedded([(
             "forbid_only.cedar",
-            r#"@id("notes.forbid") forbid(principal is Vexrs::User, action == Vexrs::Action::"app.api.notes.v1.NotesService/ExportNotes", resource is Vexrs::Tenant);"#,
+            r#"@id("widget.forbid") forbid(principal is Vexrs::User, action == Vexrs::Action::"fixture.v1.WidgetService/ExportWidgets", resource is Vexrs::Tenant);"#,
         )]))
         .build()
         .unwrap();
@@ -556,7 +554,7 @@ fn loader_enforces_annotations_no_templates_strict_validation_and_i15() {
         .schema(schema.clone())
         .policies(PolicySource::embedded([(
             "all.cedar",
-            r#"@id("notes.all") permit(principal, action, resource);"#,
+            r#"@id("widget.all") permit(principal, action, resource);"#,
         )]))
         .build()
         .unwrap();
@@ -573,7 +571,7 @@ fn loader_enforces_annotations_no_templates_strict_validation_and_i15() {
         .schema(schema)
         .policies(PolicySource::embedded([(
             "all.cedar",
-            r#"@id("notes.all") @vexrs_allow_all("emergência controlada") permit(principal, action, resource);"#,
+            r#"@id("widget.all") @vexrs_allow_all("emergência controlada") permit(principal, action, resource);"#,
         )]))
         .build()
         .unwrap();
@@ -599,10 +597,10 @@ fn c015_atomic_reload_retains_previous_snapshot_on_invalid_policy() {
         }
     }
 
-    let model = notes_model();
+    let model = widget_model();
     let gen_schema = generated_schema(&model);
     let provider = Arc::new(MutableProvider(Mutex::new(
-        r#"@id("notes.v1") permit(principal is Vexrs::User, action == Vexrs::Action::"app.api.notes.v1.NotesService/ExportNotes", resource is Vexrs::Tenant);"#.to_string(),
+        r#"@id("widget.v1") permit(principal is Vexrs::User, action == Vexrs::Action::"fixture.v1.WidgetService/ExportWidgets", resource is Vexrs::Tenant);"#.to_string(),
     )));
 
     let engine = CedarEngine::builder()
@@ -623,7 +621,7 @@ fn c015_atomic_reload_retains_previous_snapshot_on_invalid_policy() {
 
     // Política válida -> reload atualiza snapshot e hash.
     *provider.0.lock().unwrap() =
-        r#"@id("notes.v2") permit(principal is Vexrs::User, action in Vexrs::Action::"read_only", resource is Vexrs::Tenant);"#.to_string();
+        r#"@id("widget.v2") permit(principal is Vexrs::User, action in Vexrs::Action::"read_only", resource is Vexrs::Tenant);"#.to_string();
     let hash_v2 = engine.reload().unwrap();
     assert_ne!(hash_v1, hash_v2);
     assert_eq!(engine.current_policy_hash(), hash_v2);
@@ -642,10 +640,10 @@ async fn hostile_provider_limits_reserved_attrs_and_cache_invalidation() {
         }
     }
 
-    let model = notes_model();
+    let model = widget_model();
     let policy = r#"
-        @id("notes.export.allow")
-        permit(principal is Vexrs::User, action == Vexrs::Action::"app.api.notes.v1.NotesService/ExportNotes", resource is Vexrs::Tenant);
+        @id("widget.export.allow")
+        permit(principal is Vexrs::User, action == Vexrs::Action::"fixture.v1.WidgetService/ExportWidgets", resource is Vexrs::Tenant);
     "#;
 
     let hostile = Arc::new(HostileProvider(Mutex::new(vec![ExtraEntity::new(
@@ -729,17 +727,17 @@ async fn hostile_provider_limits_reserved_attrs_and_cache_invalidation() {
 
 #[tokio::test]
 async fn shadow_mode_validates_expiration_and_emits_shadow_event() {
-    let model = notes_model();
+    let model = widget_model();
     let gen_schema = generated_schema(&model);
     let schema = SchemaSource::embedded([
         ("vexrs.cedarschema", gen_schema.as_str()),
         ("app.cedarschema", APP_SCHEMA),
     ]);
     let policy = r#"
-        @id("notes.export.only-pro")
+        @id("widget.export.only-pro")
         permit(
           principal is Vexrs::User,
-          action == Vexrs::Action::"app.api.notes.v1.NotesService/ExportNotes",
+          action == Vexrs::Action::"fixture.v1.WidgetService/ExportWidgets",
           resource is Vexrs::Tenant
         ) when { resource has profile && resource.profile.plan == "pro" };
     "#;
@@ -797,14 +795,14 @@ async fn shadow_mode_validates_expiration_and_emits_shadow_event() {
 }
 
 #[derive(Clone)]
-struct NoteEntity {
+struct WidgetEntity {
     id: String,
     owner: String,
     archived: bool,
 }
 
-impl CedarResource for NoteEntity {
-    const TYPE: &'static str = "App::Note";
+impl CedarResource for WidgetEntity {
+    const TYPE: &'static str = "App::Widget";
     fn id(&self) -> String {
         self.id.clone()
     }
@@ -828,11 +826,11 @@ impl CedarResource for WrongResource {
 }
 
 #[derive(Clone)]
-struct ReservedAttrNote;
-impl CedarResource for ReservedAttrNote {
-    const TYPE: &'static str = "App::Note";
+struct ReservedAttrWidget;
+impl CedarResource for ReservedAttrWidget {
+    const TYPE: &'static str = "App::Widget";
     fn id(&self) -> String {
-        "note_bad".to_string()
+        "widget_bad".to_string()
     }
     fn attrs(&self) -> ResourceAttrs {
         ResourceAttrs::new()
@@ -842,10 +840,10 @@ impl CedarResource for ReservedAttrNote {
     }
 }
 
-fn notes_resource_model() -> PolicyModel {
-    let mut m = notes_model();
+fn widget_resource_model() -> PolicyModel {
+    let mut m = widget_model();
     m.services[0].methods.push(MethodInfo {
-        name: "UpdateNote".to_string(),
+        name: "UpdateWidget".to_string(),
         policy: Some(MethodPolicy {
             auth: Auth::Required,
             min_role: MinRole::Member,
@@ -853,7 +851,7 @@ fn notes_resource_model() -> PolicyModel {
             idempotent: true,
             engine: Some(EnginePolicy {
                 stage: EngineStage::Resource,
-                resource_type: "App::Note".to_string(),
+                resource_type: "App::Widget".to_string(),
             }),
             ..MethodPolicy::default()
         }),
@@ -887,74 +885,74 @@ impl Service<Request<tonic::body::Body>> for ResourceHandler {
                 Err(status) => return Ok(status.into_http::<tonic::body::Body>()),
             };
 
-            fn write_store(_allowed: Allowed<NoteEntity>, writes: &AtomicUsize) {
+            fn write_store(_allowed: Allowed<WidgetEntity>, writes: &AtomicUsize) {
                 writes.fetch_add(1, Ordering::SeqCst);
             }
 
             let res = match mode {
-                "owner_note" => {
-                    let note = NoteEntity {
-                        id: "note_1".to_string(),
+                "owner_widget" => {
+                    let widget = WidgetEntity {
+                        id: "widget_1".to_string(),
                         owner: "usr_member".to_string(),
                         archived: false,
                     };
-                    authz.check(&note).await.map(|a| write_store(a, &writes))
+                    authz.check(&widget).await.map(|a| write_store(a, &writes))
                 }
-                "other_note" => {
-                    let note = NoteEntity {
-                        id: "note_2".to_string(),
+                "other_widget" => {
+                    let widget = WidgetEntity {
+                        id: "widget_2".to_string(),
                         owner: "usr_someone_else".to_string(),
                         archived: false,
                     };
-                    authz.check(&note).await.map(|a| write_store(a, &writes))
+                    authz.check(&widget).await.map(|a| write_store(a, &writes))
                 }
-                "archived_note" => {
-                    let note = NoteEntity {
-                        id: "note_3".to_string(),
+                "archived_widget" => {
+                    let widget = WidgetEntity {
+                        id: "widget_3".to_string(),
                         owner: "usr_member".to_string(),
                         archived: true,
                     };
-                    authz.check(&note).await.map(|a| write_store(a, &writes))
+                    authz.check(&widget).await.map(|a| write_store(a, &writes))
                 }
                 "wrong_type" => authz.check(&WrongResource).await.map(|_| ()),
-                "reserved_attr" => authz.check(&ReservedAttrNote).await.map(|_| ()),
+                "reserved_attr" => authz.check(&ReservedAttrWidget).await.map(|_| ()),
                 "forgot_check" => {
-                    // Simula handler que esqueceu de chamar authz.check(&note) e devolve OK!
+                    // Simula handler que esqueceu de chamar authz.check(&widget) e devolve OK!
                     Ok(())
                 }
                 "batch_ok" => {
-                    let notes = vec![
-                        NoteEntity {
-                            id: "n1".to_string(),
+                    let widgets = vec![
+                        WidgetEntity {
+                            id: "w1".to_string(),
                             owner: "usr_member".to_string(),
                             archived: false,
                         },
-                        NoteEntity {
-                            id: "n2".to_string(),
+                        WidgetEntity {
+                            id: "w2".to_string(),
                             owner: "usr_member".to_string(),
                             archived: false,
                         },
                     ];
-                    authz.check_all(&notes).await.map(|list| {
+                    authz.check_all(&widgets).await.map(|list| {
                         for a in list {
                             write_store(a, &writes);
                         }
                     })
                 }
                 "batch_one_denied" => {
-                    let notes = vec![
-                        NoteEntity {
-                            id: "n1".to_string(),
+                    let widgets = vec![
+                        WidgetEntity {
+                            id: "w1".to_string(),
                             owner: "usr_member".to_string(),
                             archived: false,
                         },
-                        NoteEntity {
-                            id: "n2".to_string(),
+                        WidgetEntity {
+                            id: "w2".to_string(),
                             owner: "usr_other".to_string(),
                             archived: false,
                         },
                     ];
-                    authz.check_all(&notes).await.map(|_| ())
+                    authz.check_all(&widgets).await.map(|_| ())
                 }
                 _ => Ok(()),
             };
@@ -975,9 +973,9 @@ impl Service<Request<tonic::body::Body>> for ResourceHandler {
     }
 }
 
-fn update_note_request(auth_header: &str, idem_key: Option<&str>) -> Request<tonic::body::Body> {
+fn update_widget_request(auth_header: &str, idem_key: Option<&str>) -> Request<tonic::body::Body> {
     let mut req = Request::new(tonic::body::Body::empty());
-    *req.uri_mut() = "/app.api.notes.v1.NotesService/UpdateNote".parse().unwrap();
+    *req.uri_mut() = "/fixture.v1.WidgetService/UpdateWidget".parse().unwrap();
     req.headers_mut()
         .insert("authorization", auth_header.parse().unwrap());
     req.headers_mut()
@@ -991,27 +989,27 @@ fn update_note_request(auth_header: &str, idem_key: Option<&str>) -> Request<ton
 
 #[tokio::test]
 async fn resource_stage_enforces_owner_admin_forbid_not_found_and_c018_guard() {
-    let model = notes_resource_model();
+    let model = widget_resource_model();
     let policy = r#"
-        @id("notes.export.allow")
+        @id("widget.export.allow")
         permit(
           principal is Vexrs::User,
-          action == Vexrs::Action::"app.api.notes.v1.NotesService/ExportNotes",
+          action == Vexrs::Action::"fixture.v1.WidgetService/ExportWidgets",
           resource is Vexrs::Tenant
         );
 
-        @id("notes.update.owner-or-admin")
+        @id("widget.update.owner-or-admin")
         permit(
           principal is Vexrs::User,
-          action == Vexrs::Action::"app.api.notes.v1.NotesService/UpdateNote",
-          resource is App::Note
+          action == Vexrs::Action::"fixture.v1.WidgetService/UpdateWidget",
+          resource is App::Widget
         ) when { resource.owner == principal || principal.role_rank >= 2 };
 
-        @id("notes.mutating.never-on-archived")
+        @id("widget.mutating.never-on-archived")
         forbid(
           principal,
           action in Vexrs::Action::"mutating",
-          resource is App::Note
+          resource is App::Widget
         ) when { resource.archived };
     "#;
 
@@ -1021,9 +1019,9 @@ async fn resource_stage_enforces_owner_admin_forbid_not_found_and_c018_guard() {
             ("vexrs.cedarschema", gen_schema.as_str()),
             ("app.cedarschema", APP_SCHEMA),
         ]))
-        .policies(PolicySource::embedded([("notes.cedar", policy)]))
+        .policies(PolicySource::embedded([("widget.cedar", policy)]))
         .method_resource_deny_as(
-            "app.api.notes.v1.NotesService/UpdateNote",
+            "fixture.v1.WidgetService/UpdateWidget",
             DenyAs::PermissionDenied,
         )
         .deny_warnings(true)
@@ -1044,16 +1042,16 @@ async fn resource_stage_enforces_owner_admin_forbid_not_found_and_c018_guard() {
             .unwrap(),
     );
 
-    let behavior = Arc::new(Mutex::new("owner_note"));
+    let behavior = Arc::new(Mutex::new("owner_widget"));
     let store_writes = Arc::new(AtomicUsize::new(0));
     let mut svc = VexrsGateLayer::new(vexrs).layer(ResourceHandler {
         behavior: behavior.clone(),
         store_writes: store_writes.clone(),
     });
 
-    // 1) Autor edita a própria nota -> OK (Allowed<NoteEntity> entregue ao store)
+    // 1) Dono edita o próprio recurso -> OK (Allowed<WidgetEntity> entregue ao store)
     let r_owner = svc
-        .call(update_note_request("Bearer member", None))
+        .call(update_widget_request("Bearer member", None))
         .await
         .unwrap();
     assert_eq!(r_owner.headers().get("grpc-status").unwrap(), "0");
@@ -1064,10 +1062,10 @@ async fn resource_stage_enforces_owner_admin_forbid_not_found_and_c018_guard() {
         .iter()
         .any(|e| e.layer == "engine:resource" && e.decision == Decision::Allow));
 
-    // 2) Outro membro tenta editar nota de terceiro -> PermissionDenied (ENGINE_DENIED)
-    *behavior.lock().unwrap() = "other_note";
+    // 2) Outro membro tenta editar recurso de terceiro -> PermissionDenied (ENGINE_DENIED)
+    *behavior.lock().unwrap() = "other_widget";
     let r_other = svc
-        .call(update_note_request("Bearer member", None))
+        .call(update_widget_request("Bearer member", None))
         .await
         .unwrap();
     assert_eq!(r_other.headers().get("grpc-status").unwrap(), "7");
@@ -1076,26 +1074,26 @@ async fn resource_stage_enforces_owner_admin_forbid_not_found_and_c018_guard() {
         Some(ReasonCode::EngineDenied)
     );
 
-    // 3) Admin edita nota de terceiro -> OK
+    // 3) Admin edita recurso de terceiro -> OK
     let r_admin = svc
-        .call(update_note_request("Bearer admin", None))
+        .call(update_widget_request("Bearer admin", None))
         .await
         .unwrap();
     assert_eq!(r_admin.headers().get("grpc-status").unwrap(), "0");
     assert_eq!(store_writes.load(Ordering::SeqCst), 2);
 
-    // 4) Nota arquivada -> negada até para admin (forbid vence permit)
-    *behavior.lock().unwrap() = "archived_note";
+    // 4) Recurso arquivado -> negado até para admin (forbid vence permit)
+    *behavior.lock().unwrap() = "archived_widget";
     let r_arch = svc
-        .call(update_note_request("Bearer admin", None))
+        .call(update_widget_request("Bearer admin", None))
         .await
         .unwrap();
     assert_eq!(r_arch.headers().get("grpc-status").unwrap(), "7");
 
-    // 5) Tipo errado de recurso (App::Other em vez de App::Note) -> ENGINE_ERROR (Internal = 13)
+    // 5) Tipo errado de recurso (App::Other em vez de App::Widget) -> ENGINE_ERROR (Internal = 13)
     *behavior.lock().unwrap() = "wrong_type";
     let r_wrong = svc
-        .call(update_note_request("Bearer admin", None))
+        .call(update_widget_request("Bearer admin", None))
         .await
         .unwrap();
     assert_eq!(r_wrong.headers().get("grpc-status").unwrap(), "13");
@@ -1107,7 +1105,7 @@ async fn resource_stage_enforces_owner_admin_forbid_not_found_and_c018_guard() {
     // 6) Atributo reservado `tenant` no recurso -> falha fechada (Internal = 13)
     *behavior.lock().unwrap() = "reserved_attr";
     let r_res = svc
-        .call(update_note_request("Bearer member", None))
+        .call(update_widget_request("Bearer member", None))
         .await
         .unwrap();
     assert_eq!(r_res.headers().get("grpc-status").unwrap(), "13");
@@ -1115,7 +1113,7 @@ async fn resource_stage_enforces_owner_admin_forbid_not_found_and_c018_guard() {
     // 7) check_all: lote todo permitido vs lote com 1 item negado
     *behavior.lock().unwrap() = "batch_ok";
     let r_batch_ok = svc
-        .call(update_note_request("Bearer member", None))
+        .call(update_widget_request("Bearer member", None))
         .await
         .unwrap();
     assert_eq!(r_batch_ok.headers().get("grpc-status").unwrap(), "0");
@@ -1123,7 +1121,7 @@ async fn resource_stage_enforces_owner_admin_forbid_not_found_and_c018_guard() {
 
     *behavior.lock().unwrap() = "batch_one_denied";
     let r_batch_deny = svc
-        .call(update_note_request("Bearer member", None))
+        .call(update_widget_request("Bearer member", None))
         .await
         .unwrap();
     assert_eq!(r_batch_deny.headers().get("grpc-status").unwrap(), "7");
@@ -1132,7 +1130,7 @@ async fn resource_stage_enforces_owner_admin_forbid_not_found_and_c018_guard() {
     // 8) C-018: handler esquece authz.check e retorna sucesso -> gate troca por Internal e emite ENGINE_NOT_CONSULTED
     *behavior.lock().unwrap() = "forgot_check";
     let r_forgot = svc
-        .call(update_note_request("Bearer member", None))
+        .call(update_widget_request("Bearer member", None))
         .await
         .unwrap();
     assert_eq!(r_forgot.headers().get("grpc-status").unwrap(), "13");
@@ -1143,15 +1141,15 @@ async fn resource_stage_enforces_owner_admin_forbid_not_found_and_c018_guard() {
 
     // 9) C-018 também vale com chave de idempotência: não pode cachear resposta sem consulta!
     let r_forgot_idem = svc
-        .call(update_note_request("Bearer member", Some("idem-c018-01")))
+        .call(update_widget_request("Bearer member", Some("idem-c018-01")))
         .await
         .unwrap();
     assert_eq!(r_forgot_idem.headers().get("grpc-status").unwrap(), "13");
 
     // Se o handler passar a consultar com a mesma chave de idempotência, a chave foi liberada e agora funciona.
-    *behavior.lock().unwrap() = "owner_note";
+    *behavior.lock().unwrap() = "owner_widget";
     let r_fixed_idem = svc
-        .call(update_note_request("Bearer member", Some("idem-c018-01")))
+        .call(update_widget_request("Bearer member", Some("idem-c018-01")))
         .await
         .unwrap();
     assert_eq!(r_fixed_idem.headers().get("grpc-status").unwrap(), "0");
@@ -1162,7 +1160,7 @@ async fn resource_stage_enforces_owner_admin_forbid_not_found_and_c018_guard() {
             ("vexrs.cedarschema", gen_schema.as_str()),
             ("app.cedarschema", APP_SCHEMA),
         ]))
-        .policies(PolicySource::embedded([("notes.cedar", policy)]))
+        .policies(PolicySource::embedded([("widget.cedar", policy)]))
         .resource_deny_as(DenyAs::NotFound)
         .deny_warnings(true)
         .build()
@@ -1177,13 +1175,13 @@ async fn resource_stage_enforces_owner_admin_forbid_not_found_and_c018_guard() {
             .build()
             .unwrap(),
     );
-    *behavior.lock().unwrap() = "other_note";
+    *behavior.lock().unwrap() = "other_widget";
     let mut svc_nf = VexrsGateLayer::new(vexrs_nf).layer(ResourceHandler {
         behavior,
         store_writes,
     });
     let r_nf = svc_nf
-        .call(update_note_request("Bearer member", None))
+        .call(update_widget_request("Bearer member", None))
         .await
         .unwrap();
     assert_eq!(r_nf.headers().get("grpc-status").unwrap(), "5");

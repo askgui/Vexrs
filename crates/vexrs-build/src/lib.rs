@@ -914,17 +914,17 @@ mod tests {
     }
 
     #[test]
-    fn compiles_examples_notes_proto_and_preserves_all_policy_options() {
+    fn compiles_widget_fixture_proto_and_preserves_all_policy_options() {
         let root = repo_root();
         let vexrs_proto = root.join("proto");
-        let notes_proto = root.join("examples/notes/proto");
+        let fixture_proto = vexrs_test_fixtures::proto_dir();
 
-        let model = check(&[vexrs_proto.as_path(), notes_proto.as_path()])
-            .expect("examples/notes/proto deve compilar e passar todas as invariantes");
+        let model = check(&[vexrs_proto.as_path(), fixture_proto])
+            .expect("fixture.v1 deve compilar e passar todas as invariantes");
 
         assert_eq!(model.services.len(), 1);
         let svc = &model.services[0];
-        assert_eq!(svc.full_name(), "app.api.notes.v1.NotesService");
+        assert_eq!(svc.full_name(), "fixture.v1.WidgetService");
         assert_eq!(
             svc.policy,
             Some(ServicePolicy {
@@ -933,13 +933,13 @@ mod tests {
                 ..ServicePolicy::default()
             })
         );
-        assert_eq!(svc.methods.len(), 3);
-        assert_eq!(svc.methods[0].name, "ListNotes");
+        assert_eq!(svc.methods.len(), 7);
+        assert_eq!(svc.methods[0].name, "ListWidgets");
         assert!(svc.methods[0].policy.as_ref().unwrap().read_only);
-        assert_eq!(svc.methods[1].name, "CreateNote");
+        assert_eq!(svc.methods[1].name, "CreateWidget");
         assert!(svc.methods[1].policy.as_ref().unwrap().idempotent);
         assert_eq!(svc.methods[1].request_fields[0].name, "data");
-        assert_eq!(svc.methods[2].name, "DeleteNote");
+        assert_eq!(svc.methods[2].name, "DeleteWidget");
         assert_eq!(
             svc.methods[2].policy.as_ref().unwrap().min_role,
             MinRole::AdminRole
@@ -948,15 +948,41 @@ mod tests {
             svc.methods[2].policy.as_ref().unwrap().api_key,
             ApiKeyAccess::Denied
         );
+        assert_eq!(svc.methods[3].name, "GetWidgetPrefs");
+        assert_eq!(svc.methods[3].policy.as_ref().unwrap().scope, Scope::User);
+        assert_eq!(svc.methods[4].name, "InspectWidget");
+        assert_eq!(
+            svc.methods[4].policy.as_ref().unwrap().scope,
+            Scope::Resource
+        );
+        assert_eq!(svc.methods[5].name, "CheckHealth");
+        assert_eq!(svc.methods[5].policy.as_ref().unwrap().scope, Scope::None);
+        assert!(svc.methods[5].policy.as_ref().unwrap().rate.is_some());
+        assert_eq!(svc.methods[6].name, "WatchWidgets");
+        assert!(svc.methods[6].server_streaming);
+
+        let err = check(&[
+            vexrs_proto.as_path(),
+            vexrs_test_fixtures::invalid_proto_dir(),
+        ])
+        .unwrap_err();
+        let BuildCheckError::Violations(vs) = err else {
+            panic!(
+                "esperado Violations para invalid_proto_dir, obtido: {:?}",
+                err
+            );
+        };
+        assert!(vs.iter().any(|v| v.invariant == Invariant::I1));
+        assert!(vs.iter().any(|v| v.invariant == Invariant::I13));
     }
 
     #[test]
     fn regression_prost_types_roundtrip_drops_policy_options() {
         let root = repo_root();
         let vexrs_proto = root.join("proto");
-        let notes_proto = root.join("examples/notes/proto");
+        let fixture_proto = vexrs_test_fixtures::proto_dir();
 
-        let raw_bytes = compile_descriptor_bytes(&[vexrs_proto.as_path(), notes_proto.as_path()])
+        let raw_bytes = compile_descriptor_bytes(&[vexrs_proto.as_path(), fixture_proto])
             .expect("compilação com protoc");
 
         // Pitfall: decoding and re-encoding via prost_types drops unknown custom extensions.
@@ -976,13 +1002,12 @@ mod tests {
     fn descriptor_bytes_survive_build_to_binary_file_roundtrip() {
         let root = repo_root();
         let vexrs_proto = root.join("proto");
-        let notes_proto = root.join("examples/notes/proto");
+        let fixture_proto = vexrs_test_fixtures::proto_dir();
         let out_file =
             std::env::temp_dir().join(format!("vexrs_roundtrip_{}.bin", std::process::id()));
 
         let model_build =
-            write_descriptor_and_check(&[vexrs_proto.as_path(), notes_proto.as_path()], &out_file)
-                .unwrap();
+            write_descriptor_and_check(&[vexrs_proto.as_path(), fixture_proto], &out_file).unwrap();
         let embedded_bytes = fs::read(&out_file).unwrap();
         let _ = fs::remove_file(&out_file);
 

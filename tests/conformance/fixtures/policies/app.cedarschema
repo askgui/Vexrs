@@ -2,7 +2,7 @@ namespace App {
   entity TenantProfile {
     plan: String,
   };
-  entity Note in [Vexrs::Tenant] {
+  entity Widget in [Vexrs::Tenant] {
     owner: Vexrs::User,
   };
 }

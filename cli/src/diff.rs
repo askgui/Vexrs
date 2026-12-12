@@ -2066,8 +2066,8 @@ mod tests {
 
     fn svc(methods: Vec<MethodInfo>) -> ServiceInfo {
         ServiceInfo {
-            package: "app.api.notes.v1".into(),
-            name: "NotesService".into(),
+            package: "fixture.v1".into(),
+            name: "WidgetService".into(),
             policy: Some(ServicePolicy {
                 surface: Surface::Api,
                 default_scope: Scope::Tenant,
@@ -2120,7 +2120,7 @@ mod tests {
         let report = diff_models(&base, &target);
         assert_eq!(report.methods.len(), 1);
         let m = &report.methods[0];
-        assert_eq!(m.method, "app.api.notes.v1.NotesService/Delete");
+        assert_eq!(m.method, "fixture.v1.WidgetService/Delete");
         assert_eq!(m.kind, MethodChangeKind::PolicyRemoved);
         assert!(m.opening);
         assert_eq!(report.opening_count(), 1);
@@ -2134,7 +2134,7 @@ mod tests {
         let report = diff_models(&base, &target);
         assert_eq!(report.methods.len(), 1);
         let m = &report.methods[0];
-        assert_eq!(m.method, "app.api.notes.v1.NotesService/Delete");
+        assert_eq!(m.method, "fixture.v1.WidgetService/Delete");
         assert_eq!(m.kind, MethodChangeKind::Removed);
         assert!(!m.opening);
         assert!(!report.has_openings());
@@ -2147,7 +2147,7 @@ mod tests {
         let report = diff_models(&base, &target);
         assert_eq!(report.methods.len(), 1);
         let m = &report.methods[0];
-        assert_eq!(m.method, "app.api.notes.v1.NotesService/Delete");
+        assert_eq!(m.method, "fixture.v1.WidgetService/Delete");
         assert_eq!(m.kind, MethodChangeKind::AddedWithoutPolicy);
         assert!(m.opening);
         assert!(report.has_openings());
@@ -2160,7 +2160,7 @@ mod tests {
         let report = diff_models(&base, &target);
         assert_eq!(report.methods.len(), 1);
         let m = &report.methods[0];
-        assert_eq!(m.method, "app.api.notes.v1.NotesService/Delete");
+        assert_eq!(m.method, "fixture.v1.WidgetService/Delete");
         assert_eq!(m.kind, MethodChangeKind::PolicyAdded);
         assert!(!m.opening);
         assert!(!report.has_openings());
@@ -2292,8 +2292,8 @@ mod tests {
         let target = model(vec![method("Alpha", Some(strict())), method("Zeta", None)]);
         let report = diff_models(&base, &target);
         let md = format_diff_markdown(&report);
-        let zeta_pos = md.find("NotesService/Zeta").expect("Zeta missing");
-        let alpha_pos = md.find("NotesService/Alpha").expect("Alpha missing");
+        let zeta_pos = md.find("WidgetService/Zeta").expect("Zeta missing");
+        let alpha_pos = md.find("WidgetService/Alpha").expect("Alpha missing");
         assert!(zeta_pos < alpha_pos, "expected Zeta before Alpha:\n{}", md);
     }
 
@@ -2301,7 +2301,7 @@ mod tests {
     fn markdown_escapes_cells() {
         let report = DiffReport {
             methods: vec![MethodDiff {
-                method: "app.api.notes.v1.NotesService/Weird|Name".into(),
+                method: "fixture.v1.WidgetService/Weird|Name".into(),
                 kind: MethodChangeKind::Modified,
                 opening: true,
                 review: false,
@@ -2309,7 +2309,7 @@ mod tests {
                 correlation: None,
                 changes: vec![FieldChange {
                     field: "engine",
-                    before: "GATE (`App::Note`\n|v1)".into(),
+                    before: "GATE (`App::Widget`\n|v1)".into(),
                     after: "OFF".into(),
                     opening: true,
                     review: false,
@@ -2395,7 +2395,7 @@ mod tests {
     fn review_does_not_count_as_opening() {
         let report = DiffReport {
             methods: vec![MethodDiff {
-                method: "app.api.notes.v1.NotesService/Update".into(),
+                method: "fixture.v1.WidgetService/Update".into(),
                 kind: MethodChangeKind::Modified,
                 opening: false,
                 review: true,
@@ -2403,7 +2403,7 @@ mod tests {
                 correlation: None,
                 changes: vec![FieldChange {
                     field: "engine",
-                    before: "RESOURCE (App::Note)".into(),
+                    before: "RESOURCE (App::Widget)".into(),
                     after: "RESOURCE (App::Doc)".into(),
                     opening: false,
                     review: true,
@@ -2424,7 +2424,7 @@ mod tests {
         let base_pol = MethodPolicy {
             engine: Some(EnginePolicy {
                 stage: EngineStage::Resource,
-                resource_type: "App::Note".into(),
+                resource_type: "App::Widget".into(),
             }),
             ..strict()
         };
@@ -2462,7 +2462,7 @@ mod tests {
                 Some(MethodPolicy {
                     engine: Some(EnginePolicy {
                         stage: EngineStage::Resource,
-                        resource_type: "App::Note".into(),
+                        resource_type: "App::Widget".into(),
                     }),
                     ..strict()
                 }),
@@ -2485,9 +2485,9 @@ mod tests {
         ]);
         let report = diff_models(&base, &target);
         let md = format_diff_markdown(&report);
-        let zeta_pos = md.find("NotesService/Zeta").unwrap();
-        let beta_pos = md.find("NotesService/Beta").unwrap();
-        let alpha_pos = md.find("NotesService/Alpha").unwrap();
+        let zeta_pos = md.find("WidgetService/Zeta").unwrap();
+        let beta_pos = md.find("WidgetService/Beta").unwrap();
+        let alpha_pos = md.find("WidgetService/Alpha").unwrap();
         assert!(zeta_pos < beta_pos && beta_pos < alpha_pos, "{}", md);
         assert!(md.contains("| REVISAR |"), "{}", md);
     }
@@ -2497,7 +2497,7 @@ mod tests {
         let base_pol = MethodPolicy {
             engine: Some(EnginePolicy {
                 stage: EngineStage::Resource,
-                resource_type: "App::Note".into(),
+                resource_type: "App::Widget".into(),
             }),
             ..strict()
         };
@@ -2565,8 +2565,8 @@ mod tests {
         let svc_with = |surf: Surface| PolicyModel {
             schema_version: PolicyModel::CURRENT_SCHEMA_VERSION,
             services: vec![ServiceInfo {
-                package: "app.api.notes.v1".into(),
-                name: "NotesService".into(),
+                package: "fixture.v1".into(),
+                name: "WidgetService".into(),
                 policy: Some(ServicePolicy {
                     surface: surf,
                     default_scope: Scope::Tenant,
@@ -2589,8 +2589,8 @@ mod tests {
         let without_pol = PolicyModel {
             schema_version: PolicyModel::CURRENT_SCHEMA_VERSION,
             services: vec![ServiceInfo {
-                package: "app.api.notes.v1".into(),
-                name: "NotesService".into(),
+                package: "fixture.v1".into(),
+                name: "WidgetService".into(),
                 policy: None,
                 methods: vec![method("Op", Some(strict()))],
             }],
@@ -2605,8 +2605,8 @@ mod tests {
         let base = PolicyModel {
             schema_version: PolicyModel::CURRENT_SCHEMA_VERSION,
             services: vec![ServiceInfo {
-                package: "app.admin.notes.v1".into(),
-                name: "AdminNotes".into(),
+                package: "app.admin.widget.v1".into(),
+                name: "AdminWidgets".into(),
                 policy: Some(ServicePolicy {
                     surface: Surface::Admin,
                     default_scope: Scope::Tenant,
@@ -2618,8 +2618,8 @@ mod tests {
         let target = PolicyModel {
             schema_version: PolicyModel::CURRENT_SCHEMA_VERSION,
             services: vec![ServiceInfo {
-                package: "app.admin.notes.v1".into(),
-                name: "AdminNotes".into(),
+                package: "app.admin.widget.v1".into(),
+                name: "AdminWidgets".into(),
                 policy: Some(ServicePolicy {
                     surface: Surface::Admin,
                     default_scope: Scope::Tenant,
@@ -2665,8 +2665,8 @@ mod tests {
         let base = PolicyModel {
             schema_version: PolicyModel::CURRENT_SCHEMA_VERSION,
             services: vec![ServiceInfo {
-                package: "app.admin.notes.v1".into(),
-                name: "NotesService".into(),
+                package: "app.admin.widget.v1".into(),
+                name: "WidgetService".into(),
                 policy: Some(ServicePolicy {
                     surface: Surface::Admin,
                     default_scope: Scope::Tenant,
@@ -2684,8 +2684,8 @@ mod tests {
         let target = PolicyModel {
             schema_version: PolicyModel::CURRENT_SCHEMA_VERSION,
             services: vec![ServiceInfo {
-                package: "app.admin.notes.v2".into(),
-                name: "NotesService".into(),
+                package: "app.admin.widget.v2".into(),
+                name: "WidgetService".into(),
                 policy: Some(ServicePolicy {
                     surface: Surface::Admin,
                     default_scope: Scope::Tenant,
@@ -2909,7 +2909,7 @@ mod tests {
         let mut r = diff_models(&base, &target);
         assert!(r.has_openings());
         r.apply_waivers(&[crate::waiver::Waiver {
-            method: Some("app.api.notes.v1.NotesService/Delete".into()),
+            method: Some("fixture.v1.WidgetService/Delete".into()),
             policy_id: None,
             field: Some("min_role".into()),
             reason: "Aprovado por segurança".into(),

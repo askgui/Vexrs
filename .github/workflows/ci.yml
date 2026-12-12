@@ -294,7 +294,7 @@ jobs:
           set +e
           cargo run -q -p vexrs-cli --locked -- diff \
             --base-ref "origin/$BASE_REF" \
-            --proto-path proto --proto-path examples/notes/proto \
+            --proto-path proto --proto-path tests/conformance/fixtures/proto \
             --format markdown --fail-on opening > diff.md
           echo "code=$?" >> "$GITHUB_OUTPUT"
           cat diff.md >> "$GITHUB_STEP_SUMMARY"

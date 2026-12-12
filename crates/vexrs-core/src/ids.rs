@@ -47,10 +47,10 @@ pub fn validate_id(raw: &str) -> Result<(), IdError> {
 /// Declara um ou mais IDs nominais.
 ///
 /// ```
-/// vexrs_core::typed_id!(NoteId);
-/// let id = NoteId::from_proto("note_01").unwrap();
-/// assert_eq!(id.as_str(), "note_01");
-/// assert!(NoteId::from_proto("").is_err());
+/// vexrs_core::typed_id!(WidgetId);
+/// let id = WidgetId::from_proto("widget_01").unwrap();
+/// assert_eq!(id.as_str(), "widget_01");
+/// assert!(WidgetId::from_proto("").is_err());
 /// ```
 #[macro_export]
 macro_rules! typed_id {

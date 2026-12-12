@@ -22,7 +22,7 @@ Veja também [ADR-020](../adr/020-isolamento-persistencia.md) e [ADR-028](../adr
    ```sql
    CREATE ROLE vexrs_app LOGIN PASSWORD '...'
      NOSUPERUSER NOBYPASSRLS NOCREATEDB NOCREATEROLE;
-   GRANT SELECT, INSERT, UPDATE, DELETE ON notes TO vexrs_app;
+   GRANT SELECT, INSERT, UPDATE, DELETE ON widgets TO vexrs_app;
    ```
 2. **Verificação obrigatória no boot (`verify_role_is_safe`):**
    ```sql
@@ -43,10 +43,10 @@ Veja também [ADR-020](../adr/020-isolamento-persistencia.md) e [ADR-028](../adr
 - **Auditoria no banco:**
   ```sql
   SELECT relname, relrowsecurity, relforcerowsecurity
-  FROM pg_class WHERE relname = 'notes';
+  FROM pg_class WHERE relname = 'widgets';
 
   SELECT schemaname, tablename, policyname, cmd, qual, with_check
-  FROM pg_policies WHERE tablename = 'notes';
+  FROM pg_policies WHERE tablename = 'widgets';
   ```
 - **Compatibilidade com `pgbouncer`:**
   - `pool_mode = transaction`: **compatível** com `set_config($1, $2, true)` porque cada transação é isolada e redefinida no início.

@@ -616,8 +616,8 @@ mod tests {
     fn matrix_lists_every_method() {
         let text = matrix(&demo::valid_model());
         assert!(text.contains("ENGINE"));
-        assert!(text.contains("NotesService/ListNotes"));
-        assert!(text.contains("NotesService/DeleteNote"));
+        assert!(text.contains("WidgetService/ListWidgets"));
+        assert!(text.contains("WidgetService/DeleteWidget"));
         assert!(text.contains("ADMIN_ROLE"));
         assert!(text.contains("StatusService/GetStatus"));
     }
@@ -635,8 +635,8 @@ mod tests {
     fn warnings_detect_api_key_non_idempotent_mutation_and_high_anonymous_rate() {
         let model = PolicyModel {
             services: vec![ServiceInfo {
-                package: "app.api.notes.v1".to_string(),
-                name: "NotesService".to_string(),
+                package: "fixture.v1".to_string(),
+                name: "WidgetService".to_string(),
                 policy: Some(ServicePolicy {
                     surface: Surface::Api,
                     default_scope: Scope::Tenant,
@@ -644,7 +644,7 @@ mod tests {
                 }),
                 methods: vec![
                     MethodInfo {
-                        name: "ImportNotes".to_string(),
+                        name: "ImportWidgets".to_string(),
                         policy: Some(MethodPolicy {
                             auth: Auth::Required,
                             min_role: MinRole::Member,
@@ -656,7 +656,7 @@ mod tests {
                         ..MethodInfo::default()
                     },
                     MethodInfo {
-                        name: "ListNotes".to_string(),
+                        name: "ListWidgets".to_string(),
                         policy: Some(MethodPolicy {
                             auth: Auth::Required,
                             min_role: MinRole::Member,
@@ -690,7 +690,7 @@ mod tests {
         assert!(analyzed.violations.is_empty());
         assert_eq!(analyzed.warnings.len(), 2);
         assert_eq!(analyzed.warnings[0].code, "API_KEY_NON_IDEMPOTENT_MUTATION");
-        assert!(analyzed.warnings[0].target.ends_with("/ImportNotes"));
+        assert!(analyzed.warnings[0].target.ends_with("/ImportWidgets"));
         assert_eq!(analyzed.warnings[1].code, "ANONYMOUS_HIGH_RATE_LIMIT");
         assert!(analyzed.warnings[1].target.ends_with("/PublicSearch"));
 
@@ -704,15 +704,15 @@ mod tests {
     fn formats_target_exceptions_in_markdown_and_json() {
         let model = PolicyModel {
             services: vec![ServiceInfo {
-                package: "app.api.notes.v1".to_string(),
-                name: "NotesService".to_string(),
+                package: "fixture.v1".to_string(),
+                name: "WidgetService".to_string(),
                 policy: Some(ServicePolicy {
                     surface: Surface::Api,
                     default_scope: Scope::Tenant,
                     ..ServicePolicy::default()
                 }),
                 methods: vec![MethodInfo {
-                    name: "TransferNote".to_string(),
+                    name: "TransferWidget".to_string(),
                     policy: Some(MethodPolicy {
                         auth: Auth::Required,
                         min_role: MinRole::AdminRole,
@@ -741,7 +741,7 @@ mod tests {
         let md = format_report(&analyzed, ReportFormat::Markdown);
         assert!(md.contains("| Método | Auth |"));
         assert!(md.contains("### Exceções `target`"));
-        assert!(md.contains("NotesService/TransferNote.user_id"));
+        assert!(md.contains("WidgetService/TransferWidget.user_id"));
 
         let json = format_report(&analyzed, ReportFormat::Json);
         assert!(json.contains("\"total_methods\": 1"));

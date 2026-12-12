@@ -129,7 +129,7 @@
           "type": "object",
           "additionalProperties": false,
           "properties": {
-            "seed_tenant_a_note": { "type": "boolean" },
+            "seed_tenant_a_widget": { "type": "boolean" },
             "engine_stage": { "type": "string", "enum": ["OFF", "GATE", "RESOURCE", "GATE_AND_RESOURCE"] },
             "enforcement": { "type": "string", "enum": ["enforce", "shadow"] },
             "credential_mode": { "type": "string", "enum": ["strict", "first_wins"] },

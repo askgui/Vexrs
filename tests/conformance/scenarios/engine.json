@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "suite_version": "1.0.0",
+  "suite_version": "1.0.1",
   "protocol_version": "1",
   "area": "engine",
   "scenarios": [
@@ -166,7 +166,7 @@
       },
       "when": {
         "action": "call",
-        "method": "app.api.conf.v1.EngineService/UpdateNote",
+        "method": "app.api.conf.v1.EngineService/UpdateWidget",
         "credentials": ["bearer_outsider"],
         "context": "org_a/ten_a"
       },
@@ -196,7 +196,7 @@
       },
       "when": {
         "action": "call",
-        "method": "app.api.conf.v1.EngineService/UpdateNote",
+        "method": "app.api.conf.v1.EngineService/UpdateWidget",
         "credentials": ["bearer_member"],
         "context": "org_a/ten_a",
         "body": {
@@ -227,7 +227,7 @@
       },
       "when": {
         "action": "call",
-        "method": "app.api.conf.v1.EngineService/UpdateNote",
+        "method": "app.api.conf.v1.EngineService/UpdateWidget",
         "credentials": ["bearer_member"],
         "context": "org_a/ten_a",
         "headers": {

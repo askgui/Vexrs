@@ -1032,28 +1032,28 @@ mod tests {
         let app = TestApp::with_model(demo::valid_model()).unwrap();
 
         // C-001
-        app.call("app.api.notes.v1.NotesService/ListNotes")
+        app.call("fixture.v1.WidgetService/ListWidgets")
             .anonymous()
             .send()
             .await
             .assert_code(Code::Unauthenticated);
 
         // C-003
-        app.call("app.api.notes.v1.NotesService/ListNotes")
+        app.call("fixture.v1.WidgetService/ListWidgets")
             .as_role(Role::Member, "org_forbidden", "ten_1")
             .send()
             .await
             .assert_code(Code::PermissionDenied);
 
         // C-005
-        app.call("app.api.notes.v1.NotesService/DeleteNote")
+        app.call("fixture.v1.WidgetService/DeleteWidget")
             .with_api_key("key_1", "acme", "prod")
             .send()
             .await
             .assert_code(Code::PermissionDenied);
 
         // C-006
-        app.call("app.api.notes.v1.NotesService/DeleteNote")
+        app.call("fixture.v1.WidgetService/DeleteWidget")
             .as_role(Role::Member, "acme", "prod")
             .send()
             .await
@@ -1061,7 +1061,7 @@ mod tests {
 
         // C-007
         let first = app
-            .call("app.api.notes.v1.NotesService/CreateNote")
+            .call("fixture.v1.WidgetService/CreateWidget")
             .as_role(Role::Member, "acme", "prod")
             .idempotency_key("0123456789ab")
             .send()
@@ -1070,7 +1070,7 @@ mod tests {
         assert!(!first.is_replayed());
 
         let second = app
-            .call("app.api.notes.v1.NotesService/CreateNote")
+            .call("fixture.v1.WidgetService/CreateWidget")
             .as_role(Role::Member, "acme", "prod")
             .idempotency_key("0123456789ab")
             .send()
@@ -1078,7 +1078,7 @@ mod tests {
         second.assert_code(Code::Ok).assert_replayed();
 
         // C-009
-        app.call("app.api.notes.v1.NotesService/ListNotes")
+        app.call("fixture.v1.WidgetService/ListWidgets")
             .with_identity(TestIdentity::Conflict {
                 token: "member".into(),
                 api_key: "key_1".into(),
@@ -1092,12 +1092,12 @@ mod tests {
         let t1 = app.tenant("acme", "prod");
         let t2 = app.tenant("globex", "prod");
         app.assert_isolated(t1, t2, |app, acme, globex| async move {
-            app.call("app.api.notes.v1.NotesService/ListNotes")
+            app.call("fixture.v1.WidgetService/ListWidgets")
                 .with_identity(acme.user(Role::Member))
                 .send()
                 .await
                 .assert_code(Code::Ok);
-            app.call("app.api.notes.v1.NotesService/DeleteNote")
+            app.call("fixture.v1.WidgetService/DeleteWidget")
                 .with_identity(globex.user(Role::Member))
                 .send()
                 .await
@@ -1123,7 +1123,7 @@ mod tests {
                 query: &'a EngineQuery,
             ) -> BoxFuture<'a, Result<EngineDecision, EngineError>> {
                 Box::pin(async move {
-                    if query.method().ends_with("/CreateNote") {
+                    if query.method().ends_with("/CreateWidget") {
                         Ok(EngineDecision::Deny {
                             determining: vec!["pol_forbid_create".into()],
                         })
@@ -1144,8 +1144,8 @@ mod tests {
 
         let model = PolicyModel {
             services: vec![ServiceInfo {
-                package: "app.api.notes.v1".to_string(),
-                name: "NotesService".to_string(),
+                package: "fixture.v1".to_string(),
+                name: "WidgetService".to_string(),
                 policy: Some(ServicePolicy {
                     surface: Surface::Api,
                     default_scope: Scope::Tenant,
@@ -1153,7 +1153,7 @@ mod tests {
                 }),
                 methods: vec![
                     MethodInfo {
-                        name: "ListNotes".to_string(),
+                        name: "ListWidgets".to_string(),
                         policy: Some(MethodPolicy {
                             auth: Auth::Required,
                             min_role: MinRole::Member,
@@ -1167,7 +1167,7 @@ mod tests {
                         ..MethodInfo::default()
                     },
                     MethodInfo {
-                        name: "CreateNote".to_string(),
+                        name: "CreateWidget".to_string(),
                         policy: Some(MethodPolicy {
                             auth: Auth::Required,
                             min_role: MinRole::Member,
@@ -1186,15 +1186,15 @@ mod tests {
         };
 
         let app = TestApp::with_engine(model, ShadowDenyEngine).unwrap();
-        // Duas chamadas em CreateNote (shadow nega, efetivo permite) e uma em ListNotes (shadow permite).
+        // Duas chamadas em CreateWidget (shadow nega, efetivo permite) e uma em ListWidgets (shadow permite).
         for _ in 0..2 {
-            app.call("app.api.notes.v1.NotesService/CreateNote")
+            app.call("fixture.v1.WidgetService/CreateWidget")
                 .as_role(Role::Member, "acme", "prod")
                 .send()
                 .await
                 .assert_code(Code::Ok);
         }
-        app.call("app.api.notes.v1.NotesService/ListNotes")
+        app.call("fixture.v1.WidgetService/ListWidgets")
             .as_role(Role::Member, "acme", "prod")
             .send()
             .await
@@ -1204,7 +1204,7 @@ mod tests {
         assert_eq!(
             disagreements,
             vec![ShadowDisagreement {
-                method: "app.api.notes.v1.NotesService/CreateNote".to_string(),
+                method: "fixture.v1.WidgetService/CreateWidget".to_string(),
                 policy: "pol_forbid_create".to_string(),
                 reason_code: Some(ReasonCode::EngineDenied),
                 count: 2,

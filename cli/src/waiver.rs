@@ -251,7 +251,7 @@ mod tests {
             r#"
 # Waivers aprovados
 [[waiver]]
-method = "app.api.notes.v1.NotesService/DeleteNote"
+method = "fixture.v1.WidgetService/DeleteWidget"
 field = "min_role"
 reason = "Migração planejada para v2"
 owner = "@sec-team"
@@ -268,7 +268,7 @@ expires = "2099-12-31"
             &expired,
             r#"
 [[waiver]]
-method = "app.api.notes.v1.NotesService/DeleteNote"
+method = "fixture.v1.WidgetService/DeleteWidget"
 reason = "Antigo"
 owner = "@sec-team"
 expires = "2020-01-01"
@@ -283,7 +283,7 @@ expires = "2020-01-01"
             &missing_owner,
             r#"
 [[waiver]]
-method = "app.api.notes.v1.NotesService/DeleteNote"
+method = "fixture.v1.WidgetService/DeleteWidget"
 reason = "Sem dono"
 "#,
         )
