@@ -1,6 +1,6 @@
 # vexrs-errors
 
-> **Pre-release (`0.1.0`).** The API is unstable and may change without notice until `v1.0`. See the [repository](https://github.com/askgui/Vexrs).
+> **Pre-release (`0.2.0`).** The API is unstable and may change without notice until `v1.0`. See the [repository](https://github.com/askgui/Vexrs).
 
 Typed gRPC error codes and non-leaking public error mapping for [Vexrs](https://github.com/askgui/Vexrs):
 

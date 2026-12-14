@@ -9,7 +9,7 @@
 > **Framework Rust + TypeScript para a fronteira RPC entre front-end e back-end.** Contrato único (`.proto`), política de acesso declarada ao lado de cada método, identidade resolvida no servidor e verificação em build/boot que **recusa iniciar** quando a política está incompleta.
 > *"Verified" significa verificado automaticamente no build, no boot e nos testes. Não é prova formal.*
 
-> **Status:** Pré-`v1.0` (prévia `0.1.0` publicada no [crates.io](https://crates.io/crates/vexrs); API instável, não use em produção). As 14 crates Rust (incluindo `vexrs-cli`), pacotes TypeScript e suíte de conformidade estão implementados; os portões restantes (primeiras execuções de CI para MSRV, auditoria de dependências, Postgres real e e2e em navegador, mais revisão de segurança externa) estão em [`docs/roadmap.md`](docs/roadmap.md).
+> **Status:** Pré-`v1.0` (prévia `0.2.0`; API instável, não use em produção). As 15 crates Rust (incluindo `vexrs-cli` e `vexrs-loadtest`), pacotes TypeScript e suíte de conformidade estão implementados; os portões restantes (primeiras execuções de CI para MSRV, auditoria de dependências, Postgres real e e2e em navegador, mais revisão de segurança externa) estão em [`docs/roadmap.md`](docs/roadmap.md).
 > **Licença:** `MIT OR Apache-2.0` + DCO 1.1 (`Signed-off-by`; veja [`CONTRIBUTING.md`](CONTRIBUTING.md)).
 
 [English version](README.md) · [Quickstart (< 15 min)](docs/QUICKSTART.md) · [Arquitetura](docs/architecture/README.md) · [Especificações](docs/spec/wire-protocol.md) · [ADRs](docs/adr/README.md) · [Limitações conhecidas](docs/known-limitations.md) · [Roadmap](docs/roadmap.md) · [Convenções](CONVENTIONS.md) · [Segurança](SECURITY.md) · [Changelog](CHANGELOG.md)

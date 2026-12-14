@@ -4,6 +4,8 @@ Todas as mudanças relevantes deste repositório pré-`v1.0` são documentadas a
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-14
+
 ### Adicionado
 - Módulo [`buf.build/vexrs/vexrs`](https://buf.build/vexrs/vexrs) registrado no Buf Schema Registry (BSR).
 - **Suíte de conformidade executável, versionada e independente de linguagem ([ADR 036](docs/adr/036-suite-de-conformidade-independente.md)):**

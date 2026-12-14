@@ -1418,7 +1418,7 @@ dependencies = [
 
 [[package]]
 name = "notes-server"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "bytes",
  "http",
@@ -2946,7 +2946,7 @@ checksum = "0b928f33d975fc6ad9f86c8f283853ad26bdd5b10b7f1542aa2fa15e2289105a"
 
 [[package]]
 name = "vexrs"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "vexrs-core",
  "vexrs-errors",
@@ -2955,7 +2955,7 @@ dependencies = [
 
 [[package]]
 name = "vexrs-build"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "bytes",
  "prost",
@@ -2966,7 +2966,7 @@ dependencies = [
 
 [[package]]
 name = "vexrs-cedar"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "cedar-policy",
  "http",
@@ -2985,7 +2985,7 @@ dependencies = [
 
 [[package]]
 name = "vexrs-cli"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "vexrs-build",
  "vexrs-cedar",
@@ -2998,7 +2998,7 @@ dependencies = [
 
 [[package]]
 name = "vexrs-conformance-fixture"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "base64 0.22.1",
  "bytes",
@@ -3033,7 +3033,7 @@ dependencies = [
 
 [[package]]
 name = "vexrs-conformance-runner"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "base64 0.22.1",
  "bytes",
@@ -3056,11 +3056,11 @@ dependencies = [
 
 [[package]]
 name = "vexrs-core"
-version = "0.1.0"
+version = "0.2.0"
 
 [[package]]
 name = "vexrs-errors"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "thiserror",
  "tonic",
@@ -3070,7 +3070,7 @@ dependencies = [
 
 [[package]]
 name = "vexrs-errors-derive"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "proc-macro2",
  "quote",
@@ -3079,7 +3079,7 @@ dependencies = [
 
 [[package]]
 name = "vexrs-loadtest"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "base64 0.22.1",
  "bytes",
@@ -3102,7 +3102,7 @@ dependencies = [
 
 [[package]]
 name = "vexrs-outbox"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "getrandom 0.4.3",
  "hmac",
@@ -3116,11 +3116,11 @@ dependencies = [
 
 [[package]]
 name = "vexrs-policy"
-version = "0.1.0"
+version = "0.2.0"
 
 [[package]]
 name = "vexrs-server"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "base64 0.22.1",
  "bytes",
@@ -3141,7 +3141,7 @@ dependencies = [
 
 [[package]]
 name = "vexrs-store"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "thiserror",
  "tokio",
@@ -3151,7 +3151,7 @@ dependencies = [
 
 [[package]]
 name = "vexrs-store-postgres"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "bytes",
  "http",
@@ -3170,7 +3170,7 @@ dependencies = [
 
 [[package]]
 name = "vexrs-store-redis"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "base64 0.22.1",
  "bytes",
@@ -3192,11 +3192,11 @@ dependencies = [
 
 [[package]]
 name = "vexrs-test-fixtures"
-version = "0.1.0"
+version = "0.2.0"
 
 [[package]]
 name = "vexrs-testing"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "base64 0.22.1",
  "bytes",

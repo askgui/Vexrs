@@ -1,6 +1,6 @@
 # Guia de Publicação (`releasing`)
 
-Este documento descreve o procedimento manual para publicar artefatos (`0.1.0` e futuros releases) do Vexrs no **crates.io**, **npm** e **Buf Schema Registry (BSR)**.
+Este documento descreve o procedimento manual para publicar artefatos (`0.2.0` e futuros releases) do Vexrs no **crates.io**, **npm** e **Buf Schema Registry (BSR)**.
 
 > **Nota de segurança:** nunca grave, imprima ou commite tokens (`CARGO_REGISTRY_TOKEN`, `NPM_TOKEN`, `BUF_TOKEN`). Forneça-os apenas via variáveis de ambiente ou sessões locais autenticadas na hora de publicar.
 
@@ -39,6 +39,13 @@ export CARGO_REGISTRY_TOKEN="cio_..."
 bash scripts/publish-crates.sh --execute
 ```
 
+No Windows PowerShell (simula com `-DryRun`, ou publica de verdade com `-Execute` solicitando o token de forma oculta caso `CARGO_REGISTRY_TOKEN` não esteja definido):
+
+```powershell
+.\scripts\publish-crates.ps1 -DryRun
+.\scripts\publish-crates.ps1 -Execute
+```
+
 Ordem aplicada pelo script:
 1. `vexrs-core`
 2. `vexrs-policy`
@@ -52,8 +59,9 @@ Ordem aplicada pelo script:
 10. `vexrs-store-postgres`
 11. `vexrs-store-redis`
 12. `vexrs-cedar`
-13. `vexrs-cli`
-14. `vexrs`
+13. `vexrs-loadtest`
+14. `vexrs-cli`
+15. `vexrs`
 
 Em caso de limite de taxa (HTTP 429), o script aguarda e tenta novamente automaticamente. Se interromper em algum crate, retome do ponto exato com:
 
