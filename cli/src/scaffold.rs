@@ -189,7 +189,7 @@ fn server_cargo_toml(app_kebab: &str, no_web: bool) -> String {
     format!(
         "[package]\n\
          name = \"{app_kebab}-server\"\n\
-         version = \"0.1.0\"\n\
+         version = \"0.2.0\"\n\
          edition = \"2021\"\n\n\
          [dependencies]\n\
          http = \"1\"\n\
@@ -202,17 +202,17 @@ fn server_cargo_toml(app_kebab: &str, no_web: bool) -> String {
          {web_deps}\
          tracing = \"0.1\"\n\
          tracing-subscriber = \"0.3\"\n\
-         vexrs-build = \"0.1.0\"\n\
-         vexrs-core = \"0.1.0\"\n\
-         vexrs-errors = \"0.1.0\"\n\
-         vexrs-server = \"0.1.0\"\n\
-         vexrs-store = \"0.1.0\"\n\
-         vexrs-store-postgres = \"0.1.0\"\n\
-         vexrs-store-redis = \"0.1.0\"\n\n\
+         vexrs-build = \"0.2.0\"\n\
+         vexrs-core = \"0.2.0\"\n\
+         vexrs-errors = \"0.2.0\"\n\
+         vexrs-server = \"0.2.0\"\n\
+         vexrs-store = \"0.2.0\"\n\
+         vexrs-store-postgres = \"0.2.0\"\n\
+         vexrs-store-redis = \"0.2.0\"\n\n\
          [build-dependencies]\n\
          prost-build = \"0.14\"\n\
          tonic-prost-build = \"0.14\"\n\
-         vexrs-build = \"0.1.0\"\n"
+         vexrs-build = \"0.2.0\"\n"
     )
 }
 
@@ -756,7 +756,7 @@ fn web_files(app_kebab: &str) -> Vec<(&'static str, String)> {
     let web_pkg = format!(
         "{{\n\
          \x20 \"name\": \"{app_kebab}-web\",\n\
-         \x20 \"version\": \"0.1.0\",\n\
+         \x20 \"version\": \"0.2.0\",\n\
          \x20 \"private\": true,\n\
          \x20 \"type\": \"module\",\n\
          \x20 \"scripts\": {{\n\
@@ -771,8 +771,8 @@ fn web_files(app_kebab: &str) -> Vec<(&'static str, String)> {
          \x20   \"@connectrpc/connect-query\": \"^2.0.0\",\n\
          \x20   \"@connectrpc/connect-web\": \"^2.0.0\",\n\
          \x20   \"@tanstack/react-query\": \"^5.60.0\",\n\
-         \x20   \"@vexrs/client\": \"^0.1.0\",\n\
-         \x20   \"@vexrs/react\": \"^0.1.0\",\n\
+         \x20   \"@vexrs/client\": \"^0.2.0\",\n\
+         \x20   \"@vexrs/react\": \"^0.2.0\",\n\
          \x20   \"react\": \"^19.0.0\",\n\
          \x20   \"react-dom\": \"^19.0.0\"\n\
          \x20 }},\n\
