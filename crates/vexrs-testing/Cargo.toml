@@ -33,7 +33,7 @@ workspace = true
 base64 = { version = "0.22", optional = true }
 bytes = "1"
 getrandom = "0.4"
-hmac = { version = "0.12", optional = true }
+hmac = { version = "0.13", optional = true }
 http = "1"
 http-body-util = "0.1"
 prost = { version = "0.14", optional = true }
