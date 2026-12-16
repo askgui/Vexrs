@@ -166,7 +166,7 @@ jobs:
             --report conformance-report.json
       - name: Run cross-adapter consistency and negative controls
         run: cargo test -p vexrs-conformance-fixture --test conformance_e2e --locked
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         if: always()
         with:
           name: conformance-report
